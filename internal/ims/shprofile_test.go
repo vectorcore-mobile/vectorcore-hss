@@ -58,3 +58,25 @@ func TestBuildShUserDataPadsTwoDigitMNCInDomainAndIFCTemplate(t *testing.T) {
 		t.Fatalf("IFC template did not use padded MNC: %s", got)
 	}
 }
+
+func TestBuildShUserDataIMSUserState(t *testing.T) {
+	scscf := "sip:scscf.ims.mnc001.mcc001.3gppnetwork.org:6060"
+	empty := ""
+	for _, tc := range []struct {
+		name  string
+		scscf *string
+		want  string
+	}{
+		// TS 29.328 tIMSUserState: 0 NOT_REGISTERED, 1 REGISTERED.
+		{"registered", &scscf, "<IMSUserState>1</IMSUserState>"},
+		{"no S-CSCF", nil, "<IMSUserState>0</IMSUserState>"},
+		{"empty S-CSCF", &empty, "<IMSUserState>0</IMSUserState>"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sub := &models.IMSSubscriber{MSISDN: "15551234567", SCSCF: tc.scscf}
+			if got := BuildShUserData(sub, nil, "001", "01"); !strings.Contains(got, tc.want) {
+				t.Fatalf("Sh-Data missing %s: %s", tc.want, got)
+			}
+		})
+	}
+}

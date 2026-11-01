@@ -9,6 +9,14 @@ import (
 	"github.com/svinson1121/vectorcore-hss/internal/models"
 )
 
+// IMSUserState values in Sh-Data XML (TS 29.328 §7.6.3, tIMSUserState).
+const (
+	IMSUserStateNotRegistered           = 0
+	IMSUserStateRegistered              = 1
+	IMSUserStateRegisteredUnregServices = 2
+	IMSUserStateAuthenticationPending   = 3
+)
+
 func escapeXML(s string) string {
 	var b bytes.Buffer
 	xml.EscapeText(&b, []byte(s))
@@ -55,9 +63,9 @@ func BuildCxUserData(sub *models.IMSSubscriber, ifc *models.IFCProfile, mcc, mnc
 // for an IMS subscriber. If ifc is non-nil its XMLData is embedded inside the
 // ServiceProfile element as the Initial Filter Criteria content.
 func BuildShUserData(sub *models.IMSSubscriber, ifc *models.IFCProfile, mcc, mnc string) string {
-	userState := 1 // UNREGISTERED
+	userState := IMSUserStateNotRegistered
 	if sub.SCSCF != nil && *sub.SCSCF != "" {
-		userState = 0 // REGISTERED
+		userState = IMSUserStateRegistered
 	}
 
 	imsi := ""
