@@ -10,9 +10,37 @@ import (
 	"github.com/fiorix/go-diameter/v4/diam/datatype"
 	"github.com/fiorix/go-diameter/v4/diam/dict"
 	"go.uber.org/zap"
+
+	"github.com/svinson1121/vectorcore-hss/internal/repository"
 )
 
 const cmdPPR = uint32(305)
+
+// SendPPRForIMSI pushes the current Non-3GPP-User-Data to the AAA Server on
+// record for imsi (serving_aaa). Used after the subscriber's PGW identity
+// changed via S6a NOR, so the AAA (and through it the ePDG/TWAN and PGW) sees
+// the PGW now serving each APN (TS 29.273 §8.1.2.3). No-op when no AAA is
+// serving the subscriber.
+func (h *Handlers) SendPPRForIMSI(imsi string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	sub, err := h.store.GetSubscriberByIMSI(ctx, imsi)
+	cancel()
+	if err != nil {
+		if err != repository.ErrNotFound {
+			h.log.Error("swx: PPR lookup failed", zap.String("imsi", imsi), zap.Error(err))
+		}
+		return
+	}
+	if sub.ServingAAA == nil || *sub.ServingAAA == "" {
+		h.log.Debug("swx: PPR skipped — no serving AAA", zap.String("imsi", imsi))
+		return
+	}
+	realm := ""
+	if sub.ServingAAARealm != nil {
+		realm = *sub.ServingAAARealm
+	}
+	h.SendPPR(imsi, *sub.ServingAAA, realm, sub.Enabled == nil || *sub.Enabled)
+}
 
 // SendPPR sends a Push-Profile-Request to the AAA Server serving the
 // non-3GPP subscriber, pushing updated Non-3GPP-User-Data.

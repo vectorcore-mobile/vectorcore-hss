@@ -1015,3 +1015,7 @@ func (m *mockStore) ListPGWIdentitiesBySubscriber(_ context.Context, _ int) ([]m
 	return nil, nil
 }
 func (m *mockStore) DeletePGWIdentity(_ context.Context, _ int, _ string) error { return nil }
+
+func (m *mockStore) UpdateServingAAA(_ context.Context, _ string, _ *repository.ServingAAAUpdate) error {
+	return nil
+}

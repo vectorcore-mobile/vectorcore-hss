@@ -189,6 +189,9 @@ func NewServer(cfg *config.Config, store repository.Repository, log *zap.Logger)
 	// A PGW learned on non-3GPP access (SWx PGW_UPDATE) is pushed to the
 	// serving MME by IDR so an LTE handover attach finds it.
 	swxH.WithOnPGWIdentityChanged(s6aH.SendIDR)
+	// A PGW learned on 3GPP access (S6a NOR) is pushed to the serving AAA by
+	// SWx PPR so a non-3GPP attach/handover finds it.
+	s6aH.WithOnPGWIdentityChanged(swxH.SendPPRForIMSI)
 	rxH := rx.NewHandlers(cfg, store, log, ct)
 	slhH := slh.NewHandlers(cfg, store, log)
 	zhH := zh.NewHandlers(cfg, store, log)

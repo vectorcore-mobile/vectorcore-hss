@@ -253,6 +253,12 @@ type Subscriber struct {
 	ServingAMF           *string    `gorm:"column:serving_amf;size:512"                     json:"serving_amf,omitempty"`
 	ServingAMFTimestamp  *time.Time `gorm:"column:serving_amf_timestamp"                    json:"serving_amf_timestamp,omitempty"`
 	ServingAMFInstanceID *string    `gorm:"column:serving_amf_instance_id;size:64"          json:"serving_amf_instance_id,omitempty"`
+
+	// 3GPP AAA Server serving the subscriber on non-3GPP access (TS 29.273
+	// §8.1.2.2): Origin-Host/Realm of its SWx SAR. Target of SWx PPR/RTR.
+	ServingAAA          *string    `gorm:"column:serving_aaa;size:512"       json:"serving_aaa,omitempty"`
+	ServingAAARealm     *string    `gorm:"column:serving_aaa_realm;size:512" json:"serving_aaa_realm,omitempty"`
+	ServingAAATimestamp *time.Time `gorm:"column:serving_aaa_timestamp"      json:"serving_aaa_timestamp,omitempty"`
 }
 
 func (Subscriber) TableName() string { return "subscriber" }
@@ -348,6 +354,30 @@ type PGWIdentity struct {
 }
 
 func (PGWIdentity) TableName() string { return "pgw_identity" }
+
+// SameIdentity reports whether p and o name the same PGW (host, realm,
+// addresses, PLMN), ignoring case and surrounding space. Source,
+// Context-Identifier and timestamps are not part of the identity.
+func (p *PGWIdentity) SameIdentity(o *PGWIdentity) bool {
+	if p == nil || o == nil {
+		return p == o
+	}
+	eq := func(x, y *string) bool {
+		xs, ys := "", ""
+		if x != nil {
+			xs = strings.TrimSpace(*x)
+		}
+		if y != nil {
+			ys = strings.TrimSpace(*y)
+		}
+		return strings.EqualFold(xs, ys)
+	}
+	return eq(p.MIPHomeAgentHost, o.MIPHomeAgentHost) &&
+		eq(p.MIPHomeAgentRealm, o.MIPHomeAgentRealm) &&
+		eq(p.MIPHomeAgentIPv4, o.MIPHomeAgentIPv4) &&
+		eq(p.MIPHomeAgentIPv6, o.MIPHomeAgentIPv6) &&
+		eq(p.VisitedNetworkID, o.VisitedNetworkID)
+}
 
 // HasIdentity reports whether the record names a PGW at all (host or address).
 func (p *PGWIdentity) HasIdentity() bool {

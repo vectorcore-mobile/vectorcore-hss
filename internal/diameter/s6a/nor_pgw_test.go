@@ -3,6 +3,7 @@ package s6a
 import (
 	"net"
 	"testing"
+	"time"
 
 	"github.com/fiorix/go-diameter/v4/diam"
 	"github.com/fiorix/go-diameter/v4/diam/avp"
@@ -174,4 +175,46 @@ func TestNOR_AlertOnlyLeavesPGWIdentityAlone(t *testing.T) {
 	if len(store.pgw) != 1 {
 		t.Fatal("alert-only NOR touched PGW identities")
 	}
+}
+
+// expectPPR waits briefly for the PGW-changed callback (it runs in a
+// goroutine) and reports whether it fired.
+func expectPPR(t *testing.T, calls chan string, want bool) {
+	t.Helper()
+	select {
+	case imsi := <-calls:
+		if !want {
+			t.Fatalf("unexpected PPR trigger for %s", imsi)
+		}
+	case <-time.After(200 * time.Millisecond):
+		if want {
+			t.Fatal("no PPR trigger")
+		}
+	}
+}
+
+func TestNOR_TriggersPPROnlyOnChange(t *testing.T) {
+	store := imsStore()
+	calls := make(chan string, 10)
+	h := newS6aTestHandlers(store).WithOnPGWIdentityChanged(func(imsi string) { calls <- imsi })
+	nor := func(avps ...*diam.AVP) {
+		t.Helper()
+		if _, err := h.NOR(nil, decodeMessageForTest(t, norPGW(store.sub.IMSI, avps...))); err != nil {
+			t.Fatalf("NOR: %v", err)
+		}
+	}
+
+	nor(pgwAgentInfo(), serviceSelection("ims")) // new
+	expectPPR(t, calls, true)
+	nor(pgwAgentInfo(), serviceSelection("ims")) // same PGW again
+	expectPPR(t, calls, false)
+	nor(serviceSelection("ims")) // removed
+	expectPPR(t, calls, true)
+	nor(serviceSelection("ims")) // nothing left to remove
+	expectPPR(t, calls, false)
+
+	// Identity from SWx is kept on NOR removal: nothing changed, no PPR.
+	store.pgw = []models.PGWIdentity{imsPGW()}
+	nor(serviceSelection("ims"))
+	expectPPR(t, calls, false)
 }

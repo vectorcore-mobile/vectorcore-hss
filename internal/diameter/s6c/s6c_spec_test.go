@@ -1488,3 +1488,7 @@ func (s *s6cStore) ListPGWIdentitiesBySubscriber(_ context.Context, _ int) ([]mo
 	return nil, nil
 }
 func (s *s6cStore) DeletePGWIdentity(_ context.Context, _ int, _ string) error { return nil }
+
+func (s *s6cStore) UpdateServingAAA(_ context.Context, _ string, _ *repository.ServingAAAUpdate) error {
+	return nil
+}

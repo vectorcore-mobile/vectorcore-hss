@@ -48,6 +48,8 @@ func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	satType := int(sar.ServerAssignmentType)
 	h.log.Debug("swx: SAR", zap.String("imsi", imsi), zap.Int("sat", satType))
 
+	h.trackServingAAA(ctx, sub, satType, string(sar.OriginHost), string(sar.OriginRealm))
+
 	ans := avputil.ConstructSuccessAnswer(msg, sar.SessionID, h.originHost, h.originRealm, AppIDSWx)
 	ans.NewAVP(avp.UserName, avp.Mbit, 0, datatype.UTF8String(imsi))
 
@@ -112,7 +114,7 @@ func (h *Handlers) storePGWIdentity(ctx context.Context, msg *diam.Message, sar 
 	}
 	// A lookup error only means the MME may get one IDR too many.
 	prev, _ := h.store.GetPGWIdentity(ctx, sub.SubscriberID, apn)
-	changed := prev == nil || !samePGWIdentity(prev, rec)
+	changed := prev == nil || !prev.SameIdentity(rec)
 
 	if err := h.store.UpsertPGWIdentity(ctx, rec); err != nil {
 		h.log.Error("swx: SAR PGW_UPDATE store failed", zap.String("imsi", sub.IMSI), zap.String("apn", apn), zap.Error(err))
@@ -134,24 +136,51 @@ func (h *Handlers) storePGWIdentity(ctx context.Context, msg *diam.Message, sar 
 	return nil
 }
 
-// samePGWIdentity reports whether two records name the same PGW. Source,
-// Context-Identifier and timestamps are not part of the identity.
-func samePGWIdentity(a, b *models.PGWIdentity) bool {
-	eq := func(x, y *string) bool {
-		xs, ys := "", ""
-		if x != nil {
-			xs = strings.TrimSpace(*x)
-		}
-		if y != nil {
-			ys = strings.TrimSpace(*y)
-		}
-		return strings.EqualFold(xs, ys)
+// trackServingAAA records the 3GPP AAA Server serving the subscriber, the
+// destination of SWx PPR (TS 29.273 §8.1.2.2.2 / §8.1.2.3). TS 29.273 stores
+// it on REGISTRATION; it is also taken from RE_REGISTRATION,
+// AAA_USER_DATA_REQUEST and PGW_UPDATE because some AAA servers (including
+// vectorcore-aaa) never send REGISTRATION, and any of these proves the user is
+// served by that AAA. Deregistration clears it, but only when it comes from
+// the AAA on record, so a late deregistration from a previous AAA cannot erase
+// the current one. Failures are logged and do not fail the SAR.
+func (h *Handlers) trackServingAAA(ctx context.Context, sub *models.Subscriber, satType int, originHost, originRealm string) {
+	originHost = strings.TrimSpace(originHost)
+	if originHost == "" {
+		return
 	}
-	return eq(a.MIPHomeAgentHost, b.MIPHomeAgentHost) &&
-		eq(a.MIPHomeAgentRealm, b.MIPHomeAgentRealm) &&
-		eq(a.MIPHomeAgentIPv4, b.MIPHomeAgentIPv4) &&
-		eq(a.MIPHomeAgentIPv6, b.MIPHomeAgentIPv6) &&
-		eq(a.VisitedNetworkID, b.VisitedNetworkID)
+	current := ""
+	if sub.ServingAAA != nil {
+		current = *sub.ServingAAA
+	}
+
+	var update *repository.ServingAAAUpdate
+	switch satType {
+	case sarRegistration, sarReRegistration, sarAAAUserDataRequest, sarPGWUpdate:
+		currentRealm := ""
+		if sub.ServingAAARealm != nil {
+			currentRealm = *sub.ServingAAARealm
+		}
+		if strings.EqualFold(current, originHost) && strings.EqualFold(currentRealm, originRealm) {
+			return
+		}
+		now := time.Now().UTC()
+		update = &repository.ServingAAAUpdate{ServingAAA: optString(originHost), Realm: optString(originRealm), Timestamp: &now}
+	case sarUserDeregistration, sarAdministrativeDeregistration:
+		if current == "" || !strings.EqualFold(current, originHost) {
+			return
+		}
+		update = &repository.ServingAAAUpdate{}
+	default:
+		return
+	}
+
+	if err := h.store.UpdateServingAAA(ctx, sub.IMSI, update); err != nil {
+		h.log.Warn("swx: serving AAA update failed", zap.String("imsi", sub.IMSI), zap.Error(err))
+		return
+	}
+	h.log.Info("swx: serving AAA updated", zap.String("imsi", sub.IMSI),
+		zap.String("aaa", originHost), zap.Bool("cleared", update.ServingAAA == nil))
 }
 
 func optString(s string) *string {

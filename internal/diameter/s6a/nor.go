@@ -128,6 +128,9 @@ func (h *Handlers) handleNORPGWIdentity(msg *diam.Message, imsi string) (uint32,
 	if hasCID {
 		rec.ContextIdentifier = &cid
 	}
+	// A lookup error only means the AAA may get one PPR too many.
+	prev, _ := h.store.GetPGWIdentity(ctx, sub.SubscriberID, apn)
+	changed := prev == nil || !prev.SameIdentity(rec)
 	if err := h.store.UpsertPGWIdentity(ctx, rec); err != nil {
 		h.log.Error("s6a: NOR PGW identity store failed", zap.String("imsi", imsi), zap.String("apn", apn), zap.Error(err))
 		return diam.UnableToComply, err
@@ -135,8 +138,20 @@ func (h *Handlers) handleNORPGWIdentity(msg *diam.Message, imsi string) (uint32,
 	h.log.Info("s6a: NOR stored PGW identity",
 		zap.String("imsi", imsi), zap.String("apn", rec.APN),
 		zap.String("host", info.Host), zap.String("realm", info.Realm),
-		zap.Stringer("ipv4", info.IPv4), zap.Stringer("ipv6", info.IPv6))
+		zap.Stringer("ipv4", info.IPv4), zap.Stringer("ipv6", info.IPv6),
+		zap.Bool("changed", changed))
+	if changed {
+		h.notifyPGWIdentityChanged(imsi)
+	}
 	return 0, nil
+}
+
+// notifyPGWIdentityChanged tells the serving AAA (SWx PPR) that a PGW
+// identity it may hand to the ePDG/TWAN has changed.
+func (h *Handlers) notifyPGWIdentityChanged(imsi string) {
+	if h.onPGWIdentityChanged != nil {
+		go h.onPGWIdentityChanged(imsi)
+	}
 }
 
 func (h *Handlers) deleteNORPGWIdentity(ctx context.Context, sub *models.Subscriber, apn string) (uint32, error) {
@@ -157,6 +172,7 @@ func (h *Handlers) deleteNORPGWIdentity(ctx context.Context, sub *models.Subscri
 		return diam.UnableToComply, err
 	}
 	h.log.Info("s6a: NOR removed PGW identity", zap.String("imsi", sub.IMSI), zap.String("apn", existing.APN))
+	h.notifyPGWIdentityChanged(sub.IMSI)
 	return 0, nil
 }
 

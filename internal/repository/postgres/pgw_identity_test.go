@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/svinson1121/vectorcore-hss/internal/models"
 	"github.com/svinson1121/vectorcore-hss/internal/repository"
@@ -72,5 +73,30 @@ func TestPGWIdentityUpsertGetListDelete(t *testing.T) {
 	}
 	if _, err := s.GetPGWIdentity(ctx, 7, "internet"); err != nil {
 		t.Fatalf("other APN removed by delete: %v", err)
+	}
+}
+
+func TestUpdateServingAAASetAndClear(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	if err := s.db.Create(&models.Subscriber{IMSI: "311435300070599", DefaultAPN: 1, APNList: "1"}).Error; err != nil {
+		t.Fatalf("create subscriber: %v", err)
+	}
+	now := time.Now().UTC()
+	if err := s.UpdateServingAAA(ctx, "311435300070599", &repository.ServingAAAUpdate{
+		ServingAAA: strp("aaa01.epc.example.org"), Realm: strp("epc.example.org"), Timestamp: &now,
+	}); err != nil {
+		t.Fatalf("set: %v", err)
+	}
+	sub, err := s.GetSubscriberByIMSI(ctx, "311435300070599")
+	if err != nil || sub.ServingAAA == nil || *sub.ServingAAA != "aaa01.epc.example.org" || *sub.ServingAAARealm != "epc.example.org" {
+		t.Fatalf("after set: %+v err=%v", sub, err)
+	}
+	if err := s.UpdateServingAAA(ctx, "311435300070599", &repository.ServingAAAUpdate{}); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	sub, err = s.GetSubscriberByIMSI(ctx, "311435300070599")
+	if err != nil || sub.ServingAAA != nil || sub.ServingAAARealm != nil || sub.ServingAAATimestamp != nil {
+		t.Fatalf("after clear: %+v err=%v", sub, err)
 	}
 }

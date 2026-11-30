@@ -510,3 +510,7 @@ func (s *shStore) ListPGWIdentitiesBySubscriber(_ context.Context, _ int) ([]mod
 	return nil, nil
 }
 func (s *shStore) DeletePGWIdentity(_ context.Context, _ int, _ string) error { return nil }
+
+func (s *shStore) UpdateServingAAA(_ context.Context, _ string, _ *repository.ServingAAAUpdate) error {
+	return nil
+}

@@ -267,6 +267,16 @@ func (s *Store) UpdateServingSGSN(ctx context.Context, imsi string, update *repo
 	return s.db.WithContext(ctx).Model(&models.Subscriber{}).Where("imsi = ?", imsi).Updates(updates).Error
 }
 
+func (s *Store) UpdateServingAAA(ctx context.Context, imsi string, update *repository.ServingAAAUpdate) error {
+	s.InvalidateCache(imsi)
+	updates := map[string]interface{}{
+		"serving_aaa":           update.ServingAAA,
+		"serving_aaa_realm":     update.Realm,
+		"serving_aaa_timestamp": update.Timestamp,
+	}
+	return s.db.WithContext(ctx).Model(&models.Subscriber{}).Where("imsi = ?", imsi).Updates(updates).Error
+}
+
 func (s *Store) UpdateServingVLR(ctx context.Context, imsi string, update *repository.ServingVLRUpdate) error {
 	s.InvalidateCache(imsi)
 	updates := map[string]interface{}{

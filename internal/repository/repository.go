@@ -33,6 +33,9 @@ type Repository interface {
 	GetSubscriberByMSISDN(ctx context.Context, msisdn string) (*models.Subscriber, error)
 	UpdateServingMME(ctx context.Context, imsi string, update *ServingMMEUpdate) error
 	UpdateServingSGSN(ctx context.Context, imsi string, update *ServingSGSNUpdate) error
+	// UpdateServingAAA sets (or, with nil fields, clears) the 3GPP AAA Server
+	// serving the subscriber on non-3GPP access.
+	UpdateServingAAA(ctx context.Context, imsi string, update *ServingAAAUpdate) error
 	UpdateServingVLR(ctx context.Context, imsi string, update *ServingVLRUpdate) error
 	UpdateServingMSC(ctx context.Context, imsi string, update *ServingMSCUpdate) error
 	UpdateServingAMF(ctx context.Context, imsi string, update *ServingAMFUpdate) error
@@ -156,6 +159,12 @@ type ServingMMEUpdate struct {
 	CellID            *string
 	ECI               *string
 	LocationTimestamp *time.Time
+}
+
+type ServingAAAUpdate struct {
+	ServingAAA *string
+	Realm      *string
+	Timestamp  *time.Time
 }
 
 type ServingSGSNUpdate struct {
