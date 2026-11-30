@@ -43,6 +43,7 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
         <rule avp="Origin-Realm" required="true" max="1"/>
         <rule avp="User-Name" required="false" max="1"/>
         <rule avp="Non-3GPP-User-Data" required="false" max="1"/>
+        <rule avp="3GPP-AAA-Server-Name" required="false" max="1"/>
       </answer>
     </command>
     <command code="303" short="MA" name="Multimedia-Authentication">

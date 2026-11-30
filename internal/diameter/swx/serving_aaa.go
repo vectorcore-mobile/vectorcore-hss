@@ -2,6 +2,7 @@ package swx
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"time"
 
@@ -123,4 +124,69 @@ func (m *marServingAAA) commit(ctx context.Context) {
 		// new server assignment" (TS 29.273 §8.1.2.1.2 step 5).
 		go m.h.SendRTR(m.sub.IMSI, m.oldHost, m.oldRealm, RTRReasonNewServerAssigned, "")
 	}
+}
+
+// checkSARServingAAA is TS 29.273 §8.1.2.2.2.2 step 2, run for every SAR
+// after the user is known. It returns the rejection answer, or nil to go on:
+//
+//   - another 3GPP AAA Server on record → DIAMETER_ERROR_IDENTITY_ALREADY_
+//     REGISTERED with its name in 3GPP-AAA-Server-Name;
+//   - no 3GPP AAA Server on record → DIAMETER_UNABLE_TO_COMPLY (Result-Code);
+//     for PGW_UPDATE the more specific DIAMETER_ERROR_IDENTITY_NOT_REGISTERED
+//     (step 3, §10.3.3 "no 3GPP AAA Server registered for the user");
+//   - the AAA on record but no APN configuration for the user →
+//     DIAMETER_ERROR_USER_NO_NON_3GPP_SUBSCRIPTION and the AAA Server name is
+//     removed. Not applied to deregistration, which removes the name anyway.
+//
+// The AAA Server name is stored at MAR (§8.1.2.1.2), so the vectorcore-aaa
+// flow MAR → SAR REGISTRATION → SAR PGW_UPDATE always finds it.
+func (h *Handlers) checkSARServingAAA(ctx context.Context, req *diam.Message, sar *SAR, sub *models.Subscriber, satType int) (*diam.Message, error) {
+	current, _ := servingAAA(sub)
+	origin := strings.TrimSpace(string(sar.OriginHost))
+	switch {
+	case current == "":
+		h.log.Warn("swx: SAR rejected, no 3GPP AAA Server registered for the user",
+			zap.String("imsi", sub.IMSI), zap.String("requesting_aaa", origin), zap.Int("sat", satType))
+		if satType == sarPGWUpdate {
+			return avputil.ConstructFailureAnswer(req, sar.SessionID, h.originHost, h.originRealm, DiameterErrorIdentityNotRegistered), nil
+		}
+		return avputil.ConstructBaseFailureAnswer(req, sar.SessionID, h.originHost, h.originRealm, diam.UnableToComply), nil
+	case !strings.EqualFold(current, origin):
+		h.log.Warn("swx: SAR rejected, user served by another 3GPP AAA Server",
+			zap.String("imsi", sub.IMSI), zap.String("requesting_aaa", origin), zap.String("registered_aaa", current), zap.Int("sat", satType))
+		return h.aaaAlreadyRegisteredAnswer(req, sar.SessionID, current), nil
+	}
+
+	if satType == sarUserDeregistration || satType == sarAdministrativeDeregistration {
+		return nil, nil
+	}
+	has, err := h.hasNon3GPPAPNConfiguration(ctx, sub)
+	if err != nil {
+		return avputil.ConstructBaseFailureAnswer(req, sar.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
+	}
+	if !has {
+		h.log.Warn("swx: SAR rejected, no APN configuration for the user", zap.String("imsi", sub.IMSI), zap.Int("sat", satType))
+		h.clearServingAAA(ctx, sub, current)
+		return avputil.ConstructFailureAnswer(req, sar.SessionID, h.originHost, h.originRealm, DiameterErrorUserNoNon3GPPSubscription), nil
+	}
+	return nil, nil
+}
+
+// hasNon3GPPAPNConfiguration reports whether at least one of the subscriber's
+// APNs (default APN, then apn_list) exists.
+func (h *Handlers) hasNon3GPPAPNConfiguration(ctx context.Context, sub *models.Subscriber) (bool, error) {
+	ids := []string{strconv.Itoa(sub.DefaultAPN)}
+	ids = append(ids, strings.Split(sub.APNList, ",")...)
+	for _, idStr := range ids {
+		id, err := strconv.Atoi(strings.TrimSpace(idStr))
+		if err != nil || id <= 0 {
+			continue
+		}
+		if _, err := h.store.GetAPNByID(ctx, id); err == nil {
+			return true, nil
+		} else if err != repository.ErrNotFound {
+			return false, err
+		}
+	}
+	return false, nil
 }

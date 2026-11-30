@@ -51,7 +51,9 @@ func (s *pgwStore) DeletePGWIdentity(_ context.Context, _ int, _ string) error {
 func newPGWStore() *pgwStore {
 	enabled := true
 	return &pgwStore{swxSARStore: swxSARStore{
-		sub:  &models.Subscriber{SubscriberID: 42, IMSI: pgwTestIMSI, Enabled: &enabled, DefaultAPN: 1, APNList: "1"},
+		// Registered at MAR by the AAA that newSARRequest comes from.
+		sub: &models.Subscriber{SubscriberID: 42, IMSI: pgwTestIMSI, Enabled: &enabled, DefaultAPN: 1, APNList: "1",
+			ServingAAA: strPtr(testAAA), ServingAAARealm: strPtr("example.net")},
 		apns: map[int]*models.APN{1: {APNID: 1, APN: "ims", APNAMBRDown: 1000, APNAMBRUp: 1000, QCI: 5, ARPPriority: 1}},
 	}}
 }

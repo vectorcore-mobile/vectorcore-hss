@@ -49,6 +49,9 @@ func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	satType := int(sar.ServerAssignmentType)
 	h.log.Debug("swx: SAR", zap.String("imsi", imsi), zap.Int("sat", satType))
 
+	if rej, err := h.checkSARServingAAA(ctx, msg, &sar, sub, satType); rej != nil {
+		return rej, err
+	}
 	h.trackServingAAA(ctx, sub, satType, string(sar.OriginHost))
 
 	ans := avputil.ConstructSuccessAnswer(msg, sar.SessionID, h.originHost, h.originRealm, AppIDSWx)
@@ -140,22 +143,16 @@ func (h *Handlers) storePGWIdentity(ctx context.Context, msg *diam.Message, sar 
 	return nil
 }
 
-// trackServingAAA applies SAR deregistration to the 3GPP AAA Server on record:
-// USER_DEREGISTRATION / ADMINISTRATIVE_DEREGISTRATION remove its name
-// (TS 29.273 §8.1.2.2.2.2 step 3), but only when the request comes from that
-// AAA Server, so a late deregistration from a previous one cannot erase the
-// current one. The name itself is stored at authentication (MAR, see
-// marServingAAA), not here. Stored PGW identities are not touched.
+// trackServingAAA applies SAR deregistration: USER_DEREGISTRATION /
+// ADMINISTRATIVE_DEREGISTRATION remove the 3GPP AAA Server name (TS 29.273
+// §8.1.2.2.2.2 step 3). checkSARServingAAA has already verified that the
+// request comes from the AAA Server on record. The name itself is stored at
+// authentication (MAR, see marServingAAA). Stored PGW identities are not
+// touched.
 func (h *Handlers) trackServingAAA(ctx context.Context, sub *models.Subscriber, satType int, originHost string) {
-	if satType != sarUserDeregistration && satType != sarAdministrativeDeregistration {
-		return
+	if satType == sarUserDeregistration || satType == sarAdministrativeDeregistration {
+		h.clearServingAAA(ctx, sub, strings.TrimSpace(originHost))
 	}
-	current, _ := servingAAA(sub)
-	originHost = strings.TrimSpace(originHost)
-	if current == "" || originHost == "" || !strings.EqualFold(current, originHost) {
-		return
-	}
-	h.clearServingAAA(ctx, sub, originHost)
 }
 
 func optString(s string) *string {

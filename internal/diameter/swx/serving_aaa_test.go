@@ -7,6 +7,8 @@ import (
 	"github.com/fiorix/go-diameter/v4/diam"
 	"github.com/fiorix/go-diameter/v4/diam/avp"
 	"github.com/fiorix/go-diameter/v4/diam/datatype"
+
+	"github.com/svinson1121/vectorcore-hss/internal/models"
 )
 
 // newSARRequest uses Origin-Host aaa.example.net / Origin-Realm example.net.
@@ -126,39 +128,119 @@ func TestMARUnknownSubscriber(t *testing.T) {
 	}
 }
 
-// SAR no longer records the AAA (that happens at MAR).
+// resultOf returns the Experimental-Result-Code, or the Result-Code.
+func resultOf(t *testing.T, ans *diam.Message) uint32 {
+	t.Helper()
+	if rc := findAVPDirect(ans, avp.ResultCode, 0); rc != nil {
+		return uint32(rc.Data.(datatype.Unsigned32))
+	}
+	er := requireDirectAVP(t, ans, avp.ExperimentalResult, 0)
+	code := findGroupedChildAVP(er.Data.(*diam.GroupedAVP), avp.ExperimentalResultCode, 0)
+	if code == nil {
+		t.Fatal("Experimental-Result without code")
+	}
+	return uint32(code.Data.(datatype.Unsigned32))
+}
+
+func sarResult(t *testing.T, h *Handlers, msg *diam.Message) (uint32, *diam.Message) {
+	t.Helper()
+	ans, err := h.SAR(nil, overTheWire(t, msg))
+	if err != nil {
+		t.Fatalf("SAR: %v", err)
+	}
+	ans = overTheWire(t, ans)
+	return resultOf(t, ans), ans
+}
+
+// SAR does not record the AAA (that happens at MAR).
 func TestSARDoesNotRecordServingAAA(t *testing.T) {
 	loadTestDict(t)
 	for _, sat := range []int{sarRegistration, sarAAAUserDataRequest, sarPGWUpdate} {
 		store := newPGWStore()
 		runSAR(t, newPGWTestHandlers(store), sarWithType(pgwTestIMSI, sat))
-		if len(store.aaaUpdates) != 0 || store.sub.ServingAAA != nil {
-			t.Fatalf("SAR %d recorded the serving AAA", sat)
+		if len(store.aaaUpdates) != 0 {
+			t.Fatalf("SAR %d wrote the serving AAA", sat)
 		}
 	}
 }
 
-func TestSARDeregistrationClearsOnlyOwnServingAAA(t *testing.T) {
+// TS 29.273 §8.1.2.2.2.2 step 2: a SAR from another AAA is rejected with
+// IDENTITY_ALREADY_REGISTERED and the AAA on record, for every type.
+func TestSARFromOtherAAARejected(t *testing.T) {
+	loadTestDict(t)
+	for _, sat := range []int{sarRegistration, sarAAAUserDataRequest, sarPGWUpdate, sarUserDeregistration, sarAdministrativeDeregistration} {
+		store := newPGWStore()
+		code, ans := sarResult(t, newPGWTestHandlers(store),
+			withOriginHost(sarWithType(pgwTestIMSI, sat, serviceSelectionAVP("ims"), mip6AgentInfoAVP("pgw1.epc", "epc")), "aaa2.example.net"))
+		if code != DiameterErrorIdentityAlreadyRegistered {
+			t.Fatalf("SAR %d result = %d, want 5005", sat, code)
+		}
+		if name := findAVPDirect(ans, avp3GPPAAAServerName, Vendor3GPP); name == nil ||
+			string(name.Data.(datatype.DiameterIdentity)) != testAAA {
+			t.Fatalf("SAR %d 3GPP-AAA-Server-Name = %v", sat, name)
+		}
+		if findAVPDirect(ans, avpNon3GPPUserData, Vendor3GPP) != nil || len(store.upserts) != 0 ||
+			len(store.aaaUpdates) != 0 || *store.sub.ServingAAA != testAAA {
+			t.Fatalf("SAR %d from another AAA had an effect", sat)
+		}
+	}
+}
+
+// No AAA on record: UNABLE_TO_COMPLY (Result-Code); PGW_UPDATE gets
+// IDENTITY_NOT_REGISTERED.
+func TestSARWithoutRegisteredAAA(t *testing.T) {
+	loadTestDict(t)
+	for sat, want := range map[int]uint32{
+		sarRegistration:       diam.UnableToComply,
+		sarAAAUserDataRequest: diam.UnableToComply,
+		sarUserDeregistration: diam.UnableToComply,
+		sarPGWUpdate:          DiameterErrorIdentityNotRegistered,
+	} {
+		store := newPGWStore()
+		store.sub.ServingAAA, store.sub.ServingAAARealm = nil, nil
+		code, ans := sarResult(t, newPGWTestHandlers(store),
+			sarWithType(pgwTestIMSI, sat, serviceSelectionAVP("ims"), mip6AgentInfoAVP("pgw1.epc", "epc")))
+		if code != want {
+			t.Fatalf("SAR %d result = %d, want %d", sat, code, want)
+		}
+		if want == diam.UnableToComply && findAVPDirect(ans, avp.ResultCode, 0) == nil {
+			t.Fatalf("SAR %d: UNABLE_TO_COMPLY must be a Result-Code", sat)
+		}
+		if len(store.upserts) != 0 {
+			t.Fatalf("SAR %d stored a PGW identity without a registered AAA", sat)
+		}
+	}
+}
+
+// Same AAA but no APN configuration: NO_NON_3GPP_SUBSCRIPTION and the AAA
+// name is removed.
+func TestSARNoAPNConfiguration(t *testing.T) {
 	loadTestDict(t)
 	store := newPGWStore()
-	store.sub.ServingAAA = strPtr(testAAA)
-	store.sub.ServingAAARealm = strPtr("example.net")
-	h := newPGWTestHandlers(store)
-
-	// A different (previous) AAA deregistering must not clear the current one.
-	runSAR(t, h, withOriginHost(sarWithType(pgwTestIMSI, sarUserDeregistration), "old-aaa.example.net"))
-	if store.sub.ServingAAA == nil || *store.sub.ServingAAA != testAAA {
-		t.Fatalf("serving AAA cleared by another AAA: %v", store.sub.ServingAAA)
+	store.apns = map[int]*models.APN{} // subscribed APN ids resolve to nothing
+	code, _ := sarResult(t, newPGWTestHandlers(store), sarWithType(pgwTestIMSI, sarRegistration))
+	if code != DiameterErrorUserNoNon3GPPSubscription {
+		t.Fatalf("result = %d, want 5450", code)
 	}
+	if store.sub.ServingAAA != nil {
+		t.Fatal("AAA name not removed")
+	}
+}
+
+func TestSARDeregistrationClearsServingAAA(t *testing.T) {
+	loadTestDict(t)
+	store := newPGWStore()
+	h := newPGWTestHandlers(store)
 
 	runSAR(t, h, sarWithType(pgwTestIMSI, sarUserDeregistration))
 	if store.sub.ServingAAA != nil || store.sub.ServingAAARealm != nil {
 		t.Fatalf("serving AAA not cleared: %v", store.sub.ServingAAA)
 	}
-
-	// Nothing on record: deregistration does not write.
+	// A second deregistration finds no AAA on record: UNABLE_TO_COMPLY, no write.
 	n := len(store.aaaUpdates)
-	runSAR(t, h, sarWithType(pgwTestIMSI, sarAdministrativeDeregistration))
+	if code, _ := sarResult(t, h, sarWithType(pgwTestIMSI, sarAdministrativeDeregistration)); code != diam.UnableToComply {
+		t.Fatalf("result = %d, want 5012", code)
+	}
 	if len(store.aaaUpdates) != n {
 		t.Fatal("deregistration wrote with no AAA on record")
 	}

@@ -52,6 +52,7 @@ const (
 const (
 	DiameterErrorIdentityNotRegistered     = uint32(5003)
 	DiameterErrorIdentityAlreadyRegistered = uint32(5005)
+	DiameterErrorUserNoNon3GPPSubscription = uint32(5450) // TS 29.273 §10.3.6
 )
 
 const (

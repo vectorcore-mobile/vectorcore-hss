@@ -61,6 +61,7 @@ func TestSARIncludesNon3GPPAPNAuthorizationData(t *testing.T) {
 			Enabled:    &enabled,
 			DefaultAPN: 1,
 			APNList:    "1",
+			ServingAAA: strPtr("aaa.example.net"),
 		},
 		apns: map[int]*models.APN{
 			1: {
