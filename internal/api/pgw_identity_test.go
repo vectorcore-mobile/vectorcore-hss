@@ -13,6 +13,7 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humachi"
 	"github.com/go-chi/chi/v5"
 
+	"github.com/svinson1121/vectorcore-hss/internal/geored"
 	"github.com/svinson1121/vectorcore-hss/internal/models"
 )
 
@@ -164,5 +165,27 @@ func TestPGWIdentityRoutes(t *testing.T) {
 		if w.Code != tc.want || !strings.Contains(w.Body.String(), tc.body) {
 			t.Fatalf("%s %s = %d %s, want %d containing %q", tc.method, tc.path, w.Code, w.Body.String(), tc.want, tc.body)
 		}
+	}
+}
+
+type georedRec struct{ del []string }
+
+func (g *georedRec) Status() []geored.PeerStatus                     { return nil }
+func (g *georedRec) TriggerResync(context.Context)                   {}
+func (g *georedRec) TriggerResyncPeer(context.Context, string) error { return nil }
+func (g *georedRec) PublishOAMPut(geored.EventType, interface{})     {}
+func (g *georedRec) PublishOAMDel(geored.EventType, interface{})     {}
+func (g *georedRec) PublishPGWIdentityDel(imsi, apn string)          { g.del = append(g.del, imsi+"/"+apn) }
+
+func TestDeletePGWIdentityPublishesGeored(t *testing.T) {
+	s := newTestServer(t)
+	seedPGWIdentities(t, s)
+	g := &georedRec{}
+	s.WithGeored(g)
+	if _, err := s.deletePGWIdentity(context.Background(), &PGWIdentityDeleteInput{IMSI: "311435300070599", APN: "IMS"}); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if len(g.del) != 1 || g.del[0] != "311435300070599/ims" {
+		t.Fatalf("geored del = %v", g.del)
 	}
 }

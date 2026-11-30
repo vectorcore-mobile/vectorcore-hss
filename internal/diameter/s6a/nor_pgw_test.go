@@ -10,6 +10,7 @@ import (
 	"github.com/fiorix/go-diameter/v4/diam/datatype"
 
 	"github.com/svinson1121/vectorcore-hss/internal/diameter/avputil"
+	"github.com/svinson1121/vectorcore-hss/internal/geored"
 	"github.com/svinson1121/vectorcore-hss/internal/models"
 )
 
@@ -217,4 +218,38 @@ func TestNOR_TriggersPPROnlyOnChange(t *testing.T) {
 	store.pgw = []models.PGWIdentity{imsPGW()}
 	nor(serviceSelection("ims"))
 	expectPPR(t, calls, false)
+}
+
+type norRecPub struct {
+	geored.NoopTypedPublisher
+	put []geored.PayloadPGWIdentity
+	del []string
+}
+
+func (r *norRecPub) PublishPGWIdentityPut(p geored.PayloadPGWIdentity) { r.put = append(r.put, p) }
+func (r *norRecPub) PublishPGWIdentityDel(imsi, apn string)            { r.del = append(r.del, imsi+"/"+apn) }
+
+func TestNOR_PublishesGeored(t *testing.T) {
+	store := imsStore()
+	pub := &norRecPub{}
+	h := newS6aTestHandlers(store)
+	h.WithGeored(pub)
+	nor := func(avps ...*diam.AVP) {
+		t.Helper()
+		if _, err := h.NOR(nil, decodeMessageForTest(t, norPGW(store.sub.IMSI, avps...))); err != nil {
+			t.Fatalf("NOR: %v", err)
+		}
+	}
+
+	nor(pgwAgentInfo(), serviceSelection("ims"))
+	nor(pgwAgentInfo(), serviceSelection("ims")) // unchanged
+	nor(serviceSelection("ims"))                 // removed
+	nor(serviceSelection("ims"))                 // nothing to remove
+
+	if len(pub.put) != 1 || pub.put[0].IMSI != store.sub.IMSI || pub.put[0].Source != models.PGWIdentitySourceS6aNOR {
+		t.Fatalf("put events = %+v", pub.put)
+	}
+	if len(pub.del) != 1 || pub.del[0] != store.sub.IMSI+"/ims" {
+		t.Fatalf("del events = %v", pub.del)
+	}
 }

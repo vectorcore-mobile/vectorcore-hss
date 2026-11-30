@@ -8,6 +8,7 @@ import (
 	"github.com/fiorix/go-diameter/v4/diam/avp"
 	"github.com/fiorix/go-diameter/v4/diam/datatype"
 	"github.com/svinson1121/vectorcore-hss/internal/config"
+	"github.com/svinson1121/vectorcore-hss/internal/geored"
 	"github.com/svinson1121/vectorcore-hss/internal/repository"
 	"go.uber.org/zap"
 )
@@ -30,6 +31,14 @@ type Handlers struct {
 	// IDR sender so the serving MME learns the PGW now holding the PDN
 	// connection on non-3GPP access.
 	onPGWIdentityChanged func(imsi string)
+	pub                  geored.TypedPublisher
+}
+
+// WithGeored attaches a GeoRed publisher: serving AAA and PGW identity
+// changes are replicated to peers.
+func (h *Handlers) WithGeored(pub geored.TypedPublisher) *Handlers {
+	h.pub = pub
+	return h
 }
 
 // WithOnPGWIdentityChanged sets the callback run after a SAR PGW_UPDATE
@@ -47,6 +56,7 @@ func NewHandlers(cfg *config.Config, store repository.Repository, log *zap.Logge
 		originRealm: cfg.HSS.OriginRealm,
 		peers:       peers,
 		pending:     make(map[swxTransactionKey]swxTransaction),
+		pub:         geored.NoopTypedPublisher{},
 	}
 }
 

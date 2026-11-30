@@ -1492,3 +1492,7 @@ func (s *s6cStore) DeletePGWIdentity(_ context.Context, _ int, _ string) error {
 func (s *s6cStore) UpdateServingAAA(_ context.Context, _ string, _ *repository.ServingAAAUpdate) error {
 	return nil
 }
+
+func (s *s6cStore) ListAllPGWIdentities(_ context.Context) ([]models.PGWIdentity, error) {
+	return nil, nil
+}

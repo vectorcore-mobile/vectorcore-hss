@@ -74,6 +74,8 @@ type Repository interface {
 
 	// PGW identity per subscriber and APN (TS 29.273 PGW_UPDATE, TS 29.272 NOR).
 	// The APN is normalised with models.PGWIdentityAPNKey on every call.
+	// Upsert sets UpdatedAt to now unless the record already carries one
+	// (GeoRed keeps the origin node's timestamp).
 	UpsertPGWIdentity(ctx context.Context, rec *models.PGWIdentity) error
 	GetPGWIdentity(ctx context.Context, subscriberID int, apn string) (*models.PGWIdentity, error)
 	ListPGWIdentitiesBySubscriber(ctx context.Context, subscriberID int) ([]models.PGWIdentity, error)
@@ -116,6 +118,7 @@ type Repository interface {
 	ListAllSubscribers(ctx context.Context) ([]models.Subscriber, error)
 	ListAllIMSSubscribers(ctx context.Context) ([]models.IMSSubscriber, error)
 	ListAllServingAPN(ctx context.Context) ([]GeoredServingAPN, error)
+	ListAllPGWIdentities(ctx context.Context) ([]models.PGWIdentity, error)
 
 	// GeoRed — OAM record apply (used when receiving OAM events from peers).
 	UpsertSubscriber(ctx context.Context, rec *models.Subscriber) error

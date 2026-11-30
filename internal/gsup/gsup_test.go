@@ -1019,3 +1019,7 @@ func (m *mockStore) DeletePGWIdentity(_ context.Context, _ int, _ string) error 
 func (m *mockStore) UpdateServingAAA(_ context.Context, _ string, _ *repository.ServingAAAUpdate) error {
 	return nil
 }
+
+func (m *mockStore) ListAllPGWIdentities(_ context.Context) ([]models.PGWIdentity, error) {
+	return nil, nil
+}

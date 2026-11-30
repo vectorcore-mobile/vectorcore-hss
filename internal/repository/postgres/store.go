@@ -614,7 +614,9 @@ func (s *Store) GetSubscriberRoutingsBySubscriberAndAPNs(ctx context.Context, su
 
 func (s *Store) UpsertPGWIdentity(ctx context.Context, rec *models.PGWIdentity) error {
 	rec.APN = models.PGWIdentityAPNKey(rec.APN)
-	rec.UpdatedAt = time.Now().UTC()
+	if rec.UpdatedAt.IsZero() {
+		rec.UpdatedAt = time.Now().UTC()
+	}
 	return s.db.WithContext(ctx).
 		Clauses(clause.OnConflict{
 			Columns: []clause.Column{{Name: "subscriber_id"}, {Name: "apn"}},
@@ -640,6 +642,14 @@ func (s *Store) GetPGWIdentity(ctx context.Context, subscriberID int, apn string
 func (s *Store) ListPGWIdentitiesBySubscriber(ctx context.Context, subscriberID int) ([]models.PGWIdentity, error) {
 	var out []models.PGWIdentity
 	if err := s.db.WithContext(ctx).Where("subscriber_id = ?", subscriberID).Order("apn").Find(&out).Error; err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Store) ListAllPGWIdentities(ctx context.Context) ([]models.PGWIdentity, error) {
+	var out []models.PGWIdentity
+	if err := s.db.WithContext(ctx).Find(&out).Error; err != nil {
 		return nil, err
 	}
 	return out, nil

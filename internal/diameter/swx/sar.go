@@ -11,6 +11,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/svinson1121/vectorcore-hss/internal/diameter/avputil"
+	"github.com/svinson1121/vectorcore-hss/internal/geored"
 	"github.com/svinson1121/vectorcore-hss/internal/models"
 	"github.com/svinson1121/vectorcore-hss/internal/repository"
 )
@@ -125,6 +126,9 @@ func (h *Handlers) storePGWIdentity(ctx context.Context, msg *diam.Message, sar 
 		zap.String("host", info.Host), zap.String("realm", info.Realm),
 		zap.Stringer("ipv4", info.IPv4), zap.Stringer("ipv6", info.IPv6),
 		zap.Bool("changed", changed))
+	if changed {
+		h.pub.PublishPGWIdentityPut(geored.PGWIdentityPayload(sub.IMSI, rec))
+	}
 
 	// The MME must learn the PGW now serving the APN, so a later handover
 	// attach / PDN connection with request type "handover" on LTE goes to it
@@ -179,6 +183,9 @@ func (h *Handlers) trackServingAAA(ctx context.Context, sub *models.Subscriber, 
 		h.log.Warn("swx: serving AAA update failed", zap.String("imsi", sub.IMSI), zap.Error(err))
 		return
 	}
+	h.pub.PublishServingAAA(geored.PayloadServingAAA{
+		IMSI: sub.IMSI, ServingAAA: update.ServingAAA, ServingAAARealm: update.Realm, Timestamp: update.Timestamp,
+	})
 	h.log.Info("swx: serving AAA updated", zap.String("imsi", sub.IMSI),
 		zap.String("aaa", originHost), zap.Bool("cleared", update.ServingAAA == nil))
 }

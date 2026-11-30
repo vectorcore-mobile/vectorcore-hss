@@ -86,6 +86,9 @@ func (s *Server) deletePGWIdentity(ctx context.Context, input *PGWIdentityDelete
 		return nil, huma.Error500InternalServerError("db error", err)
 	}
 	s.log.Info("api: PGW identity deleted", zap.String("imsi", input.IMSI), zap.String("apn", rec.APN))
+	if s.geored != nil {
+		s.geored.PublishPGWIdentityDel(input.IMSI, rec.APN)
+	}
 
 	// The MME and AAA hold copies; push the updated subscription to both.
 	imsi := input.IMSI

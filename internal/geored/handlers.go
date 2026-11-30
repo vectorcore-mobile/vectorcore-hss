@@ -164,6 +164,30 @@ func applyEvent(ctx context.Context, store repository.Repository, e Event, log *
 		}
 		_ = store.DeleteServingAPNBySession(ctx, p.PCRFSessionID)
 
+	case EventServingAAA:
+		var p PayloadServingAAA
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			log.Warn("geored: bad serving_aaa payload", zap.Error(err))
+			return
+		}
+		applyServingAAA(ctx, store, p)
+
+	case EventPGWIdentityPut:
+		var p PayloadPGWIdentity
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			log.Warn("geored: bad pgw_identity_put payload", zap.Error(err))
+			return
+		}
+		applyPGWIdentityPut(ctx, store, p)
+
+	case EventPGWIdentityDel:
+		var p PayloadPGWIdentityDel
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			log.Warn("geored: bad pgw_identity_del payload", zap.Error(err))
+			return
+		}
+		applyPGWIdentityDel(ctx, store, p)
+
 	// OAM Put events carry a PayloadOAMPut wrapping the JSON-encoded model.
 	case EventSubscriberPut, EventAUCPut, EventAPNPut, EventIMSSubPut, EventEIRPut:
 		var oam PayloadOAMPut

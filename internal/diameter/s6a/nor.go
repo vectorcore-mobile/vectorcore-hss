@@ -14,6 +14,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/svinson1121/vectorcore-hss/internal/diameter/avputil"
+	"github.com/svinson1121/vectorcore-hss/internal/geored"
 	"github.com/svinson1121/vectorcore-hss/internal/models"
 	"github.com/svinson1121/vectorcore-hss/internal/repository"
 )
@@ -141,6 +142,7 @@ func (h *Handlers) handleNORPGWIdentity(msg *diam.Message, imsi string) (uint32,
 		zap.Stringer("ipv4", info.IPv4), zap.Stringer("ipv6", info.IPv6),
 		zap.Bool("changed", changed))
 	if changed {
+		h.pub.PublishPGWIdentityPut(geored.PGWIdentityPayload(imsi, rec))
 		h.notifyPGWIdentityChanged(imsi)
 	}
 	return 0, nil
@@ -172,6 +174,7 @@ func (h *Handlers) deleteNORPGWIdentity(ctx context.Context, sub *models.Subscri
 		return diam.UnableToComply, err
 	}
 	h.log.Info("s6a: NOR removed PGW identity", zap.String("imsi", sub.IMSI), zap.String("apn", existing.APN))
+	h.pub.PublishPGWIdentityDel(sub.IMSI, existing.APN)
 	h.notifyPGWIdentityChanged(sub.IMSI)
 	return 0, nil
 }

@@ -95,6 +95,7 @@ func (s *Server) WithGeored(pub geored.TypedPublisher) *Server {
 	s.s6a.WithGeored(pub)
 	s.cxH.WithGeored(pub)
 	s.gxH.WithGeored(pub)
+	s.swxH.WithGeored(pub)
 	return s
 }
 

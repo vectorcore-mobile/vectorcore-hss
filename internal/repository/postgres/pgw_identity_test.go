@@ -100,3 +100,24 @@ func TestUpdateServingAAASetAndClear(t *testing.T) {
 		t.Fatalf("after clear: %+v err=%v", sub, err)
 	}
 }
+
+func TestUpsertPGWIdentityKeepsGivenUpdatedAt(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	origin := time.Date(2026, 11, 30, 20, 29, 0, 0, time.UTC)
+	if err := s.UpsertPGWIdentity(ctx, &models.PGWIdentity{SubscriberID: 1, APN: "ims", MIPHomeAgentHost: strp("pgw"), Source: "swx_pgw_update", UpdatedAt: origin}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertPGWIdentity(ctx, &models.PGWIdentity{SubscriberID: 1, APN: "internet", MIPHomeAgentHost: strp("pgw"), Source: "s6a_nor"}); err != nil {
+		t.Fatal(err)
+	}
+	all, err := s.ListAllPGWIdentities(ctx)
+	if err != nil || len(all) != 2 {
+		t.Fatalf("list all = %+v err=%v", all, err)
+	}
+	ims, _ := s.GetPGWIdentity(ctx, 1, "ims")
+	inet, _ := s.GetPGWIdentity(ctx, 1, "internet")
+	if !ims.UpdatedAt.Equal(origin) || time.Since(inet.UpdatedAt) > time.Minute {
+		t.Fatalf("updated_at ims=%v internet=%v", ims.UpdatedAt, inet.UpdatedAt)
+	}
+}
