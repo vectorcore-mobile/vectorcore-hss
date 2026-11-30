@@ -33,14 +33,7 @@ func (h *Handlers) buildNon3GPPUserData(ctx context.Context, sub *models.Subscri
 }
 
 func (h *Handlers) buildSWxAPNConfigurations(ctx context.Context, sub *models.Subscriber) []*diam.AVP {
-	defaultStr := strconv.Itoa(sub.DefaultAPN)
-	ordered := []string{defaultStr}
-	for _, id := range strings.Split(sub.APNList, ",") {
-		id = strings.TrimSpace(id)
-		if id != "" && id != defaultStr {
-			ordered = append(ordered, id)
-		}
-	}
+	ordered := subscriberAPNOrder(sub)
 
 	// PDN GW identity per APN (SWx PGW_UPDATE / S6a NOR), so the ePDG/TWAN
 	// can select the PGW already serving the APN on LTE (TS 29.273 §8.2.3.1,
@@ -122,4 +115,19 @@ func boolToPreemption(b *bool, def bool) int32 {
 		return 0
 	}
 	return 1
+}
+
+// subscriberAPNOrder returns the subscriber's APN ids in APN-Configuration
+// order: default APN first, then apn_list. The Context-Identifier of each
+// APN-Configuration is its 1-based position here.
+func subscriberAPNOrder(sub *models.Subscriber) []string {
+	defaultStr := strconv.Itoa(sub.DefaultAPN)
+	ordered := []string{defaultStr}
+	for _, id := range strings.Split(sub.APNList, ",") {
+		id = strings.TrimSpace(id)
+		if id != "" && id != defaultStr {
+			ordered = append(ordered, id)
+		}
+	}
+	return ordered
 }

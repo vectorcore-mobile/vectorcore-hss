@@ -173,7 +173,6 @@ func TestSARPGWUpdateWithoutAgentInfoStoresNothing(t *testing.T) {
 	for name, extra := range map[string][]*diam.AVP{
 		"no MIP6-Agent-Info":    {diam.NewAVP(avp.ServiceSelection, avp.Mbit, 0, datatype.UTF8String("ims"))},
 		"empty MIP6-Agent-Info": {diam.NewAVP(avp.ServiceSelection, avp.Mbit, 0, datatype.UTF8String("ims")), mip6AgentInfoAVP("", "")},
-		"no Service-Selection":  {mip6AgentInfoAVP("pgw1", "epc")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			store := newPGWStore()
@@ -284,5 +283,63 @@ func TestSARPGWUpdateWithoutAgentInfoDoesNotTriggerIDR(t *testing.T) {
 	case <-calls:
 		t.Fatal("IDR triggered without a stored identity")
 	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+// TS 29.273 §8.1.2.2.2.2 PGW_UPDATE: the APN must be identified (Service-
+// Selection or Context-Identifier) and subscribed, or covered by the wildcard
+// APN; otherwise DIAMETER_UNABLE_TO_COMPLY as a Result-Code.
+func TestSARPGWUpdateAPNValidation(t *testing.T) {
+	loadTestDict(t)
+	agent := func() *diam.AVP { return mip6AgentInfoAVP("pgw1.epc.example.org", "epc.example.org") }
+	cid := func(v uint32) *diam.AVP {
+		return diam.NewAVP(avp.ContextIdentifier, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Unsigned32(v))
+	}
+
+	for _, tc := range []struct {
+		name     string
+		apns     map[int]*models.APN
+		apnList  string
+		avps     []*diam.AVP
+		want     uint32
+		storedAs string // "" = nothing stored
+	}{
+		{name: "subscribed, full APN form", avps: []*diam.AVP{serviceSelectionAVP("IMS.mnc435.mcc311.gprs"), agent()},
+			want: diam.Success, storedAs: "ims"},
+		{name: "not subscribed", avps: []*diam.AVP{serviceSelectionAVP("internet"), agent()},
+			want: diam.UnableToComply},
+		{name: "wildcard subscribed", apnList: "1,2",
+			apns: map[int]*models.APN{1: {APNID: 1, APN: "ims"}, 2: {APNID: 2, APN: "*"}},
+			avps: []*diam.AVP{serviceSelectionAVP("corp.example"), agent()}, want: diam.Success, storedAs: "corp.example"},
+		{name: "context identifier only", apnList: "1,2",
+			apns: map[int]*models.APN{1: {APNID: 1, APN: "internet"}, 2: {APNID: 2, APN: "ims"}},
+			avps: []*diam.AVP{cid(2), agent()}, want: diam.Success, storedAs: "ims"},
+		{name: "unknown context identifier", avps: []*diam.AVP{cid(9), agent()}, want: diam.UnableToComply},
+		{name: "no APN in request", avps: []*diam.AVP{agent()}, want: diam.UnableToComply},
+		{name: "not subscribed, no MIP6-Agent-Info", avps: []*diam.AVP{serviceSelectionAVP("internet")},
+			want: diam.UnableToComply},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newPGWStore()
+			if tc.apns != nil {
+				store.apns = tc.apns
+			}
+			if tc.apnList != "" {
+				store.sub.APNList = tc.apnList
+			}
+			code, ans := sarResult(t, newPGWTestHandlers(store), sarWithType(pgwTestIMSI, sarPGWUpdate, tc.avps...))
+			if code != tc.want {
+				t.Fatalf("result = %d, want %d", code, tc.want)
+			}
+			if tc.want == diam.UnableToComply && findAVPDirect(ans, avp.ResultCode, 0) == nil {
+				t.Fatal("UNABLE_TO_COMPLY must be a Result-Code")
+			}
+			switch {
+			case tc.storedAs == "" && len(store.upserts) != 0:
+				t.Fatalf("stored %+v, want nothing", store.upserts)
+			case tc.storedAs != "" && (len(store.upserts) != 1 || models.PGWIdentityAPNKey(store.upserts[0].APN) != tc.storedAs):
+				t.Fatalf("stored %+v, want one for %q", store.upserts, tc.storedAs)
+			}
+		})
 	}
 }

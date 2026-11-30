@@ -157,7 +157,7 @@ func TestSARDoesNotRecordServingAAA(t *testing.T) {
 	loadTestDict(t)
 	for _, sat := range []int{sarRegistration, sarAAAUserDataRequest, sarPGWUpdate} {
 		store := newPGWStore()
-		runSAR(t, newPGWTestHandlers(store), sarWithType(pgwTestIMSI, sat))
+		runSAR(t, newPGWTestHandlers(store), sarWithType(pgwTestIMSI, sat, serviceSelectionAVP("ims")))
 		if len(store.aaaUpdates) != 0 {
 			t.Fatalf("SAR %d wrote the serving AAA", sat)
 		}

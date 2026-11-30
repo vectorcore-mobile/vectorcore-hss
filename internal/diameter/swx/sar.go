@@ -2,6 +2,7 @@ package swx
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"time"
 
@@ -69,8 +70,11 @@ func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 			h.buildNon3GPPUserData(ctx, sub, accessStatus))
 	case sarPGWUpdate:
 		// No Non-3GPP-User-Data in the answer for PGW_UPDATE.
-		if err := h.storePGWIdentity(ctx, msg, &sar, sub); err != nil {
-			return avputil.ConstructFailureAnswer(msg, sar.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
+		if rej, err := h.storePGWIdentity(ctx, msg, &sar, sub); rej != nil || err != nil {
+			if rej == nil {
+				rej = avputil.ConstructBaseFailureAnswer(msg, sar.SessionID, h.originHost, h.originRealm, diam.UnableToComply)
+			}
+			return rej, err
 		}
 	case sarUserDeregistration, sarAdministrativeDeregistration:
 		// Deregistration — success only, no profile data. Stored PGW
@@ -83,19 +87,43 @@ func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	return ans, nil
 }
 
-// storePGWIdentity handles SAR PGW_UPDATE (TS 29.273 §8.1.2.2): store the PDN
-// GW identity (MIP6-Agent-Info) for the APN (Service-Selection) so the HSS can
-// hand it to the MME for a handover attach (TS 23.402 §8.2, TS 29.272 §7.3.35).
-// A request without Service-Selection or a usable MIP6-Agent-Info is answered
-// with success and stores nothing, so a malformed update never fails the
-// non-3GPP attach.
-func (h *Handlers) storePGWIdentity(ctx context.Context, msg *diam.Message, sar *SAR, sub *models.Subscriber) error {
-	apn := strings.TrimSpace(string(sar.ServiceSelection))
+// storePGWIdentity handles SAR PGW_UPDATE (TS 29.273 §8.1.2.2.2.2): store the
+// PDN GW identity (MIP6-Agent-Info) for the APN so the HSS can hand it to the
+// MME for a handover attach (TS 23.402 §8.2, TS 29.272 §7.3.35). It returns a
+// rejection answer, or nil when the request was handled:
+//
+//   - the APN is identified by Service-Selection (the APN Id), or else by
+//     Context-Identifier (position in the APN-Configuration list);
+//   - neither identifies an APN, or the APN is not in the subscription and no
+//     wildcard APN ("*") is subscribed → DIAMETER_UNABLE_TO_COMPLY;
+//   - with the wildcard APN, the identity is stored for the requested APN.
+//
+// A PGW_UPDATE for a valid APN without a usable MIP6-Agent-Info stores nothing
+// and is answered with success (the spec does not define an HSS error for
+// it; the PGW must send it on its first S6b AAR, TS 29.273 §9.1.2.2.1). The
+// "static PDN GW subscribed" rule is not applied: this HSS has no static PGW
+// in the subscription (apn.pgw_address is not sent to the MME or AAA).
+func (h *Handlers) storePGWIdentity(ctx context.Context, msg *diam.Message, sar *SAR, sub *models.Subscriber) (*diam.Message, error) {
+	unableToComply := func() *diam.Message {
+		return avputil.ConstructBaseFailureAnswer(msg, sar.SessionID, h.originHost, h.originRealm, diam.UnableToComply)
+	}
+
+	apn, how, err := h.resolvePGWUpdateAPN(ctx, sub, sar)
+	if err != nil {
+		return unableToComply(), err
+	}
+	if apn == "" {
+		h.log.Warn("swx: SAR PGW_UPDATE rejected, APN not in subscription",
+			zap.String("imsi", sub.IMSI), zap.String("service_selection", string(sar.ServiceSelection)),
+			zap.Uint32("context_identifier", uint32(sar.ContextIdentifier)), zap.String("reason", how))
+		return unableToComply(), nil
+	}
+
 	info, ok := avputil.FindMIP6AgentInfo(msg)
-	if apn == "" || !ok {
-		h.log.Warn("swx: SAR PGW_UPDATE without Service-Selection or MIP6-Agent-Info, nothing stored",
-			zap.String("imsi", sub.IMSI), zap.String("apn", apn), zap.Bool("mip6_agent_info", ok))
-		return nil
+	if !ok {
+		h.log.Warn("swx: SAR PGW_UPDATE without MIP6-Agent-Info, nothing stored",
+			zap.String("imsi", sub.IMSI), zap.String("apn", apn))
+		return nil, nil
 	}
 
 	rec := &models.PGWIdentity{
@@ -122,13 +150,13 @@ func (h *Handlers) storePGWIdentity(ctx context.Context, msg *diam.Message, sar 
 
 	if err := h.store.UpsertPGWIdentity(ctx, rec); err != nil {
 		h.log.Error("swx: SAR PGW_UPDATE store failed", zap.String("imsi", sub.IMSI), zap.String("apn", apn), zap.Error(err))
-		return err
+		return unableToComply(), err
 	}
 	h.log.Info("swx: SAR PGW_UPDATE stored PGW identity",
 		zap.String("imsi", sub.IMSI), zap.String("apn", rec.APN),
 		zap.String("host", info.Host), zap.String("realm", info.Realm),
 		zap.Stringer("ipv4", info.IPv4), zap.Stringer("ipv6", info.IPv6),
-		zap.Bool("changed", changed))
+		zap.String("apn_match", how), zap.Bool("changed", changed))
 	if changed {
 		h.pub.PublishPGWIdentityPut(geored.PGWIdentityPayload(sub.IMSI, rec))
 	}
@@ -140,7 +168,60 @@ func (h *Handlers) storePGWIdentity(ctx context.Context, msg *diam.Message, sar 
 	if changed && h.onPGWIdentityChanged != nil {
 		go h.onPGWIdentityChanged(sub.IMSI)
 	}
-	return nil
+	return nil, nil
+}
+
+// wildcardAPN is the wildcard APN Network Identifier (TS 23.003 §9.2).
+const wildcardAPN = "*"
+
+// resolvePGWUpdateAPN returns the APN a PGW_UPDATE applies to and how it was
+// matched ("subscribed", "wildcard", "context_identifier"), or "" with the
+// reason when the request identifies no subscribed APN.
+func (h *Handlers) resolvePGWUpdateAPN(ctx context.Context, sub *models.Subscriber, sar *SAR) (string, string, error) {
+	type entry struct {
+		cid  uint32
+		name string
+	}
+	var subscribed []entry
+	for i, idStr := range subscriberAPNOrder(sub) {
+		id, err := strconv.Atoi(strings.TrimSpace(idStr))
+		if err != nil || id <= 0 {
+			continue
+		}
+		a, err := h.store.GetAPNByID(ctx, id)
+		if err == repository.ErrNotFound {
+			continue
+		}
+		if err != nil {
+			return "", "", err
+		}
+		subscribed = append(subscribed, entry{cid: uint32(i + 1), name: strings.TrimSpace(a.APN)})
+	}
+
+	if req := strings.TrimSpace(string(sar.ServiceSelection)); req != "" {
+		key := models.PGWIdentityAPNKey(req)
+		wildcard := false
+		for _, e := range subscribed {
+			if models.PGWIdentityAPNKey(e.name) == key {
+				return req, "subscribed", nil
+			}
+			wildcard = wildcard || e.name == wildcardAPN
+		}
+		if wildcard {
+			return req, "wildcard", nil
+		}
+		return "", "apn_not_subscribed", nil
+	}
+
+	if cid := uint32(sar.ContextIdentifier); cid != 0 {
+		for _, e := range subscribed {
+			if e.cid == cid && e.name != wildcardAPN {
+				return e.name, "context_identifier", nil
+			}
+		}
+		return "", "context_identifier_unknown", nil
+	}
+	return "", "no_apn_in_request", nil
 }
 
 // trackServingAAA applies SAR deregistration: USER_DEREGISTRATION /
