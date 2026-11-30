@@ -58,6 +58,7 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
         <rule avp="SIP-Auth-Data-Item" required="false" max="1"/>
         <rule avp="ANID" required="false" max="1"/>
         <rule avp="AN-Trusted" required="false" max="1"/>
+        <rule avp="AAA-Failure-Indication" required="false" max="1"/>
       </request>
       <answer>
         <rule avp="Session-Id" required="true" max="1"/>
@@ -69,6 +70,7 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
         <rule avp="User-Name" required="false" max="1"/>
         <rule avp="SIP-Number-Auth-Items" required="false" max="1"/>
         <rule avp="SIP-Auth-Data-Item" required="false"/>
+        <rule avp="3GPP-AAA-Server-Name" required="false" max="1"/>
       </answer>
     </command>
     <command code="304" short="RT" name="Registration-Termination">
@@ -253,6 +255,13 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
     </avp>
     <avp name="MIP6-Home-Link-Prefix" code="125" must="M" must-not="V" may-encrypt="N">
       <data type="OctetString"/>
+    </avp>
+    <!-- TS 29.273 §8.2.3.21 / §8.2.3.24 -->
+    <avp name="AAA-Failure-Indication" code="1518" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+      <data type="Unsigned32"/>
+    </avp>
+    <avp name="3GPP-AAA-Server-Name" code="318" must="M,V" must-not="-" may-encrypt="N" vendor-id="10415">
+      <data type="DiameterIdentity"/>
     </avp>
     <avp name="ANID" code="1504" must="M,V" must-not="-" may-encrypt="N" vendor-id="10415">
       <data type="UTF8String"/>

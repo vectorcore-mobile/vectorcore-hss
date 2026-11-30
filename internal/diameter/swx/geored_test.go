@@ -38,13 +38,29 @@ func TestSARPublishesGeoredOnChangeOnly(t *testing.T) {
 		*pub.put[1].MIPHomeAgentHost != "pgw2.epc.example.org" || pub.put[1].Source != "swx_pgw_update" {
 		t.Fatalf("pgw_identity_put events = %+v", pub.put)
 	}
-	if len(pub.aaa) != 1 || *pub.aaa[0].ServingAAA != testAAA {
-		t.Fatalf("serving_aaa events = %+v, want one for %s", pub.aaa, testAAA)
+	if len(pub.aaa) != 0 {
+		t.Fatalf("SAR PGW_UPDATE must not publish serving_aaa: %+v", pub.aaa)
 	}
 
+	// Deregistration from the AAA on record publishes a clear.
+	store.sub.ServingAAA = strPtr(testAAA)
 	runSAR(t, h, sarWithType(pgwTestIMSI, sarUserDeregistration))
-	if len(pub.aaa) != 2 || pub.aaa[1].ServingAAA != nil {
+	if len(pub.aaa) != 1 || pub.aaa[0].ServingAAA != nil {
 		t.Fatalf("deregistration should publish a clear: %+v", pub.aaa)
+	}
+}
+
+func TestMARPublishesServingAAA(t *testing.T) {
+	h, _ := newMARHandlerWithStore(t, nil)
+	pub := &recPub{}
+	h.WithGeored(pub)
+	ans, err := h.MAR(nil, marFrom(testAAA, false))
+	if err != nil {
+		t.Fatalf("MAR: %v", err)
+	}
+	requireSuccess(t, ans)
+	if len(pub.aaa) != 1 || pub.aaa[0].ServingAAA == nil || *pub.aaa[0].ServingAAA != testAAA || pub.aaa[0].IMSI != testSWxIMSI {
+		t.Fatalf("serving_aaa events = %+v", pub.aaa)
 	}
 }
 

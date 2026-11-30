@@ -49,7 +49,7 @@ func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	satType := int(sar.ServerAssignmentType)
 	h.log.Debug("swx: SAR", zap.String("imsi", imsi), zap.Int("sat", satType))
 
-	h.trackServingAAA(ctx, sub, satType, string(sar.OriginHost), string(sar.OriginRealm))
+	h.trackServingAAA(ctx, sub, satType, string(sar.OriginHost))
 
 	ans := avputil.ConstructSuccessAnswer(msg, sar.SessionID, h.originHost, h.originRealm, AppIDSWx)
 	ans.NewAVP(avp.UserName, avp.Mbit, 0, datatype.UTF8String(imsi))
@@ -140,54 +140,22 @@ func (h *Handlers) storePGWIdentity(ctx context.Context, msg *diam.Message, sar 
 	return nil
 }
 
-// trackServingAAA records the 3GPP AAA Server serving the subscriber, the
-// destination of SWx PPR (TS 29.273 §8.1.2.2.2 / §8.1.2.3). TS 29.273 stores
-// it on REGISTRATION; it is also taken from RE_REGISTRATION,
-// AAA_USER_DATA_REQUEST and PGW_UPDATE because some AAA servers (including
-// vectorcore-aaa) never send REGISTRATION, and any of these proves the user is
-// served by that AAA. Deregistration clears it, but only when it comes from
-// the AAA on record, so a late deregistration from a previous AAA cannot erase
-// the current one. Failures are logged and do not fail the SAR.
-func (h *Handlers) trackServingAAA(ctx context.Context, sub *models.Subscriber, satType int, originHost, originRealm string) {
+// trackServingAAA applies SAR deregistration to the 3GPP AAA Server on record:
+// USER_DEREGISTRATION / ADMINISTRATIVE_DEREGISTRATION remove its name
+// (TS 29.273 §8.1.2.2.2.2 step 3), but only when the request comes from that
+// AAA Server, so a late deregistration from a previous one cannot erase the
+// current one. The name itself is stored at authentication (MAR, see
+// marServingAAA), not here. Stored PGW identities are not touched.
+func (h *Handlers) trackServingAAA(ctx context.Context, sub *models.Subscriber, satType int, originHost string) {
+	if satType != sarUserDeregistration && satType != sarAdministrativeDeregistration {
+		return
+	}
+	current, _ := servingAAA(sub)
 	originHost = strings.TrimSpace(originHost)
-	if originHost == "" {
+	if current == "" || originHost == "" || !strings.EqualFold(current, originHost) {
 		return
 	}
-	current := ""
-	if sub.ServingAAA != nil {
-		current = *sub.ServingAAA
-	}
-
-	var update *repository.ServingAAAUpdate
-	switch satType {
-	case sarRegistration, sarReRegistration, sarAAAUserDataRequest, sarPGWUpdate:
-		currentRealm := ""
-		if sub.ServingAAARealm != nil {
-			currentRealm = *sub.ServingAAARealm
-		}
-		if strings.EqualFold(current, originHost) && strings.EqualFold(currentRealm, originRealm) {
-			return
-		}
-		now := time.Now().UTC()
-		update = &repository.ServingAAAUpdate{ServingAAA: optString(originHost), Realm: optString(originRealm), Timestamp: &now}
-	case sarUserDeregistration, sarAdministrativeDeregistration:
-		if current == "" || !strings.EqualFold(current, originHost) {
-			return
-		}
-		update = &repository.ServingAAAUpdate{}
-	default:
-		return
-	}
-
-	if err := h.store.UpdateServingAAA(ctx, sub.IMSI, update); err != nil {
-		h.log.Warn("swx: serving AAA update failed", zap.String("imsi", sub.IMSI), zap.Error(err))
-		return
-	}
-	h.pub.PublishServingAAA(geored.PayloadServingAAA{
-		IMSI: sub.IMSI, ServingAAA: update.ServingAAA, ServingAAARealm: update.Realm, Timestamp: update.Timestamp,
-	})
-	h.log.Info("swx: serving AAA updated", zap.String("imsi", sub.IMSI),
-		zap.String("aaa", originHost), zap.Bool("cleared", update.ServingAAA == nil))
+	h.clearServingAAA(ctx, sub, originHost)
 }
 
 func optString(s string) *string {

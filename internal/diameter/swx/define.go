@@ -27,6 +27,10 @@ const (
 	avpANTrusted          = uint32(1503)
 	avpANID               = uint32(1504)
 
+	// TS 29.273 §8.2.3.21 / §8.2.3.24
+	avpAAAFailureIndication = uint32(1518)
+	avp3GPPAAAServerName    = uint32(318)
+
 	// Shared AVP codes (defined in Cx dict, used here by code)
 	avpSIPNumberAuthItems       = uint32(607)
 	avpSIPAuthenticationScheme  = uint32(608)
@@ -42,6 +46,12 @@ const (
 	DiameterErrorUserUnknown              = uint32(5001)
 	DiameterErrorAuthSchemeNotSupported   = uint32(5421)
 	DiameterAuthenticationDataUnavailable = uint32(4181)
+)
+
+// SWx registration result codes (TS 29.229 §6.2.2, used per TS 29.273 §10.3).
+const (
+	DiameterErrorIdentityNotRegistered     = uint32(5003)
+	DiameterErrorIdentityAlreadyRegistered = uint32(5005)
 )
 
 const (
@@ -68,6 +78,9 @@ type MAR struct {
 	ANID               datatype.UTF8String       `avp:"ANID,omitempty"`
 	ANTrusted          datatype.Enumerated       `avp:"AN-Trusted,omitempty"`
 	AuthSessionState   int32                     `avp:"Auth-Session-State,omitempty"`
+	// AAA-Failure-Indication bit 0: the previously assigned 3GPP AAA Server
+	// is unavailable (TS 29.273 §8.2.3.21).
+	AAAFailureIndication datatype.Unsigned32 `avp:"AAA-Failure-Indication,omitempty"`
 }
 
 type SAR struct {

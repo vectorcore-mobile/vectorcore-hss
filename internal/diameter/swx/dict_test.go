@@ -227,3 +227,28 @@ func TestLoadDictSARAcceptsPGWUpdateAVPs(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadDictMARServingAAAAVPs(t *testing.T) {
+	loadTestDict(t)
+
+	cmd, err := dict.Default.FindCommand(AppIDSWx, 303)
+	if err != nil {
+		t.Fatalf("find MAR: %v", err)
+	}
+	inReq, inAns := false, false
+	for _, r := range cmd.Request.Rule {
+		inReq = inReq || r.AVP == "AAA-Failure-Indication"
+	}
+	for _, r := range cmd.Answer.Rule {
+		inAns = inAns || r.AVP == "3GPP-AAA-Server-Name"
+	}
+	if !inReq || !inAns {
+		t.Fatalf("MAR rules: AAA-Failure-Indication in request=%v, 3GPP-AAA-Server-Name in answer=%v", inReq, inAns)
+	}
+	for name, code := range map[string]uint32{"AAA-Failure-Indication": 1518, "3GPP-AAA-Server-Name": 318} {
+		a, err := dict.Default.FindAVPWithVendor(AppIDSWx, name, Vendor3GPP)
+		if err != nil || a.Code != code {
+			t.Errorf("AVP %s: %+v err=%v", name, a, err)
+		}
+	}
+}
