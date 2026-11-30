@@ -26,6 +26,7 @@ type s6aTestStore struct {
 	lastMMEUpdate *repository.ServingMMEUpdate
 	pgw           []models.PGWIdentity
 	pgwErr        error
+	subErr        error // returned by GetSubscriberByIMSI when set
 }
 
 type noopPeerLookup struct{}
@@ -44,6 +45,9 @@ func newS6aTestHandlers(store repository.Repository) *Handlers {
 }
 
 func (s *s6aTestStore) GetSubscriberByIMSI(_ context.Context, imsi string) (*models.Subscriber, error) {
+	if s.subErr != nil {
+		return nil, s.subErr
+	}
 	if s.sub != nil && s.sub.IMSI == imsi {
 		return s.sub, nil
 	}

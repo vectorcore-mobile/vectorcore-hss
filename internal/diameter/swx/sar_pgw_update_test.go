@@ -5,6 +5,7 @@ import (
 	"context"
 	"net"
 	"testing"
+	"time"
 
 	"github.com/fiorix/go-diameter/v4/diam"
 	"github.com/fiorix/go-diameter/v4/diam/avp"
@@ -29,6 +30,17 @@ type pgwStore struct {
 func (s *pgwStore) UpsertPGWIdentity(_ context.Context, rec *models.PGWIdentity) error {
 	s.upserts = append(s.upserts, *rec)
 	return nil
+}
+
+// GetPGWIdentity returns the last upsert for the APN, like the real store.
+func (s *pgwStore) GetPGWIdentity(_ context.Context, subscriberID int, apn string) (*models.PGWIdentity, error) {
+	for i := len(s.upserts) - 1; i >= 0; i-- {
+		r := s.upserts[i]
+		if r.SubscriberID == subscriberID && models.PGWIdentityAPNKey(r.APN) == models.PGWIdentityAPNKey(apn) {
+			return &r, nil
+		}
+	}
+	return nil, repository.ErrNotFound
 }
 
 func (s *pgwStore) DeletePGWIdentity(_ context.Context, _ int, _ string) error {
@@ -213,5 +225,62 @@ func TestSARAAAUserDataRequestReturnsUserData(t *testing.T) {
 	}
 	if findAVPDirect(ans, avpNon3GPPUserData, Vendor3GPP) == nil {
 		t.Fatal("AAA_USER_DATA_REQUEST answer missing Non-3GPP-User-Data")
+	}
+}
+
+func TestSARPGWUpdateTriggersIDROnlyOnChange(t *testing.T) {
+	loadTestDict(t)
+	store := newPGWStore()
+	calls := make(chan string, 10)
+	h := newPGWTestHandlers(store).WithOnPGWIdentityChanged(func(imsi string) { calls <- imsi })
+
+	update := func(host string) {
+		t.Helper()
+		ans, err := h.SAR(nil, sarWithType(pgwTestIMSI, sarPGWUpdate,
+			diam.NewAVP(avp.ServiceSelection, avp.Mbit, 0, datatype.UTF8String("ims")),
+			mip6AgentInfoAVP(host, "epc.example.org"),
+		))
+		if err != nil {
+			t.Fatalf("SAR: %v", err)
+		}
+		requireSuccess(t, ans)
+	}
+	expectCall := func(want bool) {
+		t.Helper()
+		select {
+		case imsi := <-calls:
+			if !want {
+				t.Fatalf("unexpected IDR trigger for %s", imsi)
+			}
+			if imsi != pgwTestIMSI {
+				t.Fatalf("IDR trigger IMSI = %s", imsi)
+			}
+		case <-time.After(200 * time.Millisecond):
+			if want {
+				t.Fatal("no IDR trigger")
+			}
+		}
+	}
+
+	update("pgw1.epc.example.org") // first identity
+	expectCall(true)
+	update("PGW1.epc.example.org") // same PGW again (case differs only)
+	expectCall(false)
+	update("pgw2.epc.example.org") // PGW changed
+	expectCall(true)
+}
+
+func TestSARPGWUpdateWithoutAgentInfoDoesNotTriggerIDR(t *testing.T) {
+	loadTestDict(t)
+	calls := make(chan string, 1)
+	h := newPGWTestHandlers(newPGWStore()).WithOnPGWIdentityChanged(func(imsi string) { calls <- imsi })
+	if _, err := h.SAR(nil, sarWithType(pgwTestIMSI, sarPGWUpdate,
+		diam.NewAVP(avp.ServiceSelection, avp.Mbit, 0, datatype.UTF8String("ims")))); err != nil {
+		t.Fatalf("SAR: %v", err)
+	}
+	select {
+	case <-calls:
+		t.Fatal("IDR triggered without a stored identity")
+	case <-time.After(200 * time.Millisecond):
 	}
 }

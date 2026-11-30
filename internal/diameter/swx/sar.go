@@ -110,6 +110,10 @@ func (h *Handlers) storePGWIdentity(ctx context.Context, msg *diam.Message, sar 
 		cid := uint32(sar.ContextIdentifier)
 		rec.ContextIdentifier = &cid
 	}
+	// A lookup error only means the MME may get one IDR too many.
+	prev, _ := h.store.GetPGWIdentity(ctx, sub.SubscriberID, apn)
+	changed := prev == nil || !samePGWIdentity(prev, rec)
+
 	if err := h.store.UpsertPGWIdentity(ctx, rec); err != nil {
 		h.log.Error("swx: SAR PGW_UPDATE store failed", zap.String("imsi", sub.IMSI), zap.String("apn", apn), zap.Error(err))
 		return err
@@ -117,8 +121,37 @@ func (h *Handlers) storePGWIdentity(ctx context.Context, msg *diam.Message, sar 
 	h.log.Info("swx: SAR PGW_UPDATE stored PGW identity",
 		zap.String("imsi", sub.IMSI), zap.String("apn", rec.APN),
 		zap.String("host", info.Host), zap.String("realm", info.Realm),
-		zap.Stringer("ipv4", info.IPv4), zap.Stringer("ipv6", info.IPv6))
+		zap.Stringer("ipv4", info.IPv4), zap.Stringer("ipv6", info.IPv6),
+		zap.Bool("changed", changed))
+
+	// The MME must learn the PGW now serving the APN, so a later handover
+	// attach / PDN connection with request type "handover" on LTE goes to it
+	// (TS 23.402 §8.2, TS 29.272 §5.2.2.1 IDR). Only on change: every Wi-Fi
+	// attach re-sends PGW_UPDATE for the same PGW.
+	if changed && h.onPGWIdentityChanged != nil {
+		go h.onPGWIdentityChanged(sub.IMSI)
+	}
 	return nil
+}
+
+// samePGWIdentity reports whether two records name the same PGW. Source,
+// Context-Identifier and timestamps are not part of the identity.
+func samePGWIdentity(a, b *models.PGWIdentity) bool {
+	eq := func(x, y *string) bool {
+		xs, ys := "", ""
+		if x != nil {
+			xs = strings.TrimSpace(*x)
+		}
+		if y != nil {
+			ys = strings.TrimSpace(*y)
+		}
+		return strings.EqualFold(xs, ys)
+	}
+	return eq(a.MIPHomeAgentHost, b.MIPHomeAgentHost) &&
+		eq(a.MIPHomeAgentRealm, b.MIPHomeAgentRealm) &&
+		eq(a.MIPHomeAgentIPv4, b.MIPHomeAgentIPv4) &&
+		eq(a.MIPHomeAgentIPv6, b.MIPHomeAgentIPv6) &&
+		eq(a.VisitedNetworkID, b.VisitedNetworkID)
 }
 
 func optString(s string) *string {
