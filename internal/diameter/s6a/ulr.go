@@ -200,14 +200,7 @@ func (h *Handlers) buildSubscriptionData(ctx context.Context, sub *models.Subscr
 		sd.IMSVoiceOverPSSessions = 0 // NOT_SUPPORTED
 	}
 
-	defaultStr := strconv.Itoa(sub.DefaultAPN)
-	ordered := []string{defaultStr}
-	for _, id := range strings.Split(sub.APNList, ",") {
-		id = strings.TrimSpace(id)
-		if id != defaultStr && id != "" {
-			ordered = append(ordered, id)
-		}
-	}
+	ordered := subscriberAPNOrder(sub)
 
 	// Parse APN IDs up front and batch-fetch both APN records and
 	// subscriber-routing (static IP) records in two queries total, instead
@@ -472,4 +465,20 @@ func applyCIoTConfig(apnCfg *APNConfiguration, a *models.APN) {
 	if a.NIDDPreferredDataMode != nil {
 		apnCfg.PreferredDataMode = uint32(*a.NIDDPreferredDataMode)
 	}
+}
+
+// subscriberAPNOrder returns the subscriber's APN ids as sent in
+// APN-Configuration-Profile: default APN first, then apn_list in order. The
+// Context-Identifier of each APN-Configuration is its 1-based position here,
+// which is how a NOR's Context-Identifier is mapped back to an APN.
+func subscriberAPNOrder(sub *models.Subscriber) []string {
+	defaultStr := strconv.Itoa(sub.DefaultAPN)
+	ordered := []string{defaultStr}
+	for _, id := range strings.Split(sub.APNList, ",") {
+		id = strings.TrimSpace(id)
+		if id != defaultStr && id != "" {
+			ordered = append(ordered, id)
+		}
+	}
+	return ordered
 }
