@@ -1,0 +1,217 @@
+package swx
+
+import (
+	"bytes"
+	"context"
+	"net"
+	"testing"
+
+	"github.com/fiorix/go-diameter/v4/diam"
+	"github.com/fiorix/go-diameter/v4/diam/avp"
+	"github.com/fiorix/go-diameter/v4/diam/datatype"
+	"github.com/fiorix/go-diameter/v4/diam/dict"
+	"go.uber.org/zap"
+
+	"github.com/svinson1121/vectorcore-hss/internal/config"
+	"github.com/svinson1121/vectorcore-hss/internal/models"
+	"github.com/svinson1121/vectorcore-hss/internal/repository"
+)
+
+const pgwTestIMSI = "311435300070599"
+
+// pgwStore records PGW identity writes on top of swxSARStore.
+type pgwStore struct {
+	swxSARStore
+	upserts []models.PGWIdentity
+	deletes int
+}
+
+func (s *pgwStore) UpsertPGWIdentity(_ context.Context, rec *models.PGWIdentity) error {
+	s.upserts = append(s.upserts, *rec)
+	return nil
+}
+
+func (s *pgwStore) DeletePGWIdentity(_ context.Context, _ int, _ string) error {
+	s.deletes++
+	return nil
+}
+
+func newPGWStore() *pgwStore {
+	enabled := true
+	return &pgwStore{swxSARStore: swxSARStore{
+		sub:  &models.Subscriber{SubscriberID: 42, IMSI: pgwTestIMSI, Enabled: &enabled, DefaultAPN: 1, APNList: "1"},
+		apns: map[int]*models.APN{1: {APNID: 1, APN: "ims", APNAMBRDown: 1000, APNAMBRUp: 1000, QCI: 5, ARPPriority: 1}},
+	}}
+}
+
+func newPGWTestHandlers(store repository.Repository) *Handlers {
+	return NewHandlers(&config.Config{
+		HSS: config.HSSConfig{OriginHost: "hss.example.net", OriginRealm: "example.net"},
+	}, store, zap.NewNop(), nil)
+}
+
+// sarWithType builds a SAR of the given type; extra AVPs are appended.
+func sarWithType(imsi string, sat int, extra ...*diam.AVP) *diam.Message {
+	msg := newSARRequest(imsi)
+	for _, a := range msg.AVP {
+		if a.Code == avpServerAssignmentType {
+			a.Data = datatype.Enumerated(sat)
+		}
+	}
+	for _, a := range extra {
+		msg.AddAVP(a)
+	}
+	return msg
+}
+
+func mip6AgentInfoAVP(host, realm string, addrs ...net.IP) *diam.AVP {
+	var children []*diam.AVP
+	for _, ip := range addrs {
+		children = append(children, diam.NewAVP(334, avp.Mbit, 0, datatype.Address(ip)))
+	}
+	if host != "" {
+		children = append(children, diam.NewAVP(348, avp.Mbit, 0, &diam.GroupedAVP{AVP: []*diam.AVP{
+			diam.NewAVP(avp.DestinationRealm, avp.Mbit, 0, datatype.DiameterIdentity(realm)),
+			diam.NewAVP(avp.DestinationHost, avp.Mbit, 0, datatype.DiameterIdentity(host)),
+		}}))
+	}
+	return diam.NewAVP(486, avp.Mbit, 0, &diam.GroupedAVP{AVP: children})
+}
+
+// overTheWire serializes msg and decodes it again with the loaded
+// dictionaries, as the server does for a request read from a peer.
+func overTheWire(t *testing.T, msg *diam.Message) *diam.Message {
+	t.Helper()
+	b, err := msg.Serialize()
+	if err != nil {
+		t.Fatalf("serialize: %v", err)
+	}
+	out, err := diam.ReadMessage(bytes.NewReader(b), dict.Default)
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	return out
+}
+
+func TestSARPGWUpdateStoresPGWIdentity(t *testing.T) {
+	loadTestDict(t)
+	store := newPGWStore()
+	h := newPGWTestHandlers(store)
+
+	req := overTheWire(t, sarWithType(pgwTestIMSI, sarPGWUpdate,
+		diam.NewAVP(avp.ServiceSelection, avp.Mbit, 0, datatype.UTF8String("ims")),
+		diam.NewAVP(avp.ContextIdentifier, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Unsigned32(3)),
+		mip6AgentInfoAVP("pgw1.epc.mnc435.mcc311.3gppnetwork.org", "epc.mnc435.mcc311.3gppnetwork.org",
+			net.ParseIP("10.90.250.10"), net.ParseIP("2001:db8::10")),
+	))
+
+	ans, err := h.SAR(nil, req)
+	if err != nil {
+		t.Fatalf("SAR: %v", err)
+	}
+	requireSuccess(t, ans)
+	if findAVPDirect(ans, avpNon3GPPUserData, Vendor3GPP) != nil {
+		t.Fatal("PGW_UPDATE answer must not carry Non-3GPP-User-Data")
+	}
+
+	if len(store.upserts) != 1 {
+		t.Fatalf("upserts = %d, want 1", len(store.upserts))
+	}
+	got := store.upserts[0]
+	if got.SubscriberID != 42 || got.APN != "ims" || got.Source != models.PGWIdentitySourceSWxPGWUpdate {
+		t.Fatalf("record = %+v", got)
+	}
+	if got.MIPHomeAgentHost == nil || *got.MIPHomeAgentHost != "pgw1.epc.mnc435.mcc311.3gppnetwork.org" ||
+		got.MIPHomeAgentRealm == nil || *got.MIPHomeAgentRealm != "epc.mnc435.mcc311.3gppnetwork.org" {
+		t.Fatalf("host/realm = %v/%v", got.MIPHomeAgentHost, got.MIPHomeAgentRealm)
+	}
+	if got.MIPHomeAgentIPv4 == nil || *got.MIPHomeAgentIPv4 != "10.90.250.10" ||
+		got.MIPHomeAgentIPv6 == nil || *got.MIPHomeAgentIPv6 != "2001:db8::10" {
+		t.Fatalf("addresses = %v/%v", got.MIPHomeAgentIPv4, got.MIPHomeAgentIPv6)
+	}
+	if got.ContextIdentifier == nil || *got.ContextIdentifier != 3 {
+		t.Fatalf("context id = %v", got.ContextIdentifier)
+	}
+}
+
+func TestSARPGWUpdateAddressOnly(t *testing.T) {
+	loadTestDict(t)
+	store := newPGWStore()
+	h := newPGWTestHandlers(store)
+
+	req := overTheWire(t, sarWithType(pgwTestIMSI, sarPGWUpdate,
+		diam.NewAVP(avp.ServiceSelection, avp.Mbit, 0, datatype.UTF8String("ims")),
+		mip6AgentInfoAVP("", "", net.ParseIP("10.90.250.10")),
+	))
+	ans, err := h.SAR(nil, req)
+	if err != nil {
+		t.Fatalf("SAR: %v", err)
+	}
+	requireSuccess(t, ans)
+	if len(store.upserts) != 1 || store.upserts[0].MIPHomeAgentHost != nil ||
+		*store.upserts[0].MIPHomeAgentIPv4 != "10.90.250.10" {
+		t.Fatalf("upserts = %+v", store.upserts)
+	}
+}
+
+func TestSARPGWUpdateWithoutAgentInfoStoresNothing(t *testing.T) {
+	loadTestDict(t)
+	for name, extra := range map[string][]*diam.AVP{
+		"no MIP6-Agent-Info":    {diam.NewAVP(avp.ServiceSelection, avp.Mbit, 0, datatype.UTF8String("ims"))},
+		"empty MIP6-Agent-Info": {diam.NewAVP(avp.ServiceSelection, avp.Mbit, 0, datatype.UTF8String("ims")), mip6AgentInfoAVP("", "")},
+		"no Service-Selection":  {mip6AgentInfoAVP("pgw1", "epc")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := newPGWStore()
+			ans, err := newPGWTestHandlers(store).SAR(nil, overTheWire(t, sarWithType(pgwTestIMSI, sarPGWUpdate, extra...)))
+			if err != nil {
+				t.Fatalf("SAR: %v", err)
+			}
+			requireSuccess(t, ans)
+			if len(store.upserts) != 0 {
+				t.Fatalf("stored %+v, want nothing", store.upserts)
+			}
+		})
+	}
+}
+
+func TestSARPGWUpdateUnknownIMSI(t *testing.T) {
+	loadTestDict(t)
+	store := newPGWStore()
+	_, err := newPGWTestHandlers(store).SAR(nil, sarWithType("001019999999999", sarPGWUpdate,
+		diam.NewAVP(avp.ServiceSelection, avp.Mbit, 0, datatype.UTF8String("ims")),
+		mip6AgentInfoAVP("pgw1", "epc"),
+	))
+	if err != repository.ErrNotFound {
+		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+	if len(store.upserts) != 0 {
+		t.Fatal("stored identity for unknown IMSI")
+	}
+}
+
+func TestSARDeregistrationKeepsPGWIdentity(t *testing.T) {
+	loadTestDict(t)
+	for _, sat := range []int{sarUserDeregistration, sarAdministrativeDeregistration} {
+		store := newPGWStore()
+		ans, err := newPGWTestHandlers(store).SAR(nil, sarWithType(pgwTestIMSI, sat))
+		if err != nil {
+			t.Fatalf("SAR %d: %v", sat, err)
+		}
+		requireSuccess(t, ans)
+		if store.deletes != 0 || len(store.upserts) != 0 {
+			t.Fatalf("SAR %d touched PGW identities (deletes=%d upserts=%d)", sat, store.deletes, len(store.upserts))
+		}
+	}
+}
+
+func TestSARAAAUserDataRequestReturnsUserData(t *testing.T) {
+	loadTestDict(t)
+	ans, err := newPGWTestHandlers(newPGWStore()).SAR(nil, sarWithType(pgwTestIMSI, sarAAAUserDataRequest))
+	if err != nil {
+		t.Fatalf("SAR: %v", err)
+	}
+	if findAVPDirect(ans, avpNon3GPPUserData, Vendor3GPP) == nil {
+		t.Fatal("AAA_USER_DATA_REQUEST answer missing Non-3GPP-User-Data")
+	}
+}

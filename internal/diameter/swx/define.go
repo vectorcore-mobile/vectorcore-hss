@@ -77,4 +77,9 @@ type SAR struct {
 	UserName             datatype.UTF8String       `avp:"User-Name"`
 	ServerAssignmentType datatype.Enumerated       `avp:"Server-Assignment-Type,omitempty"`
 	AuthSessionState     int32                     `avp:"Auth-Session-State,omitempty"`
+	// PGW_UPDATE fields (TS 29.273 §8.2.2.3). MIP6-Agent-Info is read with
+	// avputil.FindMIP6AgentInfo rather than unmarshalled.
+	ServiceSelection         datatype.UTF8String  `avp:"Service-Selection,omitempty"`
+	ContextIdentifier        datatype.Unsigned32  `avp:"Context-Identifier,omitempty"`
+	VisitedNetworkIdentifier datatype.OctetString `avp:"Visited-Network-Identifier,omitempty"`
 }
