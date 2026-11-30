@@ -7,6 +7,7 @@ import (
 	"github.com/fiorix/go-diameter/v4/diam/avp"
 	"github.com/fiorix/go-diameter/v4/diam/datatype"
 
+	"github.com/svinson1121/vectorcore-hss/internal/diameter/avputil"
 	"github.com/svinson1121/vectorcore-hss/internal/models"
 )
 
@@ -68,6 +69,13 @@ func appendSubscriptionDataAVPs(msg *diam.Message, sd *SubscriptionData) {
 					diam.NewAVP(avp.PreemptionVulnerability, avp.Vbit, Vendor3GPP, datatype.Enumerated(a.EPSSubscribedQoSProfile.AllocationRetentionPriority.PreemptionVulnerability)),
 				}}),
 			}}),
+		)
+		// PDN GW identity, in TS 29.272 §7.3.35 ABNF order: MIP6-Agent-Info,
+		// Visited-Network-Identifier, PDN-GW-Allocation-Type. The MME uses it
+		// for a handover attach / PDN connection with request type
+		// "handover" (TS 23.401 §5.3.2.1, TS 23.402 §8.2).
+		apnAVPs = appendPGWIdentityAVPs(apnAVPs, a.PGW)
+		apnAVPs = append(apnAVPs,
 			diam.NewAVP(avp.AMBR, avp.Mbit|avp.Vbit, Vendor3GPP, &diam.GroupedAVP{AVP: []*diam.AVP{
 				diam.NewAVP(avp.MaxRequestedBandwidthDL, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Unsigned32(a.AMBR.MaxRequestedBandwidthDL)),
 				diam.NewAVP(avp.MaxRequestedBandwidthUL, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Unsigned32(a.AMBR.MaxRequestedBandwidthUL)),
@@ -103,4 +111,25 @@ func appendSubscriptionDataAVPs(msg *diam.Message, sd *SubscriptionData) {
 	}
 	subAVPs = append(subAVPs, diam.NewAVP(avp.APNConfigurationProfile, avp.Mbit|avp.Vbit, Vendor3GPP, &diam.GroupedAVP{AVP: profAVPs}))
 	msg.NewAVP(avp.SubscriptionData, avp.Mbit|avp.Vbit, Vendor3GPP, &diam.GroupedAVP{AVP: subAVPs})
+}
+
+// appendPGWIdentityAVPs adds MIP6-Agent-Info, Visited-Network-Identifier and
+// PDN-GW-Allocation-Type for p. Nothing is added when p is nil or names no
+// encodable PGW, and PDN-GW-Allocation-Type is never sent without
+// MIP6-Agent-Info (it qualifies that AVP, TS 29.272 §7.3.44).
+func appendPGWIdentityAVPs(apnAVPs []*diam.AVP, p *APNPGWIdentity) []*diam.AVP {
+	if p == nil {
+		return apnAVPs
+	}
+	mip6 := avputil.NewMIP6AgentInfoAVP(p.MIP6AgentInfo)
+	if mip6 == nil {
+		return apnAVPs
+	}
+	apnAVPs = append(apnAVPs, mip6)
+	if p.VisitedNetworkIdentifier != "" {
+		apnAVPs = append(apnAVPs, diam.NewAVP(avp.VisitedNetworkIdentifier, avp.Mbit|avp.Vbit, Vendor3GPP,
+			datatype.OctetString(p.VisitedNetworkIdentifier)))
+	}
+	return append(apnAVPs, diam.NewAVP(avp.PDNGWAllocationType, avp.Mbit|avp.Vbit, Vendor3GPP,
+		datatype.Enumerated(p.AllocationType)))
 }

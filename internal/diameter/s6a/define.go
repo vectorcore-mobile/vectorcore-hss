@@ -1,10 +1,18 @@
 package s6a
 
-import "github.com/fiorix/go-diameter/v4/diam/datatype"
+import (
+	"github.com/fiorix/go-diameter/v4/diam/datatype"
+
+	"github.com/svinson1121/vectorcore-hss/internal/diameter/avputil"
+)
 
 const (
 	AppIDS6a   = uint32(16777251)
 	Vendor3GPP = uint32(10415)
+
+	// PDN-GW-Allocation-Type (TS 29.272 §7.3.44).
+	PDNGWAllocationStatic  = int32(0)
+	PDNGWAllocationDynamic = int32(1)
 
 	ULAFlagSeparationIndication = uint32(1 << 0)
 	ULAFlagMMERegisteredForSMS  = uint32(1 << 1)
@@ -122,6 +130,18 @@ type APNConfiguration struct {
 	RDSSet            bool // whether RDS-Indicator should be emitted at all
 	RDSIndicator      int32
 	PreferredDataMode uint32 // Preferred-Data-Mode bitmask; 0 = omit
+
+	// PDN GW identity for this APN (TS 29.272 §7.3.35), learned at run time
+	// via SWx PGW_UPDATE or S6a NOR. nil omits MIP6-Agent-Info,
+	// Visited-Network-Identifier and PDN-GW-Allocation-Type.
+	PGW *APNPGWIdentity
+}
+
+// APNPGWIdentity is the PGW part of an APN-Configuration.
+type APNPGWIdentity struct {
+	MIP6AgentInfo            avputil.MIP6AgentInfo
+	VisitedNetworkIdentifier string // optional, TS 29.272 §7.3.105
+	AllocationType           int32  // PDN-GW-Allocation-Type, TS 29.272 §7.3.44
 }
 
 type APNConfigurationProfile struct {

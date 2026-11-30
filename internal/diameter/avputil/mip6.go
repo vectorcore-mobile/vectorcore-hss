@@ -8,6 +8,8 @@ import (
 	"github.com/fiorix/go-diameter/v4/diam/avp"
 	"github.com/fiorix/go-diameter/v4/diam/datatype"
 	"github.com/fiorix/go-diameter/v4/diam/dict"
+
+	"github.com/svinson1121/vectorcore-hss/internal/models"
 )
 
 // AVP codes from RFC 5447 / RFC 4004 (IETF, vendor 0).
@@ -136,4 +138,65 @@ func identityString(d datatype.Type) string {
 		return strings.TrimSpace(string(v))
 	}
 	return ""
+}
+
+// MIP6AgentInfoFromModel converts a stored PGW identity. ok is false when the
+// record names no PGW.
+func MIP6AgentInfoFromModel(p *models.PGWIdentity) (MIP6AgentInfo, bool) {
+	if !p.HasIdentity() {
+		return MIP6AgentInfo{}, false
+	}
+	var info MIP6AgentInfo
+	if p.MIPHomeAgentHost != nil {
+		info.Host = strings.TrimSpace(*p.MIPHomeAgentHost)
+	}
+	if p.MIPHomeAgentRealm != nil {
+		info.Realm = strings.TrimSpace(*p.MIPHomeAgentRealm)
+	}
+	if p.MIPHomeAgentIPv4 != nil {
+		if ip := net.ParseIP(strings.TrimSpace(*p.MIPHomeAgentIPv4)); ip != nil {
+			info.IPv4 = ip.To4()
+		}
+	}
+	if p.MIPHomeAgentIPv6 != nil {
+		if ip := net.ParseIP(strings.TrimSpace(*p.MIPHomeAgentIPv6)); ip != nil && ip.To4() == nil {
+			info.IPv6 = ip
+		}
+	}
+	return info, !info.Empty()
+}
+
+// NewMIP6AgentInfoAVP encodes info as MIP6-Agent-Info (RFC 5447 §4.2.1).
+// These are IETF AVPs: vendor 0, M-bit set, V-bit clear (TS 29.272 Table
+// 7.3.1/1, TS 29.273 §8.2.3). MIP-Home-Agent-Host needs both Destination-Realm
+// and Destination-Host (RFC 4004 §7.11); when no realm is stored it is taken
+// from the host FQDN minus its first label. The host part is omitted when no
+// realm can be found, leaving the address(es); nil is returned when nothing
+// encodable is left.
+func NewMIP6AgentInfoAVP(info MIP6AgentInfo) *diam.AVP {
+	var children []*diam.AVP
+	if info.IPv4 != nil {
+		children = append(children, diam.NewAVP(avpMIPHomeAgentAddress, avp.Mbit, 0, datatype.Address(info.IPv4.To4())))
+	}
+	if info.IPv6 != nil {
+		children = append(children, diam.NewAVP(avpMIPHomeAgentAddress, avp.Mbit, 0, datatype.Address(info.IPv6)))
+	}
+	if info.Host != "" {
+		realm := info.Realm
+		if realm == "" {
+			if i := strings.IndexByte(info.Host, '.'); i > 0 && i < len(info.Host)-1 {
+				realm = info.Host[i+1:]
+			}
+		}
+		if realm != "" {
+			children = append(children, diam.NewAVP(avpMIPHomeAgentHost, avp.Mbit, 0, &diam.GroupedAVP{AVP: []*diam.AVP{
+				diam.NewAVP(avp.DestinationRealm, avp.Mbit, 0, datatype.DiameterIdentity(realm)),
+				diam.NewAVP(avp.DestinationHost, avp.Mbit, 0, datatype.DiameterIdentity(info.Host)),
+			}}))
+		}
+	}
+	if len(children) == 0 {
+		return nil
+	}
+	return diam.NewAVP(avpMIP6AgentInfo, avp.Mbit, 0, &diam.GroupedAVP{AVP: children})
 }

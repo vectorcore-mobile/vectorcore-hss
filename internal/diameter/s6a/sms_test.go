@@ -24,6 +24,8 @@ type s6aTestStore struct {
 	apns          map[int]*models.APN
 	routing       map[int]*models.SubscriberRouting
 	lastMMEUpdate *repository.ServingMMEUpdate
+	pgw           []models.PGWIdentity
+	pgwErr        error
 }
 
 type noopPeerLookup struct{}
@@ -583,6 +585,6 @@ func (s *s6aTestStore) GetPGWIdentity(_ context.Context, _ int, _ string) (*mode
 	return nil, repository.ErrNotFound
 }
 func (s *s6aTestStore) ListPGWIdentitiesBySubscriber(_ context.Context, _ int) ([]models.PGWIdentity, error) {
-	return nil, nil
+	return s.pgw, s.pgwErr
 }
 func (s *s6aTestStore) DeletePGWIdentity(_ context.Context, _ int, _ string) error { return nil }

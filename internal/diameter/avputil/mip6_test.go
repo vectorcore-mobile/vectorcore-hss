@@ -8,6 +8,8 @@ import (
 	"github.com/fiorix/go-diameter/v4/diam/avp"
 	"github.com/fiorix/go-diameter/v4/diam/datatype"
 	"github.com/fiorix/go-diameter/v4/diam/dict"
+
+	"github.com/svinson1121/vectorcore-hss/internal/models"
 )
 
 func mip6Children() []*diam.AVP {
@@ -69,5 +71,38 @@ func TestRawAddress(t *testing.T) {
 	}
 	if ip := rawAddress([]byte{0, 1, 10}); ip != nil {
 		t.Fatalf("short = %v", ip)
+	}
+}
+
+func TestNewMIP6AgentInfoAVPRoundTrip(t *testing.T) {
+	s := func(v string) *string { return &v }
+	info, ok := MIP6AgentInfoFromModel(&models.PGWIdentity{
+		MIPHomeAgentHost:  s("pgw1.epc.example.org"),
+		MIPHomeAgentRealm: s("epc.example.org"),
+		MIPHomeAgentIPv4:  s("10.0.0.1"),
+		MIPHomeAgentIPv6:  s("2001:db8::1"),
+	})
+	if !ok {
+		t.Fatal("FromModel not ok")
+	}
+	a := NewMIP6AgentInfoAVP(info)
+	if a.VendorID != 0 || a.Flags != avp.Mbit {
+		t.Fatalf("vendor/flags = %d/%#x, want 0/M", a.VendorID, a.Flags)
+	}
+	msg := diam.NewRequest(316, 16777251, dict.Default)
+	msg.AddAVP(a)
+	got, ok := FindMIP6AgentInfo(msg)
+	checkInfo(t, got, ok)
+}
+
+func TestMIP6AgentInfoFromModelRejectsEmptyOrBad(t *testing.T) {
+	s := func(v string) *string { return &v }
+	for _, p := range []*models.PGWIdentity{nil, {}, {MIPHomeAgentRealm: s("r")}, {MIPHomeAgentIPv4: s("not-an-ip")}} {
+		if _, ok := MIP6AgentInfoFromModel(p); ok {
+			t.Fatalf("ok for %+v", p)
+		}
+	}
+	if NewMIP6AgentInfoAVP(MIP6AgentInfo{Host: "nodots"}) != nil {
+		t.Fatal("encoded host without realm")
 	}
 }
