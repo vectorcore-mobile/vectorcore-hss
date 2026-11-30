@@ -200,3 +200,60 @@ func NewMIP6AgentInfoAVP(info MIP6AgentInfo) *diam.AVP {
 	}
 	return diam.NewAVP(avpMIP6AgentInfo, avp.Mbit, 0, &diam.GroupedAVP{AVP: children})
 }
+
+// PDN-GW-Allocation-Type (TS 29.272 §7.3.44).
+const (
+	PDNGWAllocationStatic  = int32(0)
+	PDNGWAllocationDynamic = int32(1)
+)
+
+const vendor3GPP = uint32(10415)
+
+// APNPGWIdentity is the PGW part of an APN-Configuration (TS 29.272 §7.3.35),
+// shared by S6a (ULA/IDR) and SWx (Non-3GPP-User-Data, TS 29.273 §8.2.3.1).
+type APNPGWIdentity struct {
+	MIP6AgentInfo            MIP6AgentInfo
+	VisitedNetworkIdentifier string // optional, TS 29.272 §7.3.105
+	AllocationType           int32  // PDN-GW-Allocation-Type
+}
+
+// PGWIdentitiesByAPN indexes stored PGW identities by their normalised APN
+// (models.PGWIdentityAPNKey), skipping records with nothing encodable. All
+// stored identities were learned at run time, so they are DYNAMIC.
+func PGWIdentitiesByAPN(ids []models.PGWIdentity) map[string]*APNPGWIdentity {
+	out := make(map[string]*APNPGWIdentity, len(ids))
+	for i := range ids {
+		info, ok := MIP6AgentInfoFromModel(&ids[i])
+		if !ok {
+			continue
+		}
+		p := &APNPGWIdentity{MIP6AgentInfo: info, AllocationType: PDNGWAllocationDynamic}
+		if ids[i].VisitedNetworkID != nil {
+			p.VisitedNetworkIdentifier = strings.TrimSpace(*ids[i].VisitedNetworkID)
+		}
+		out[models.PGWIdentityAPNKey(ids[i].APN)] = p
+	}
+	return out
+}
+
+// AppendPGWIdentityAVPs adds MIP6-Agent-Info, Visited-Network-Identifier and
+// PDN-GW-Allocation-Type for p, in TS 29.272 §7.3.35 order (callers place them
+// after EPS-Subscribed-QoS-Profile and before AMBR). Nothing is added when p
+// is nil or names no encodable PGW, and PDN-GW-Allocation-Type is never sent
+// without MIP6-Agent-Info, which it qualifies (TS 29.272 §7.3.44).
+func AppendPGWIdentityAVPs(apnAVPs []*diam.AVP, p *APNPGWIdentity) []*diam.AVP {
+	if p == nil {
+		return apnAVPs
+	}
+	mip6 := NewMIP6AgentInfoAVP(p.MIP6AgentInfo)
+	if mip6 == nil {
+		return apnAVPs
+	}
+	apnAVPs = append(apnAVPs, mip6)
+	if p.VisitedNetworkIdentifier != "" {
+		apnAVPs = append(apnAVPs, diam.NewAVP(avp.VisitedNetworkIdentifier, avp.Mbit|avp.Vbit, vendor3GPP,
+			datatype.OctetString(p.VisitedNetworkIdentifier)))
+	}
+	return append(apnAVPs, diam.NewAVP(avp.PDNGWAllocationType, avp.Mbit|avp.Vbit, vendor3GPP,
+		datatype.Enumerated(p.AllocationType)))
+}

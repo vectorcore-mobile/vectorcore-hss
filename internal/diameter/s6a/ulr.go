@@ -236,19 +236,11 @@ func (h *Handlers) buildSubscriptionData(ctx context.Context, sub *models.Subscr
 	// Dynamically allocated PGW per APN (SWx PGW_UPDATE / S6a NOR), one
 	// query for all APNs. A lookup failure only drops the PGW identity: the
 	// MME then selects a PGW itself, as before.
-	pgwByAPN := map[string]*APNPGWIdentity{}
+	var pgwByAPN map[string]*APNPGWIdentity
 	if ids, err := h.store.ListPGWIdentitiesBySubscriber(ctx, sub.SubscriberID); err != nil {
 		h.log.Warn("s6a: PGW identity lookup failed", zap.String("imsi", sub.IMSI), zap.Error(err))
 	} else {
-		for i := range ids {
-			if info, ok := avputil.MIP6AgentInfoFromModel(&ids[i]); ok {
-				p := &APNPGWIdentity{MIP6AgentInfo: info, AllocationType: PDNGWAllocationDynamic}
-				if ids[i].VisitedNetworkID != nil {
-					p.VisitedNetworkIdentifier = *ids[i].VisitedNetworkID
-				}
-				pgwByAPN[ids[i].APN] = p
-			}
-		}
+		pgwByAPN = avputil.PGWIdentitiesByAPN(ids)
 	}
 
 	// ContextIdentifier in APN-Configuration-Profile must point to the default

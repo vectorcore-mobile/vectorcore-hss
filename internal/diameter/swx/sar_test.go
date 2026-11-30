@@ -17,8 +17,14 @@ import (
 
 type swxSARStore struct {
 	repository.Repository
-	sub  *models.Subscriber
-	apns map[int]*models.APN
+	sub    *models.Subscriber
+	apns   map[int]*models.APN
+	pgw    []models.PGWIdentity
+	pgwErr error
+}
+
+func (s *swxSARStore) ListPGWIdentitiesBySubscriber(_ context.Context, _ int) ([]models.PGWIdentity, error) {
+	return s.pgw, s.pgwErr
 }
 
 func (s *swxSARStore) GetSubscriberByIMSI(_ context.Context, imsi string) (*models.Subscriber, error) {
