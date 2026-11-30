@@ -32,6 +32,12 @@ type IDRSender interface {
 	SendIDRByIMSI(ctx context.Context, imsi string) error
 }
 
+// PPRSender allows the API to push updated Non-3GPP-User-Data to the 3GPP AAA
+// Server serving the subscriber (SWx PPR).
+type PPRSender interface {
+	SendPPRByIMSI(ctx context.Context, imsi string) error
+}
+
 // CacheInvalidator allows the API to evict subscriber and APN cache entries
 // when the underlying record is modified, ensuring Diameter handlers see
 // fresh data instead of a stale in-process cache entry.
@@ -88,6 +94,7 @@ type Server struct {
 	cfg          config.APIConfig
 	clr          CLRSender         // nil when CLR is not wired (e.g. Diameter disabled)
 	idr          IDRSender         // nil when S6a subscriber-data push is not wired
+	ppr          PPRSender         // nil when SWx profile push is not wired
 	cache        CacheInvalidator  // nil when Diameter store is not wired
 	tac          *taccache.Cache   // nil when TAC DB is disabled in config
 	geored       GeoredManager     // nil when GeoRed is disabled
@@ -135,6 +142,12 @@ func (s *Server) WithAuthFailures(a AuthFailureLister) *Server {
 // WithCLR attaches a CLR dispatcher to the API server.
 func (s *Server) WithCLR(c CLRSender) *Server {
 	s.clr = c
+	return s
+}
+
+// WithPPR attaches a SWx PPR dispatcher to the API server.
+func (s *Server) WithPPR(p PPRSender) *Server {
+	s.ppr = p
 	return s
 }
 
@@ -210,6 +223,7 @@ func (s *Server) registerRoutes(api huma.API) {
 	registerTFTRoutes(s, api)
 	registerSubscriberRoutingRoutes(s, api)
 	registerServingAPNRoutes(s, api)
+	registerPGWIdentityRoutes(s, api)
 	registerPDUSessionRoutes(s, api)
 	registerSubscriberAttributeRoutes(s, api)
 	registerEmergencySubscriberRoutes(s, api)
