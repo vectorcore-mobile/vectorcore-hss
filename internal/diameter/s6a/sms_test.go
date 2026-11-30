@@ -577,3 +577,12 @@ func TestNOR_UnknownAlertReasonDoesNotTriggerCallback(t *testing.T) {
 	default:
 	}
 }
+
+func (s *s6aTestStore) UpsertPGWIdentity(_ context.Context, _ *models.PGWIdentity) error { return nil }
+func (s *s6aTestStore) GetPGWIdentity(_ context.Context, _ int, _ string) (*models.PGWIdentity, error) {
+	return nil, repository.ErrNotFound
+}
+func (s *s6aTestStore) ListPGWIdentitiesBySubscriber(_ context.Context, _ int) ([]models.PGWIdentity, error) {
+	return nil, nil
+}
+func (s *s6aTestStore) DeletePGWIdentity(_ context.Context, _ int, _ string) error { return nil }

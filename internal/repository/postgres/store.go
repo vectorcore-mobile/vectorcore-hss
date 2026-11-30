@@ -600,6 +600,47 @@ func (s *Store) GetSubscriberRoutingsBySubscriberAndAPNs(ctx context.Context, su
 	return routings, nil
 }
 
+// ── PGW identity ──────────────────────────────────────────────────────────────
+
+func (s *Store) UpsertPGWIdentity(ctx context.Context, rec *models.PGWIdentity) error {
+	rec.APN = models.PGWIdentityAPNKey(rec.APN)
+	rec.UpdatedAt = time.Now().UTC()
+	return s.db.WithContext(ctx).
+		Clauses(clause.OnConflict{
+			Columns: []clause.Column{{Name: "subscriber_id"}, {Name: "apn"}},
+			DoUpdates: clause.AssignmentColumns([]string{"context_identifier", "mip_home_agent_host", "mip_home_agent_realm",
+				"mip_home_agent_ipv4", "mip_home_agent_ipv6", "visited_network_id", "source", "updated_at"}),
+		}).
+		Create(rec).Error
+}
+
+func (s *Store) GetPGWIdentity(ctx context.Context, subscriberID int, apn string) (*models.PGWIdentity, error) {
+	var rec models.PGWIdentity
+	if err := s.db.WithContext(ctx).
+		Where("subscriber_id = ? AND apn = ?", subscriberID, models.PGWIdentityAPNKey(apn)).
+		First(&rec).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, repository.ErrNotFound
+		}
+		return nil, err
+	}
+	return &rec, nil
+}
+
+func (s *Store) ListPGWIdentitiesBySubscriber(ctx context.Context, subscriberID int) ([]models.PGWIdentity, error) {
+	var out []models.PGWIdentity
+	if err := s.db.WithContext(ctx).Where("subscriber_id = ?", subscriberID).Order("apn").Find(&out).Error; err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Store) DeletePGWIdentity(ctx context.Context, subscriberID int, apn string) error {
+	return s.db.WithContext(ctx).
+		Where("subscriber_id = ? AND apn = ?", subscriberID, models.PGWIdentityAPNKey(apn)).
+		Delete(&models.PGWIdentity{}).Error
+}
+
 func (s *Store) GetRoamingRuleByMCCMNC(ctx context.Context, mcc, mnc string) (*models.RoamingRules, error) {
 	var rule models.RoamingRules
 	if err := s.db.WithContext(ctx).Where("mcc = ? AND mnc = ? AND enabled = true", mcc, mnc).First(&rule).Error; err != nil {

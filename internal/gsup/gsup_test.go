@@ -1006,3 +1006,12 @@ func TestGSUP_SendAuthInfo_BadResync(t *testing.T) {
 		t.Fatalf("expected SendAuthInfoErr, got 0x%02X", resp.Type)
 	}
 }
+
+func (m *mockStore) UpsertPGWIdentity(_ context.Context, _ *models.PGWIdentity) error { return nil }
+func (m *mockStore) GetPGWIdentity(_ context.Context, _ int, _ string) (*models.PGWIdentity, error) {
+	return nil, repository.ErrNotFound
+}
+func (m *mockStore) ListPGWIdentitiesBySubscriber(_ context.Context, _ int) ([]models.PGWIdentity, error) {
+	return nil, nil
+}
+func (m *mockStore) DeletePGWIdentity(_ context.Context, _ int, _ string) error { return nil }

@@ -69,6 +69,13 @@ type Repository interface {
 	// IPv6 /64 key (e.g. "2001:db8:1:2::/64").
 	GetServingAPNByUEIPv6Prefix(ctx context.Context, prefix string) (*models.ServingAPN, error)
 
+	// PGW identity per subscriber and APN (TS 29.273 PGW_UPDATE, TS 29.272 NOR).
+	// The APN is normalised with models.PGWIdentityAPNKey on every call.
+	UpsertPGWIdentity(ctx context.Context, rec *models.PGWIdentity) error
+	GetPGWIdentity(ctx context.Context, subscriberID int, apn string) (*models.PGWIdentity, error)
+	ListPGWIdentitiesBySubscriber(ctx context.Context, subscriberID int) ([]models.PGWIdentity, error)
+	DeletePGWIdentity(ctx context.Context, subscriberID int, apn string) error
+
 	// Subscriber Routing (static IP assignment)
 	GetSubscriberRoutingBySubscriberAndAPN(ctx context.Context, subscriberID, apnID int) (*models.SubscriberRouting, error)
 	// GetSubscriberRoutingsBySubscriberAndAPNs batches lookup for a

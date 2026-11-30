@@ -1,6 +1,9 @@
 package models
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // ── APN ─────────────────────────────────────────────────────────────────────
 
@@ -308,6 +311,68 @@ type ServingAPN struct {
 
 func (ServingAPN) TableName() string { return "serving_apn" }
 
+// ── PGW_IDENTITY ──────────────────────────────────────────────────────────────
+
+// PGW identity sources.
+const (
+	PGWIdentitySourceSWxPGWUpdate = "swx_pgw_update" // SWx SAR Server-Assignment-Type PGW_UPDATE (TS 29.273 §8.1.2.2)
+	PGWIdentitySourceS6aNOR       = "s6a_nor"        // S6a Notify-Request (TS 29.272 §5.2.5.1)
+)
+
+// PGWIdentity is the dynamically allocated PDN GW serving a subscriber's PDN
+// connection to one APN (TS 23.401 §5.3.2.1, TS 23.402 §12). It is learned from
+// the 3GPP AAA Server (SWx SAR PGW_UPDATE) or the MME (S6a NOR) and returned to
+// the other access as MIP6-Agent-Info inside APN-Configuration (S6a ULA/IDR,
+// SWx Non-3GPP-User-Data) so a handover attach lands on the same PGW.
+//
+// Kept separate from serving_apn on purpose: serving_apn rows are deleted on
+// Gx CCR-T, which happens on the old access during a handover while the PDN
+// connection itself lives on.
+type PGWIdentity struct {
+	PGWIdentityID int `gorm:"column:pgw_identity_id;primaryKey;autoIncrement" json:"pgw_identity_id,omitempty"`
+	SubscriberID  int `gorm:"column:subscriber_id;not null;uniqueIndex:uidx_pgw_identity_sub_apn" json:"subscriber_id"`
+	// APN is the APN Network Identifier, normalised by PGWIdentityAPNKey.
+	APN               string  `gorm:"column:apn;size:100;not null;uniqueIndex:uidx_pgw_identity_sub_apn" json:"apn"`
+	ContextIdentifier *uint32 `gorm:"column:context_identifier"                json:"context_identifier,omitempty"`
+	// MIP-Home-Agent-Host (RFC 5447): Destination-Host / Destination-Realm.
+	MIPHomeAgentHost  *string `gorm:"column:mip_home_agent_host;size:255"  json:"mip_home_agent_host,omitempty"`
+	MIPHomeAgentRealm *string `gorm:"column:mip_home_agent_realm;size:255" json:"mip_home_agent_realm,omitempty"`
+	// MIP-Home-Agent-Address: MIP6-Agent-Info carries at most two (one IPv4, one IPv6).
+	MIPHomeAgentIPv4 *string `gorm:"column:mip_home_agent_ipv4;size:64" json:"mip_home_agent_ipv4,omitempty"`
+	MIPHomeAgentIPv6 *string `gorm:"column:mip_home_agent_ipv6;size:64" json:"mip_home_agent_ipv6,omitempty"`
+	// VisitedNetworkID is the Visited-Network-Identifier (TS 29.272 §7.3.105)
+	// of the PLMN the PGW is in, when not the HPLMN.
+	VisitedNetworkID *string   `gorm:"column:visited_network_id;size:255" json:"visited_network_id,omitempty"`
+	Source           string    `gorm:"column:source;size:32;not null"     json:"source"`
+	UpdatedAt        time.Time `gorm:"column:updated_at;autoUpdateTime"   json:"updated_at"`
+}
+
+func (PGWIdentity) TableName() string { return "pgw_identity" }
+
+// HasIdentity reports whether the record names a PGW at all (host or address).
+func (p *PGWIdentity) HasIdentity() bool {
+	return p != nil && (nonEmpty(p.MIPHomeAgentHost) || nonEmpty(p.MIPHomeAgentIPv4) || nonEmpty(p.MIPHomeAgentIPv6))
+}
+
+func nonEmpty(s *string) bool { return s != nil && strings.TrimSpace(*s) != "" }
+
+// PGWIdentityAPNKey normalises an APN for PGW identity storage and lookup:
+// APNs are case-insensitive (TS 23.003 §9.1) and the Operator Identifier
+// (".mncXXX.mccYYY.gprs") is dropped so "ims" and
+// "ims.mnc435.mcc311.gprs" map to the same record.
+func PGWIdentityAPNKey(apn string) string {
+	k := strings.ToLower(strings.TrimSpace(apn))
+	k = strings.TrimSuffix(k, ".")
+	if strings.HasSuffix(k, ".gprs") {
+		labels := strings.Split(k, ".")
+		if n := len(labels); n >= 4 &&
+			strings.HasPrefix(labels[n-3], "mnc") && strings.HasPrefix(labels[n-2], "mcc") {
+			k = strings.Join(labels[:n-3], ".")
+		}
+	}
+	return k
+}
+
 // ── IMS_SUBSCRIBER ────────────────────────────────────────────────────────────
 
 type IMSSubscriber struct {
@@ -514,6 +579,6 @@ func AllModels() []interface{} {
 		&EmergencySubscriber{}, &ChargingRule{},
 		&TFT{}, &EIR{}, &IMSIIMEIHistory{}, &SubscriberAttribute{},
 		&OperationLog{}, &IFCProfile{}, &TACModel{},
-		&ServingPDUSession{}, &MessageWaitingData{},
+		&ServingPDUSession{}, &MessageWaitingData{}, &PGWIdentity{},
 	}
 }
