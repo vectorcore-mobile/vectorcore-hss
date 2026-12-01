@@ -63,27 +63,27 @@ func (h *Handlers) NOR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 }
 
 // handleNORPGWIdentity applies the PDN GW identity part of a NOR (TS 29.272
-// §5.2.5.1, TS 23.401 §5.3.2.1 / §5.10.3):
-//
-//   - MIP6-Agent-Info present: the MME dynamically selected this PGW for the
-//     APN; store it (source s6a_nor) so a later non-3GPP attach or handover
-//     uses the same PGW.
-//   - MIP6-Agent-Info absent, APN or Context-Identifier present: the PDN
-//     connection was released; delete the stored identity, but only one the
-//     MME itself reported. An identity from SWx PGW_UPDATE means the PDN
-//     connection has since moved to non-3GPP access, so a late NOR from the
-//     old access must not remove it.
+// §5.2.5.1.3, TS 23.401 §5.3.2.1 step 25 / §5.10.2 step 15): when
+// MIP6-Agent-Info is present, the MME dynamically selected this PGW for the
+// APN; store it (source s6a_nor) so a later non-3GPP attach or handover uses
+// the same PGW.
 //
 // The APN is Service-Selection, or else the APN whose APN-Configuration had
-// this Context-Identifier in the ULA (subscriberAPNOrder). A NOR with none of
-// these AVPs (e.g. alert-only) is left alone. The PGW AVPs are read by code
+// this Context-Identifier in the ULA (subscriberAPNOrder). TS 29.272 defines
+// no removal of a PGW identity by NOR (Service-Selection / Context-Identifier
+// only accompany a PGW identity), so a NOR without MIP6-Agent-Info changes
+// nothing; alert-only NORs take this path too. The PGW AVPs are read by code
 // rather than struct tag because they are IETF AVPs (vendor 0) that the S6a
 // dictionary lists under the 3GPP vendor.
 func (h *Handlers) handleNORPGWIdentity(msg *diam.Message, imsi string) (uint32, error) {
 	info, hasInfo := avputil.FindMIP6AgentInfo(msg)
 	apn := norServiceSelection(msg)
 	cid, hasCID := norContextIdentifier(msg)
-	if !hasInfo && apn == "" && !hasCID {
+	if !hasInfo {
+		if apn != "" || hasCID {
+			h.log.Debug("s6a: NOR APN/Context-Identifier without MIP6-Agent-Info ignored (no PGW identity to store)",
+				zap.String("imsi", imsi), zap.String("apn", apn), zap.Uint32("context_identifier", cid))
+		}
 		return 0, nil
 	}
 
@@ -106,10 +106,6 @@ func (h *Handlers) handleNORPGWIdentity(msg *diam.Message, imsi string) (uint32,
 				zap.String("imsi", imsi), zap.Uint32("context_identifier", cid))
 			return 0, nil
 		}
-	}
-
-	if !hasInfo {
-		return h.deleteNORPGWIdentity(ctx, sub, apn)
 	}
 
 	rec := &models.PGWIdentity{
@@ -154,29 +150,6 @@ func (h *Handlers) notifyPGWIdentityChanged(imsi string) {
 	if h.onPGWIdentityChanged != nil {
 		go h.onPGWIdentityChanged(imsi)
 	}
-}
-
-func (h *Handlers) deleteNORPGWIdentity(ctx context.Context, sub *models.Subscriber, apn string) (uint32, error) {
-	existing, err := h.store.GetPGWIdentity(ctx, sub.SubscriberID, apn)
-	if errors.Is(err, repository.ErrNotFound) {
-		return 0, nil
-	}
-	if err != nil {
-		return diam.UnableToComply, err
-	}
-	if existing.Source != models.PGWIdentitySourceS6aNOR {
-		h.log.Info("s6a: NOR PGW identity removal ignored, identity was set by non-3GPP access",
-			zap.String("imsi", sub.IMSI), zap.String("apn", existing.APN), zap.String("source", existing.Source))
-		return 0, nil
-	}
-	if err := h.store.DeletePGWIdentity(ctx, sub.SubscriberID, apn); err != nil {
-		h.log.Error("s6a: NOR PGW identity delete failed", zap.String("imsi", sub.IMSI), zap.String("apn", apn), zap.Error(err))
-		return diam.UnableToComply, err
-	}
-	h.log.Info("s6a: NOR removed PGW identity", zap.String("imsi", sub.IMSI), zap.String("apn", existing.APN))
-	h.pub.PublishPGWIdentityDel(sub.IMSI, existing.APN)
-	h.notifyPGWIdentityChanged(sub.IMSI)
-	return 0, nil
 }
 
 // apnForContextIdentifier maps a Context-Identifier from the ULA back to the

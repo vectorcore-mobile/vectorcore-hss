@@ -112,46 +112,33 @@ func TestNOR_UnknownContextIdentifierIgnored(t *testing.T) {
 	}
 }
 
-func TestNOR_RemovalDeletesOwnIdentityOnly(t *testing.T) {
+// TS 29.272 §5.2.5.1.3 defines no removal of a PGW identity by NOR, and
+// Service-Selection / Context-Identifier only accompany a PGW identity
+// (Table 5.2.5.1.1/1). A NOR carrying them without MIP6-Agent-Info changes
+// nothing, whichever access stored the identity.
+func TestNOR_WithoutAgentInfoChangesNothing(t *testing.T) {
 	fromMME := imsPGW()
 	fromMME.Source = models.PGWIdentitySourceS6aNOR
-	internet := imsPGW()
-	internet.APN = "internet"
-	internet.Source = models.PGWIdentitySourceS6aNOR
-
-	// PDN connection released on LTE: MME-reported identity is removed,
-	// other APNs are untouched.
-	store := imsStore(fromMME, internet)
-	if rc := runNOR(t, store, norPGW(store.sub.IMSI, serviceSelection("IMS"))); rc != diam.Success {
-		t.Fatalf("result = %d", rc)
-	}
-	if len(store.pgw) != 1 || store.pgw[0].APN != "internet" {
-		t.Fatalf("after removal: %+v, want only internet", store.pgw)
-	}
-
-	// Removal by Context-Identifier alone.
-	store = imsStore(fromMME)
-	if rc := runNOR(t, store, norPGW(store.sub.IMSI, contextID(2))); rc != diam.Success {
-		t.Fatalf("result = %d", rc)
-	}
-	if len(store.pgw) != 0 {
-		t.Fatalf("after removal by Context-Identifier: %+v", store.pgw)
+	for name, avps := range map[string][]*diam.AVP{
+		"Service-Selection only":  {serviceSelection("IMS")},
+		"Context-Identifier only": {contextID(2)},
+		"both":                    {serviceSelection("ims"), contextID(2)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := imsStore(fromMME, imsPGW()) // one from NOR, one from SWx
+			store.pgw[1].APN = "internet"
+			if rc := runNOR(t, store, norPGW(store.sub.IMSI, avps...)); rc != diam.Success {
+				t.Fatalf("result = %d", rc)
+			}
+			if len(store.pgw) != 2 {
+				t.Fatalf("identities = %+v, want both kept", store.pgw)
+			}
+		})
 	}
 
-	// The PDN connection moved to Wi-Fi (SWx PGW_UPDATE): a late removal
-	// from the MME must not wipe it.
-	store = imsStore(imsPGW()) // source swx_pgw_update
-	if rc := runNOR(t, store, norPGW(store.sub.IMSI, serviceSelection("ims"))); rc != diam.Success {
-		t.Fatalf("result = %d", rc)
-	}
-	if len(store.pgw) != 1 || store.pgw[0].Source != models.PGWIdentitySourceSWxPGWUpdate {
-		t.Fatalf("SWx identity removed by NOR: %+v", store.pgw)
-	}
-
-	// Nothing stored: removal is a no-op success.
-	store = imsStore()
-	if rc := runNOR(t, store, norPGW(store.sub.IMSI, serviceSelection("ims"))); rc != diam.Success {
-		t.Fatalf("result = %d", rc)
+	// Unknown IMSI without a PGW identity: nothing to look up, success.
+	if rc := runNOR(t, imsStore(), norPGW("001019999999999", serviceSelection("ims"))); rc != diam.Success {
+		t.Fatalf("unknown IMSI without MIP6-Agent-Info: result = %d, want 2001", rc)
 	}
 }
 
@@ -209,15 +196,17 @@ func TestNOR_TriggersPPROnlyOnChange(t *testing.T) {
 	expectPPR(t, calls, true)
 	nor(pgwAgentInfo(), serviceSelection("ims")) // same PGW again
 	expectPPR(t, calls, false)
-	nor(serviceSelection("ims")) // removed
+	nor(serviceSelection("ims")) // no PGW identity: nothing changes
+	expectPPR(t, calls, false)
+	nor(otherPGWAgentInfo(), serviceSelection("ims")) // PGW changed
 	expectPPR(t, calls, true)
-	nor(serviceSelection("ims")) // nothing left to remove
-	expectPPR(t, calls, false)
+}
 
-	// Identity from SWx is kept on NOR removal: nothing changed, no PPR.
-	store.pgw = []models.PGWIdentity{imsPGW()}
-	nor(serviceSelection("ims"))
-	expectPPR(t, calls, false)
+func otherPGWAgentInfo() *diam.AVP {
+	return avputil.NewMIP6AgentInfoAVP(avputil.MIP6AgentInfo{
+		Host:  "topon.s5.pgw2.epc.mnc435.mcc311.3gppnetwork.org",
+		Realm: "epc.mnc435.mcc311.3gppnetwork.org",
+	})
 }
 
 type norRecPub struct {
@@ -243,13 +232,12 @@ func TestNOR_PublishesGeored(t *testing.T) {
 
 	nor(pgwAgentInfo(), serviceSelection("ims"))
 	nor(pgwAgentInfo(), serviceSelection("ims")) // unchanged
-	nor(serviceSelection("ims"))                 // removed
-	nor(serviceSelection("ims"))                 // nothing to remove
+	nor(serviceSelection("ims"))                 // no PGW identity
 
 	if len(pub.put) != 1 || pub.put[0].IMSI != store.sub.IMSI || pub.put[0].Source != models.PGWIdentitySourceS6aNOR {
 		t.Fatalf("put events = %+v", pub.put)
 	}
-	if len(pub.del) != 1 || pub.del[0] != store.sub.IMSI+"/ims" {
-		t.Fatalf("del events = %v", pub.del)
+	if len(pub.del) != 0 {
+		t.Fatalf("NOR must never publish a removal: %v", pub.del)
 	}
 }
