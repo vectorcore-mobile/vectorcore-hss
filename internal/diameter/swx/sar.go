@@ -2,7 +2,6 @@ package swx
 
 import (
 	"context"
-	"strconv"
 	"strings"
 	"time"
 
@@ -108,7 +107,8 @@ func (h *Handlers) storePGWIdentity(ctx context.Context, msg *diam.Message, sar 
 		return avputil.ConstructBaseFailureAnswer(msg, sar.SessionID, h.originHost, h.originRealm, diam.UnableToComply)
 	}
 
-	apn, how, err := h.resolvePGWUpdateAPN(ctx, sub, sar)
+	apn, how, err := avputil.ResolvePGWIdentityAPN(ctx, h.store.GetAPNByID, subscriberAPNOrder(sub),
+		string(sar.ServiceSelection), uint32(sar.ContextIdentifier))
 	if err != nil {
 		return unableToComply(), err
 	}
@@ -169,59 +169,6 @@ func (h *Handlers) storePGWIdentity(ctx context.Context, msg *diam.Message, sar 
 		go h.onPGWIdentityChanged(sub.IMSI)
 	}
 	return nil, nil
-}
-
-// wildcardAPN is the wildcard APN Network Identifier (TS 23.003 §9.2).
-const wildcardAPN = "*"
-
-// resolvePGWUpdateAPN returns the APN a PGW_UPDATE applies to and how it was
-// matched ("subscribed", "wildcard", "context_identifier"), or "" with the
-// reason when the request identifies no subscribed APN.
-func (h *Handlers) resolvePGWUpdateAPN(ctx context.Context, sub *models.Subscriber, sar *SAR) (string, string, error) {
-	type entry struct {
-		cid  uint32
-		name string
-	}
-	var subscribed []entry
-	for i, idStr := range subscriberAPNOrder(sub) {
-		id, err := strconv.Atoi(strings.TrimSpace(idStr))
-		if err != nil || id <= 0 {
-			continue
-		}
-		a, err := h.store.GetAPNByID(ctx, id)
-		if err == repository.ErrNotFound {
-			continue
-		}
-		if err != nil {
-			return "", "", err
-		}
-		subscribed = append(subscribed, entry{cid: uint32(i + 1), name: strings.TrimSpace(a.APN)})
-	}
-
-	if req := strings.TrimSpace(string(sar.ServiceSelection)); req != "" {
-		key := models.PGWIdentityAPNKey(req)
-		wildcard := false
-		for _, e := range subscribed {
-			if models.PGWIdentityAPNKey(e.name) == key {
-				return req, "subscribed", nil
-			}
-			wildcard = wildcard || e.name == wildcardAPN
-		}
-		if wildcard {
-			return req, "wildcard", nil
-		}
-		return "", "apn_not_subscribed", nil
-	}
-
-	if cid := uint32(sar.ContextIdentifier); cid != 0 {
-		for _, e := range subscribed {
-			if e.cid == cid && e.name != wildcardAPN {
-				return e.name, "context_identifier", nil
-			}
-		}
-		return "", "context_identifier_unknown", nil
-	}
-	return "", "no_apn_in_request", nil
 }
 
 // trackServingAAA applies SAR deregistration: USER_DEREGISTRATION /

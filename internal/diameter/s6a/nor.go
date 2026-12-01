@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
-	"strconv"
 	"strings"
 	"time"
 
@@ -55,8 +54,8 @@ func (h *Handlers) NOR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		}
 	}
 
-	if code, err := h.handleNORPGWIdentity(msg, string(req.UserName)); err != nil {
-		return avputil.ConstructFailureAnswer(msg, req.SessionID, h.originHost, h.originRealm, code), err
+	if ans, err := h.handleNORPGWIdentity(msg, &req); ans != nil {
+		return ans, err
 	}
 
 	return avputil.ConstructSuccessAnswer(msg, req.SessionID, h.originHost, h.originRealm, AppIDS6a), nil
@@ -66,16 +65,31 @@ func (h *Handlers) NOR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 // §5.2.5.1.3, TS 23.401 §5.3.2.1 step 25 / §5.10.2 step 15): when
 // MIP6-Agent-Info is present, the MME dynamically selected this PGW for the
 // APN; store it (source s6a_nor) so a later non-3GPP attach or handover uses
-// the same PGW.
+// the same PGW. It returns the failure answer to send, or nil to carry on.
 //
-// The APN is Service-Selection, or else the APN whose APN-Configuration had
-// this Context-Identifier in the ULA (subscriberAPNOrder). TS 29.272 defines
-// no removal of a PGW identity by NOR (Service-Selection / Context-Identifier
-// only accompany a PGW identity), so a NOR without MIP6-Agent-Info changes
-// nothing; alert-only NORs take this path too. The PGW AVPs are read by code
-// rather than struct tag because they are IETF AVPs (vendor 0) that the S6a
-// dictionary lists under the 3GPP vendor.
-func (h *Handlers) handleNORPGWIdentity(msg *diam.Message, imsi string) (uint32, error) {
+// TS 29.272 §5.2.5.1.3 checks, in order:
+//   - unknown IMSI: DIAMETER_ERROR_USER_UNKNOWN;
+//   - Origin-Host is not the MME (or SGSN) registered for the UE:
+//     DIAMETER_ERROR_UNKNOWN_SERVING_NODE;
+//   - the APN is neither subscribed nor covered by a subscribed wildcard APN
+//     (or the Context-Identifier names no subscribed APN):
+//     DIAMETER_UNABLE_TO_COMPLY, nothing stored.
+//
+// The APN is Service-Selection (stored as sent when only the wildcard APN
+// matches), or else the APN whose APN-Configuration had this
+// Context-Identifier in the ULA. Every stored identity is dynamically
+// allocated: the HSS holds no static PGW per APN. A PGW for emergency PDN
+// connections (Emergency-Services, no APN) is not stored and is answered
+// DIAMETER_UNABLE_TO_COMPLY.
+//
+// TS 29.272 defines no removal of a PGW identity by NOR (Service-Selection /
+// Context-Identifier only accompany a PGW identity), so a NOR without
+// MIP6-Agent-Info changes nothing; alert-only NORs take this path too and are
+// not checked here. The PGW AVPs are read by code rather than struct tag
+// because they are IETF AVPs (vendor 0) that the S6a dictionary lists under
+// the 3GPP vendor.
+func (h *Handlers) handleNORPGWIdentity(msg *diam.Message, req *NOR) (*diam.Message, error) {
+	imsi := string(req.UserName)
 	info, hasInfo := avputil.FindMIP6AgentInfo(msg)
 	apn := norServiceSelection(msg)
 	cid, hasCID := norContextIdentifier(msg)
@@ -84,7 +98,7 @@ func (h *Handlers) handleNORPGWIdentity(msg *diam.Message, imsi string) (uint32,
 			h.log.Debug("s6a: NOR APN/Context-Identifier without MIP6-Agent-Info ignored (no PGW identity to store)",
 				zap.String("imsi", imsi), zap.String("apn", apn), zap.Uint32("context_identifier", cid))
 		}
-		return 0, nil
+		return nil, nil
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -93,19 +107,30 @@ func (h *Handlers) handleNORPGWIdentity(msg *diam.Message, imsi string) (uint32,
 	sub, err := h.store.GetSubscriberByIMSI(ctx, imsi)
 	if errors.Is(err, repository.ErrNotFound) {
 		h.log.Warn("s6a: NOR PGW identity for unknown IMSI", zap.String("imsi", imsi))
-		return avputil.DiameterErrorUserUnknown, err
+		return avputil.ConstructFailureAnswer(msg, req.SessionID, h.originHost, h.originRealm, avputil.DiameterErrorUserUnknown), err
 	}
 	if err != nil {
-		return diam.UnableToComply, err
+		return avputil.ConstructBaseFailureAnswer(msg, req.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
 	}
 
+	origin := strings.TrimSpace(string(req.OriginHost))
+	if !isRegisteredServingNode(sub, origin) {
+		h.log.Warn("s6a: NOR PGW identity from an MME/SGSN not registered for the UE, rejected",
+			zap.String("imsi", imsi), zap.String("origin_host", origin),
+			zap.String("serving_mme", derefString(sub.ServingMME)), zap.String("serving_sgsn", derefString(sub.ServingSGSN)))
+		return avputil.ConstructFailureAnswer(msg, req.SessionID, h.originHost, h.originRealm, avputil.DiameterErrorUnknownServingNode), nil
+	}
+
+	var how string
+	apn, how, err = avputil.ResolvePGWIdentityAPN(ctx, h.store.GetAPNByID, subscriberAPNOrder(sub), apn, cid)
+	if err != nil {
+		return avputil.ConstructBaseFailureAnswer(msg, req.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
+	}
 	if apn == "" {
-		apn = h.apnForContextIdentifier(ctx, sub, cid)
-		if apn == "" {
-			h.log.Warn("s6a: NOR PGW identity: Context-Identifier matches no subscribed APN, ignored",
-				zap.String("imsi", imsi), zap.Uint32("context_identifier", cid))
-			return 0, nil
-		}
+		h.log.Warn("s6a: NOR PGW identity rejected, APN not in subscription",
+			zap.String("imsi", imsi), zap.String("service_selection", norServiceSelection(msg)),
+			zap.Uint32("context_identifier", cid), zap.String("reason", how))
+		return avputil.ConstructBaseFailureAnswer(msg, req.SessionID, h.originHost, h.originRealm, diam.UnableToComply), nil
 	}
 
 	rec := &models.PGWIdentity{
@@ -130,18 +155,40 @@ func (h *Handlers) handleNORPGWIdentity(msg *diam.Message, imsi string) (uint32,
 	changed := prev == nil || !prev.SameIdentity(rec)
 	if err := h.store.UpsertPGWIdentity(ctx, rec); err != nil {
 		h.log.Error("s6a: NOR PGW identity store failed", zap.String("imsi", imsi), zap.String("apn", apn), zap.Error(err))
-		return diam.UnableToComply, err
+		return avputil.ConstructBaseFailureAnswer(msg, req.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
 	}
 	h.log.Info("s6a: NOR stored PGW identity",
 		zap.String("imsi", imsi), zap.String("apn", rec.APN),
 		zap.String("host", info.Host), zap.String("realm", info.Realm),
 		zap.Stringer("ipv4", info.IPv4), zap.Stringer("ipv6", info.IPv6),
-		zap.Bool("changed", changed))
+		zap.String("apn_match", how), zap.Bool("changed", changed))
 	if changed {
 		h.pub.PublishPGWIdentityPut(geored.PGWIdentityPayload(imsi, rec))
 		h.notifyPGWIdentityChanged(imsi)
 	}
-	return 0, nil
+	return nil, nil
+}
+
+// isRegisteredServingNode reports whether origin is the MME or SGSN currently
+// registered in the HSS for sub (Diameter identities compare
+// case-insensitively).
+func isRegisteredServingNode(sub *models.Subscriber, origin string) bool {
+	if origin == "" {
+		return false
+	}
+	for _, node := range []*string{sub.ServingMME, sub.ServingSGSN} {
+		if node != nil && strings.EqualFold(strings.TrimSpace(*node), origin) {
+			return true
+		}
+	}
+	return false
+}
+
+func derefString(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
 }
 
 // notifyPGWIdentityChanged tells the serving AAA (SWx PPR) that a PGW
@@ -150,24 +197,6 @@ func (h *Handlers) notifyPGWIdentityChanged(imsi string) {
 	if h.onPGWIdentityChanged != nil {
 		go h.onPGWIdentityChanged(imsi)
 	}
-}
-
-// apnForContextIdentifier maps a Context-Identifier from the ULA back to the
-// APN name, or "" when it matches no subscribed APN.
-func (h *Handlers) apnForContextIdentifier(ctx context.Context, sub *models.Subscriber, cid uint32) string {
-	ordered := subscriberAPNOrder(sub)
-	if cid == 0 || int(cid) > len(ordered) {
-		return ""
-	}
-	apnID, err := strconv.Atoi(strings.TrimSpace(ordered[cid-1]))
-	if err != nil {
-		return ""
-	}
-	a, err := h.store.GetAPNByID(ctx, apnID)
-	if err != nil {
-		return ""
-	}
-	return a.APN
 }
 
 // findNORAVP returns the first top-level AVP with the given code whose vendor
