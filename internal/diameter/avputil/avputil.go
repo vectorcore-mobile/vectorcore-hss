@@ -18,6 +18,10 @@ const (
 	DiameterAuthenticationDataUnavailable = uint32(4181)
 )
 
+// DiameterErrorUnknownServingNode is DIAMETER_ERROR_UNKNOWN_SERVING_NODE
+// (TS 29.272 §7.4.3.6).
+const DiameterErrorUnknownServingNode = uint32(5423)
+
 func ConstructSuccessAnswer(req *diam.Message, sessionID datatype.UTF8String, originHost, originRealm string, appID uint32) *diam.Message {
 	ans := diam.NewMessage(req.Header.CommandCode, req.Header.CommandFlags&^diam.RequestFlag, appID, req.Header.HopByHopID, req.Header.EndToEndID, req.Dictionary())
 	ans.InsertAVP(diam.NewAVP(avp.SessionID, avp.Mbit, 0, sessionID))

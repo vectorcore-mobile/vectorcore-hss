@@ -23,11 +23,15 @@ func (h *Handlers) SendIDR(imsi string) {
 	defer cancel()
 
 	sub, err := h.store.GetSubscriberByIMSI(ctx, imsi)
-	if err == repository.ErrNotFound || sub.ServingMME == nil {
+	if err == repository.ErrNotFound {
 		return
 	}
 	if err != nil {
 		h.log.Error("s6a: IDR lookup failed", zap.String("imsi", imsi), zap.Error(err))
+		return
+	}
+	if sub.ServingMME == nil || *sub.ServingMME == "" {
+		h.log.Debug("s6a: IDR skipped — no serving MME", zap.String("imsi", imsi))
 		return
 	}
 

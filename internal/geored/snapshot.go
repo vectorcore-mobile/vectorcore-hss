@@ -26,6 +26,9 @@ type Snapshot struct {
 	IMSSCSCFs    []PayloadIMSSCSCF      `json:"ims_scscfs"`
 	IMSPCSCFs    []PayloadIMSPCSCF      `json:"ims_pcscfs"`
 	GxSessions   []SnapshotGxSession    `json:"gx_sessions"`
+	// Non-3GPP / handover state. Absent in snapshots from older nodes.
+	ServingAAAs   []PayloadServingAAA  `json:"serving_aaas,omitempty"`
+	PGWIdentities []PayloadPGWIdentity `json:"pgw_identities,omitempty"`
 }
 
 type SnapshotSQN struct {
@@ -57,8 +60,18 @@ func BuildSnapshot(ctx context.Context, store repository.Repository) (*Snapshot,
 
 	// Serving MME / SGSN / VLR — iterate all subscribers.
 	subs, err := store.ListAllSubscribers(ctx)
+	imsiByID := make(map[int]string, len(subs))
 	if err == nil {
 		for _, s := range subs {
+			imsiByID[s.SubscriberID] = s.IMSI
+			if s.ServingAAA != nil {
+				snap.ServingAAAs = append(snap.ServingAAAs, PayloadServingAAA{
+					IMSI:            s.IMSI,
+					ServingAAA:      s.ServingAAA,
+					ServingAAARealm: s.ServingAAARealm,
+					Timestamp:       ptrTime(s.ServingAAATimestamp),
+				})
+			}
 			if s.ServingMME != nil {
 				ts := ptrTime(s.ServingMMETimestamp)
 				snap.ServingMMEs = append(snap.ServingMMEs, PayloadServingMME{
@@ -96,6 +109,15 @@ func BuildSnapshot(ctx context.Context, store repository.Repository) (*Snapshot,
 					ServingMSC: s.ServingMSC,
 					Timestamp:  ptrTime(s.ServingMSCTimestamp),
 				})
+			}
+		}
+	}
+
+	// PDN GW identities, keyed by IMSI for the peer.
+	if ids, err := store.ListAllPGWIdentities(ctx); err == nil {
+		for _, p := range ids {
+			if imsi, ok := imsiByID[p.SubscriberID]; ok {
+				snap.PGWIdentities = append(snap.PGWIdentities, pgwIdentityPayload(imsi, &p))
 			}
 		}
 	}
@@ -288,6 +310,95 @@ func applyOAMRecord(ctx context.Context, store repository.Repository, evType Eve
 				_ = store.DeleteEIRByID(ctx, id)
 			}
 		}
+	}
+}
+
+// ── Non-3GPP / handover state ─────────────────────────────────────────────────
+
+// PGWIdentityPayload converts a stored identity for replication.
+func PGWIdentityPayload(imsi string, p *models.PGWIdentity) PayloadPGWIdentity {
+	return pgwIdentityPayload(imsi, p)
+}
+
+func pgwIdentityPayload(imsi string, p *models.PGWIdentity) PayloadPGWIdentity {
+	return PayloadPGWIdentity{
+		IMSI:              imsi,
+		APN:               p.APN,
+		ContextIdentifier: p.ContextIdentifier,
+		MIPHomeAgentHost:  p.MIPHomeAgentHost,
+		MIPHomeAgentRealm: p.MIPHomeAgentRealm,
+		MIPHomeAgentIPv4:  p.MIPHomeAgentIPv4,
+		MIPHomeAgentIPv6:  p.MIPHomeAgentIPv6,
+		VisitedNetworkID:  p.VisitedNetworkID,
+		Source:            p.Source,
+		UpdatedAt:         p.UpdatedAt,
+	}
+}
+
+// applyServingAAA stores (or clears) the serving AAA received from a peer.
+// Store-only: no SWx/S6a signalling is triggered on this node.
+func applyServingAAA(ctx context.Context, store repository.Repository, p PayloadServingAAA) {
+	_ = store.UpdateServingAAA(ctx, p.IMSI, &repository.ServingAAAUpdate{
+		ServingAAA: p.ServingAAA,
+		Realm:      p.ServingAAARealm,
+		Timestamp:  p.Timestamp,
+	})
+}
+
+// applyPGWIdentityPut stores a PGW identity received from a peer under the
+// local subscriber_id, keeping the origin's updated_at. Store-only: the
+// node that received the SAR/NOR already sent the IDR/PPR.
+func applyPGWIdentityPut(ctx context.Context, store repository.Repository, p PayloadPGWIdentity) {
+	sub, err := store.GetSubscriberByIMSI(ctx, p.IMSI)
+	if err != nil {
+		return
+	}
+	_ = store.UpsertPGWIdentity(ctx, &models.PGWIdentity{
+		SubscriberID:      sub.SubscriberID,
+		APN:               p.APN,
+		ContextIdentifier: p.ContextIdentifier,
+		MIPHomeAgentHost:  p.MIPHomeAgentHost,
+		MIPHomeAgentRealm: p.MIPHomeAgentRealm,
+		MIPHomeAgentIPv4:  p.MIPHomeAgentIPv4,
+		MIPHomeAgentIPv6:  p.MIPHomeAgentIPv6,
+		VisitedNetworkID:  p.VisitedNetworkID,
+		Source:            p.Source,
+		UpdatedAt:         p.UpdatedAt,
+	})
+}
+
+func applyPGWIdentityDel(ctx context.Context, store repository.Repository, p PayloadPGWIdentityDel) {
+	sub, err := store.GetSubscriberByIMSI(ctx, p.IMSI)
+	if err != nil {
+		return
+	}
+	_ = store.DeletePGWIdentity(ctx, sub.SubscriberID, p.APN)
+}
+
+// applySnapshotNon3GPP applies serving AAA and PGW identities from a peer's
+// snapshot. Newer timestamp wins, so a resync never overwrites fresher local
+// state. Like the rest of the snapshot it only adds/updates: entries missing
+// from the peer are not deleted here (deletions travel as events).
+func applySnapshotNon3GPP(ctx context.Context, store repository.Repository, snap *Snapshot) {
+	for _, e := range snap.ServingAAAs {
+		sub, err := store.GetSubscriberByIMSI(ctx, e.IMSI)
+		if err != nil {
+			continue
+		}
+		if sub.ServingAAATimestamp != nil && (e.Timestamp == nil || !e.Timestamp.After(*sub.ServingAAATimestamp)) {
+			continue
+		}
+		applyServingAAA(ctx, store, e)
+	}
+	for _, e := range snap.PGWIdentities {
+		sub, err := store.GetSubscriberByIMSI(ctx, e.IMSI)
+		if err != nil {
+			continue
+		}
+		if local, err := store.GetPGWIdentity(ctx, sub.SubscriberID, e.APN); err == nil && !e.UpdatedAt.After(local.UpdatedAt) {
+			continue
+		}
+		applyPGWIdentityPut(ctx, store, e)
 	}
 }
 

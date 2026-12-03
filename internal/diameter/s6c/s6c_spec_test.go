@@ -1479,3 +1479,20 @@ func TestRSDS_OriginHostAndRealmStoredInMWD(t *testing.T) {
 		t.Errorf("scOriginRealm: got %q, want %q", rec.scOriginRealm, "test.net")
 	}
 }
+
+func (s *s6cStore) UpsertPGWIdentity(_ context.Context, _ *models.PGWIdentity) error { return nil }
+func (s *s6cStore) GetPGWIdentity(_ context.Context, _ int, _ string) (*models.PGWIdentity, error) {
+	return nil, repository.ErrNotFound
+}
+func (s *s6cStore) ListPGWIdentitiesBySubscriber(_ context.Context, _ int) ([]models.PGWIdentity, error) {
+	return nil, nil
+}
+func (s *s6cStore) DeletePGWIdentity(_ context.Context, _ int, _ string) error { return nil }
+
+func (s *s6cStore) UpdateServingAAA(_ context.Context, _ string, _ *repository.ServingAAAUpdate) error {
+	return nil
+}
+
+func (s *s6cStore) ListAllPGWIdentities(_ context.Context) ([]models.PGWIdentity, error) {
+	return nil, nil
+}

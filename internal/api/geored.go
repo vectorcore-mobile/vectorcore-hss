@@ -23,6 +23,7 @@ type GeoredManager interface {
 	TriggerResyncPeer(ctx context.Context, nodeID string) error
 	PublishOAMPut(evType geored.EventType, record interface{})
 	PublishOAMDel(evType geored.EventType, id interface{})
+	PublishPGWIdentityDel(imsi, apn string)
 }
 
 // WithGeored attaches a GeoRed manager so geored routes are registered.

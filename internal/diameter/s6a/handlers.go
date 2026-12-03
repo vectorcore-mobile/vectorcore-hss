@@ -59,6 +59,10 @@ type Handlers struct {
 	// presence from memory-available recovery. When the MME provides
 	// Maximum-UE-Availability-Time, it is passed through for ALR construction.
 	onSubscriberReady func(imsi string, trigger AlertTrigger, maximumUEAvailabilityTime *time.Time)
+	// onPGWIdentityChanged is called (in its own goroutine) after a NOR
+	// stored a new or different PGW identity or removed one. Wired to the
+	// SWx PPR sender so the serving AAA learns about it.
+	onPGWIdentityChanged func(imsi string)
 
 	failMu       sync.Mutex
 	authFailures []AuthFailure
@@ -141,6 +145,13 @@ func (h *Handlers) WithGeored(pub geored.TypedPublisher) *Handlers {
 // Used to trigger S6c Alert-Service-Centre for pending Message Waiting Data.
 func (h *Handlers) WithOnRegister(fn func(imsi string)) *Handlers {
 	h.onRegister = fn
+	return h
+}
+
+// WithOnPGWIdentityChanged sets the callback run after a NOR stored a new or
+// changed PGW identity, or removed one.
+func (h *Handlers) WithOnPGWIdentityChanged(fn func(imsi string)) *Handlers {
+	h.onPGWIdentityChanged = fn
 	return h
 }
 

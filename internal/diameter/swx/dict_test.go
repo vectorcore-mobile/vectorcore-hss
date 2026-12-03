@@ -186,3 +186,69 @@ func requireCommandRule(t *testing.T, rules []*dict.Rule, avpName string, requir
 	}
 	t.Fatalf("missing command rule for %s", avpName)
 }
+
+func TestLoadDictServerAssignmentTypeHasPGWUpdate(t *testing.T) {
+	loadTestDict(t)
+
+	a, err := dict.Default.FindAVP(AppIDSWx, "Server-Assignment-Type")
+	if err != nil {
+		t.Fatalf("find Server-Assignment-Type: %v", err)
+	}
+	want := map[int32]string{12: "AAA_USER_DATA_REQUEST", 13: "PGW_UPDATE", 14: "RESTORATION"}
+	for _, item := range a.Data.Enum {
+		if name, ok := want[int32(item.Code)]; ok && item.Name == name {
+			delete(want, int32(item.Code))
+		}
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing enum items: %v", want)
+	}
+}
+
+func TestLoadDictSARAcceptsPGWUpdateAVPs(t *testing.T) {
+	loadTestDict(t)
+
+	cmd, err := dict.Default.FindCommand(AppIDSWx, 301)
+	if err != nil {
+		t.Fatalf("find SAR: %v", err)
+	}
+	have := map[string]bool{}
+	for _, r := range cmd.Request.Rule {
+		have[r.AVP] = true
+	}
+	for _, name := range []string{"Service-Selection", "Context-Identifier", "MIP6-Agent-Info", "Visited-Network-Identifier"} {
+		if !have[name] {
+			t.Errorf("SAR request rules missing %s", name)
+		}
+	}
+	for _, name := range []string{"MIP6-Agent-Info", "MIP-Home-Agent-Host", "MIP-Home-Agent-Address"} {
+		if _, err := dict.Default.FindAVP(AppIDSWx, name); err != nil {
+			t.Errorf("AVP %s not in SWx dictionary: %v", name, err)
+		}
+	}
+}
+
+func TestLoadDictMARServingAAAAVPs(t *testing.T) {
+	loadTestDict(t)
+
+	cmd, err := dict.Default.FindCommand(AppIDSWx, 303)
+	if err != nil {
+		t.Fatalf("find MAR: %v", err)
+	}
+	inReq, inAns := false, false
+	for _, r := range cmd.Request.Rule {
+		inReq = inReq || r.AVP == "AAA-Failure-Indication"
+	}
+	for _, r := range cmd.Answer.Rule {
+		inAns = inAns || r.AVP == "3GPP-AAA-Server-Name"
+	}
+	if !inReq || !inAns {
+		t.Fatalf("MAR rules: AAA-Failure-Indication in request=%v, 3GPP-AAA-Server-Name in answer=%v", inReq, inAns)
+	}
+	for name, code := range map[string]uint32{"AAA-Failure-Indication": 1518, "3GPP-AAA-Server-Name": 318} {
+		a, err := dict.Default.FindAVPWithVendor(AppIDSWx, name, Vendor3GPP)
+		if err != nil || a.Code != code {
+			t.Errorf("AVP %s: %+v err=%v", name, a, err)
+		}
+	}
+}

@@ -24,6 +24,9 @@ type s6aTestStore struct {
 	apns          map[int]*models.APN
 	routing       map[int]*models.SubscriberRouting
 	lastMMEUpdate *repository.ServingMMEUpdate
+	pgw           []models.PGWIdentity
+	pgwErr        error
+	subErr        error // returned by GetSubscriberByIMSI when set
 }
 
 type noopPeerLookup struct{}
@@ -42,6 +45,9 @@ func newS6aTestHandlers(store repository.Repository) *Handlers {
 }
 
 func (s *s6aTestStore) GetSubscriberByIMSI(_ context.Context, imsi string) (*models.Subscriber, error) {
+	if s.subErr != nil {
+		return nil, s.subErr
+	}
 	if s.sub != nil && s.sub.IMSI == imsi {
 		return s.sub, nil
 	}
@@ -576,4 +582,49 @@ func TestNOR_UnknownAlertReasonDoesNotTriggerCallback(t *testing.T) {
 		t.Fatal("unexpected subscriber-ready callback for unknown Alert-Reason")
 	default:
 	}
+}
+
+// PGW identities are kept in s.pgw, keyed like the real store by
+// (subscriber, models.PGWIdentityAPNKey(apn)).
+func (s *s6aTestStore) UpsertPGWIdentity(_ context.Context, rec *models.PGWIdentity) error {
+	r := *rec
+	r.APN = models.PGWIdentityAPNKey(r.APN)
+	for i := range s.pgw {
+		if s.pgw[i].SubscriberID == r.SubscriberID && s.pgw[i].APN == r.APN {
+			s.pgw[i] = r
+			return nil
+		}
+	}
+	s.pgw = append(s.pgw, r)
+	return nil
+}
+func (s *s6aTestStore) GetPGWIdentity(_ context.Context, subscriberID int, apn string) (*models.PGWIdentity, error) {
+	for i := range s.pgw {
+		if s.pgw[i].SubscriberID == subscriberID && s.pgw[i].APN == models.PGWIdentityAPNKey(apn) {
+			r := s.pgw[i]
+			return &r, nil
+		}
+	}
+	return nil, repository.ErrNotFound
+}
+func (s *s6aTestStore) ListPGWIdentitiesBySubscriber(_ context.Context, _ int) ([]models.PGWIdentity, error) {
+	return s.pgw, s.pgwErr
+}
+func (s *s6aTestStore) DeletePGWIdentity(_ context.Context, subscriberID int, apn string) error {
+	out := s.pgw[:0]
+	for _, r := range s.pgw {
+		if !(r.SubscriberID == subscriberID && r.APN == models.PGWIdentityAPNKey(apn)) {
+			out = append(out, r)
+		}
+	}
+	s.pgw = out
+	return nil
+}
+
+func (s *s6aTestStore) UpdateServingAAA(_ context.Context, _ string, _ *repository.ServingAAAUpdate) error {
+	return nil
+}
+
+func (s *s6aTestStore) ListAllPGWIdentities(_ context.Context) ([]models.PGWIdentity, error) {
+	return nil, nil
 }

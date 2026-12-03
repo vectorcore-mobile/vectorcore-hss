@@ -7,6 +7,7 @@ import (
 	"github.com/fiorix/go-diameter/v4/diam/avp"
 	"github.com/fiorix/go-diameter/v4/diam/datatype"
 
+	"github.com/svinson1121/vectorcore-hss/internal/diameter/avputil"
 	"github.com/svinson1121/vectorcore-hss/internal/models"
 )
 
@@ -68,6 +69,13 @@ func appendSubscriptionDataAVPs(msg *diam.Message, sd *SubscriptionData) {
 					diam.NewAVP(avp.PreemptionVulnerability, avp.Vbit, Vendor3GPP, datatype.Enumerated(a.EPSSubscribedQoSProfile.AllocationRetentionPriority.PreemptionVulnerability)),
 				}}),
 			}}),
+		)
+		// PDN GW identity, in TS 29.272 §7.3.35 ABNF order: MIP6-Agent-Info,
+		// Visited-Network-Identifier, PDN-GW-Allocation-Type. The MME uses it
+		// for a handover attach / PDN connection with request type
+		// "handover" (TS 23.401 §5.3.2.1, TS 23.402 §8.2).
+		apnAVPs = avputil.AppendPGWIdentityAVPs(apnAVPs, a.PGW)
+		apnAVPs = append(apnAVPs,
 			diam.NewAVP(avp.AMBR, avp.Mbit|avp.Vbit, Vendor3GPP, &diam.GroupedAVP{AVP: []*diam.AVP{
 				diam.NewAVP(avp.MaxRequestedBandwidthDL, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Unsigned32(a.AMBR.MaxRequestedBandwidthDL)),
 				diam.NewAVP(avp.MaxRequestedBandwidthUL, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Unsigned32(a.AMBR.MaxRequestedBandwidthUL)),

@@ -33,6 +33,9 @@ type Repository interface {
 	GetSubscriberByMSISDN(ctx context.Context, msisdn string) (*models.Subscriber, error)
 	UpdateServingMME(ctx context.Context, imsi string, update *ServingMMEUpdate) error
 	UpdateServingSGSN(ctx context.Context, imsi string, update *ServingSGSNUpdate) error
+	// UpdateServingAAA sets (or, with nil fields, clears) the 3GPP AAA Server
+	// serving the subscriber on non-3GPP access.
+	UpdateServingAAA(ctx context.Context, imsi string, update *ServingAAAUpdate) error
 	UpdateServingVLR(ctx context.Context, imsi string, update *ServingVLRUpdate) error
 	UpdateServingMSC(ctx context.Context, imsi string, update *ServingMSCUpdate) error
 	UpdateServingAMF(ctx context.Context, imsi string, update *ServingAMFUpdate) error
@@ -68,6 +71,15 @@ type Repository interface {
 	// GetServingAPNByUEIPv6Prefix finds the Gx session whose PDN owns the
 	// IPv6 /64 key (e.g. "2001:db8:1:2::/64").
 	GetServingAPNByUEIPv6Prefix(ctx context.Context, prefix string) (*models.ServingAPN, error)
+
+	// PGW identity per subscriber and APN (TS 29.273 PGW_UPDATE, TS 29.272 NOR).
+	// The APN is normalised with models.PGWIdentityAPNKey on every call.
+	// Upsert sets UpdatedAt to now unless the record already carries one
+	// (GeoRed keeps the origin node's timestamp).
+	UpsertPGWIdentity(ctx context.Context, rec *models.PGWIdentity) error
+	GetPGWIdentity(ctx context.Context, subscriberID int, apn string) (*models.PGWIdentity, error)
+	ListPGWIdentitiesBySubscriber(ctx context.Context, subscriberID int) ([]models.PGWIdentity, error)
+	DeletePGWIdentity(ctx context.Context, subscriberID int, apn string) error
 
 	// Subscriber Routing (static IP assignment)
 	GetSubscriberRoutingBySubscriberAndAPN(ctx context.Context, subscriberID, apnID int) (*models.SubscriberRouting, error)
@@ -106,6 +118,7 @@ type Repository interface {
 	ListAllSubscribers(ctx context.Context) ([]models.Subscriber, error)
 	ListAllIMSSubscribers(ctx context.Context) ([]models.IMSSubscriber, error)
 	ListAllServingAPN(ctx context.Context) ([]GeoredServingAPN, error)
+	ListAllPGWIdentities(ctx context.Context) ([]models.PGWIdentity, error)
 
 	// GeoRed — OAM record apply (used when receiving OAM events from peers).
 	UpsertSubscriber(ctx context.Context, rec *models.Subscriber) error
@@ -149,6 +162,12 @@ type ServingMMEUpdate struct {
 	CellID            *string
 	ECI               *string
 	LocationTimestamp *time.Time
+}
+
+type ServingAAAUpdate struct {
+	ServingAAA *string
+	Realm      *string
+	Timestamp  *time.Time
 }
 
 type ServingSGSNUpdate struct {

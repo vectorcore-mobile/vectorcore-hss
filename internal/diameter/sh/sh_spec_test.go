@@ -501,3 +501,20 @@ func requireExperimentalResultCode(t *testing.T, msg *diam.Message, code uint32)
 	}
 	t.Fatal("Experimental-Result-Code AVP not found")
 }
+
+func (s *shStore) UpsertPGWIdentity(_ context.Context, _ *models.PGWIdentity) error { return nil }
+func (s *shStore) GetPGWIdentity(_ context.Context, _ int, _ string) (*models.PGWIdentity, error) {
+	return nil, repository.ErrNotFound
+}
+func (s *shStore) ListPGWIdentitiesBySubscriber(_ context.Context, _ int) ([]models.PGWIdentity, error) {
+	return nil, nil
+}
+func (s *shStore) DeletePGWIdentity(_ context.Context, _ int, _ string) error { return nil }
+
+func (s *shStore) UpdateServingAAA(_ context.Context, _ string, _ *repository.ServingAAAUpdate) error {
+	return nil
+}
+
+func (s *shStore) ListAllPGWIdentities(_ context.Context) ([]models.PGWIdentity, error) {
+	return nil, nil
+}

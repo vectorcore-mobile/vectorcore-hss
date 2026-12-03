@@ -17,8 +17,24 @@ import (
 
 type swxSARStore struct {
 	repository.Repository
-	sub  *models.Subscriber
-	apns map[int]*models.APN
+	sub    *models.Subscriber
+	apns   map[int]*models.APN
+	pgw    []models.PGWIdentity
+	pgwErr error
+	// aaaUpdates records UpdateServingAAA calls; each is also applied to sub.
+	aaaUpdates []repository.ServingAAAUpdate
+}
+
+func (s *swxSARStore) UpdateServingAAA(_ context.Context, _ string, u *repository.ServingAAAUpdate) error {
+	s.aaaUpdates = append(s.aaaUpdates, *u)
+	if s.sub != nil {
+		s.sub.ServingAAA, s.sub.ServingAAARealm, s.sub.ServingAAATimestamp = u.ServingAAA, u.Realm, u.Timestamp
+	}
+	return nil
+}
+
+func (s *swxSARStore) ListPGWIdentitiesBySubscriber(_ context.Context, _ int) ([]models.PGWIdentity, error) {
+	return s.pgw, s.pgwErr
 }
 
 func (s *swxSARStore) GetSubscriberByIMSI(_ context.Context, imsi string) (*models.Subscriber, error) {
@@ -45,6 +61,7 @@ func TestSARIncludesNon3GPPAPNAuthorizationData(t *testing.T) {
 			Enabled:    &enabled,
 			DefaultAPN: 1,
 			APNList:    "1",
+			ServingAAA: strPtr("aaa.example.net"),
 		},
 		apns: map[int]*models.APN{
 			1: {

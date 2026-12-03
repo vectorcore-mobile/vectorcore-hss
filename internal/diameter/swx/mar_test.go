@@ -17,7 +17,22 @@ import (
 
 type swxMARStore struct {
 	repository.Repository
-	auc *models.AUC
+	auc        *models.AUC
+	sub        *models.Subscriber
+	aaaUpdates []repository.ServingAAAUpdate
+}
+
+func (s *swxMARStore) GetSubscriberByIMSI(_ context.Context, imsi string) (*models.Subscriber, error) {
+	if s.sub != nil && s.sub.IMSI == imsi {
+		return s.sub, nil
+	}
+	return nil, repository.ErrNotFound
+}
+
+func (s *swxMARStore) UpdateServingAAA(_ context.Context, _ string, u *repository.ServingAAAUpdate) error {
+	s.aaaUpdates = append(s.aaaUpdates, *u)
+	s.sub.ServingAAA, s.sub.ServingAAARealm, s.sub.ServingAAATimestamp = u.ServingAAA, u.Realm, u.Timestamp
+	return nil
 }
 
 func (s *swxMARStore) GetAUCByIMSI(_ context.Context, imsi string) (*models.AUC, error) {
@@ -125,10 +140,17 @@ const testSWxIMSI = "311435000000001"
 
 func newMARHandler(t *testing.T) *Handlers {
 	t.Helper()
+	h, _ := newMARHandlerWithStore(t, nil)
+	return h
+}
+
+// newMARHandlerWithStore returns a MAR handler and its store; peers may be nil.
+func newMARHandlerWithStore(t *testing.T, peers PeerLookup) (*Handlers, *swxMARStore) {
+	t.Helper()
 	loadTestDict(t)
 
 	imsi := testSWxIMSI
-	store := &swxMARStore{auc: &models.AUC{
+	store := &swxMARStore{sub: &models.Subscriber{SubscriberID: 1, IMSI: imsi}, auc: &models.AUC{
 		AUCID: 1,
 		Ki:    "465b5ce8b199b49faa5f0a2ee238a6bc",
 		OPc:   "cd63cb71954a9f4e48a5994e37a02baf",
@@ -136,9 +158,10 @@ func newMARHandler(t *testing.T) *Handlers {
 		SQN:   0,
 		IMSI:  &imsi,
 	}}
-	return NewHandlers(&config.Config{
+	h := NewHandlers(&config.Config{
 		HSS: config.HSSConfig{OriginHost: "hss.example.net", OriginRealm: "example.net"},
-	}, store, zap.NewNop(), nil)
+	}, store, zap.NewNop(), peers)
+	return h, store
 }
 
 func newMARRequest(imsi, scheme, anid string) *diam.Message {

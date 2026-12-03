@@ -25,8 +25,14 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
         <rule avp="Origin-Host" required="true" max="1"/>
         <rule avp="Origin-Realm" required="true" max="1"/>
         <rule avp="Destination-Realm" required="false" max="1"/>
+        <rule avp="Destination-Host" required="false" max="1"/>
         <rule avp="User-Name" required="true" max="1"/>
         <rule avp="Server-Assignment-Type" required="true" max="1"/>
+        <!-- TS 29.273 §8.2.2.3: present for PGW_UPDATE -->
+        <rule avp="Service-Selection" required="false" max="1"/>
+        <rule avp="Context-Identifier" required="false" max="1"/>
+        <rule avp="MIP6-Agent-Info" required="false" max="1"/>
+        <rule avp="Visited-Network-Identifier" required="false" max="1"/>
       </request>
       <answer>
         <rule avp="Session-Id" required="true" max="1"/>
@@ -37,6 +43,7 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
         <rule avp="Origin-Realm" required="true" max="1"/>
         <rule avp="User-Name" required="false" max="1"/>
         <rule avp="Non-3GPP-User-Data" required="false" max="1"/>
+        <rule avp="3GPP-AAA-Server-Name" required="false" max="1"/>
       </answer>
     </command>
     <command code="303" short="MA" name="Multimedia-Authentication">
@@ -52,6 +59,7 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
         <rule avp="SIP-Auth-Data-Item" required="false" max="1"/>
         <rule avp="ANID" required="false" max="1"/>
         <rule avp="AN-Trusted" required="false" max="1"/>
+        <rule avp="AAA-Failure-Indication" required="false" max="1"/>
       </request>
       <answer>
         <rule avp="Session-Id" required="true" max="1"/>
@@ -63,6 +71,7 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
         <rule avp="User-Name" required="false" max="1"/>
         <rule avp="SIP-Number-Auth-Items" required="false" max="1"/>
         <rule avp="SIP-Auth-Data-Item" required="false"/>
+        <rule avp="3GPP-AAA-Server-Name" required="false" max="1"/>
       </answer>
     </command>
     <command code="304" short="RT" name="Registration-Termination">
@@ -153,6 +162,9 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
         <item code="9" name="AUTHENTICATION_FAILURE"/>
         <item code="10" name="AUTHENTICATION_TIMEOUT"/>
         <item code="11" name="DEREGISTRATION_TOO_MUCH_DATA"/>
+        <item code="12" name="AAA_USER_DATA_REQUEST"/>
+        <item code="13" name="PGW_UPDATE"/>
+        <item code="14" name="RESTORATION"/>
       </data>
     </avp>
     <avp name="Deregistration-Reason" code="615" must="M,V" must-not="-" may-encrypt="N" vendor-id="10415">
@@ -214,6 +226,43 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
         <item code="0" name="TRUSTED"/>
         <item code="1" name="UNTRUSTED"/>
       </data>
+    </avp>
+    <!-- SAR PGW_UPDATE: APN, its context and the PGW's PLMN (TS 29.273 §8.2.3). -->
+    <avp name="Service-Selection" code="493" must="M" must-not="V" may-encrypt="N">
+      <data type="UTF8String"/>
+    </avp>
+    <avp name="Context-Identifier" code="1423" must="M,V" must-not="-" may-encrypt="N" vendor-id="10415">
+      <data type="Unsigned32"/>
+    </avp>
+    <avp name="Visited-Network-Identifier" code="600" must="M,V" must-not="-" may-encrypt="N" vendor-id="10415">
+      <data type="OctetString"/>
+    </avp>
+    <!-- RFC 5447 / RFC 4004: PDN GW identity (TS 29.273 §8.2.3). IETF AVPs, vendor 0. -->
+    <avp name="MIP6-Agent-Info" code="486" must="M" must-not="V" may-encrypt="N">
+      <data type="Grouped">
+        <rule avp="MIP-Home-Agent-Address" required="false" max="2"/>
+        <rule avp="MIP-Home-Agent-Host" required="false" max="1"/>
+        <rule avp="MIP6-Home-Link-Prefix" required="false" max="1"/>
+      </data>
+    </avp>
+    <avp name="MIP-Home-Agent-Address" code="334" must="M" must-not="V" may-encrypt="N">
+      <data type="Address"/>
+    </avp>
+    <avp name="MIP-Home-Agent-Host" code="348" must="M" must-not="V" may-encrypt="N">
+      <data type="Grouped">
+        <rule avp="Destination-Realm" required="true" max="1"/>
+        <rule avp="Destination-Host" required="true" max="1"/>
+      </data>
+    </avp>
+    <avp name="MIP6-Home-Link-Prefix" code="125" must="M" must-not="V" may-encrypt="N">
+      <data type="OctetString"/>
+    </avp>
+    <!-- TS 29.273 §8.2.3.21 / §8.2.3.24 -->
+    <avp name="AAA-Failure-Indication" code="1518" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+      <data type="Unsigned32"/>
+    </avp>
+    <avp name="3GPP-AAA-Server-Name" code="318" must="M,V" must-not="-" may-encrypt="N" vendor-id="10415">
+      <data type="DiameterIdentity"/>
     </avp>
     <avp name="ANID" code="1504" must="M,V" must-not="-" may-encrypt="N" vendor-id="10415">
       <data type="UTF8String"/>

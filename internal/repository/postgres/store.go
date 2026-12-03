@@ -267,6 +267,16 @@ func (s *Store) UpdateServingSGSN(ctx context.Context, imsi string, update *repo
 	return s.db.WithContext(ctx).Model(&models.Subscriber{}).Where("imsi = ?", imsi).Updates(updates).Error
 }
 
+func (s *Store) UpdateServingAAA(ctx context.Context, imsi string, update *repository.ServingAAAUpdate) error {
+	s.InvalidateCache(imsi)
+	updates := map[string]interface{}{
+		"serving_aaa":           update.ServingAAA,
+		"serving_aaa_realm":     update.Realm,
+		"serving_aaa_timestamp": update.Timestamp,
+	}
+	return s.db.WithContext(ctx).Model(&models.Subscriber{}).Where("imsi = ?", imsi).Updates(updates).Error
+}
+
 func (s *Store) UpdateServingVLR(ctx context.Context, imsi string, update *repository.ServingVLRUpdate) error {
 	s.InvalidateCache(imsi)
 	updates := map[string]interface{}{
@@ -598,6 +608,57 @@ func (s *Store) GetSubscriberRoutingsBySubscriberAndAPNs(ctx context.Context, su
 		return nil, err
 	}
 	return routings, nil
+}
+
+// ── PGW identity ──────────────────────────────────────────────────────────────
+
+func (s *Store) UpsertPGWIdentity(ctx context.Context, rec *models.PGWIdentity) error {
+	rec.APN = models.PGWIdentityAPNKey(rec.APN)
+	if rec.UpdatedAt.IsZero() {
+		rec.UpdatedAt = time.Now().UTC()
+	}
+	return s.db.WithContext(ctx).
+		Clauses(clause.OnConflict{
+			Columns: []clause.Column{{Name: "subscriber_id"}, {Name: "apn"}},
+			DoUpdates: clause.AssignmentColumns([]string{"context_identifier", "mip_home_agent_host", "mip_home_agent_realm",
+				"mip_home_agent_ipv4", "mip_home_agent_ipv6", "visited_network_id", "source", "updated_at"}),
+		}).
+		Create(rec).Error
+}
+
+func (s *Store) GetPGWIdentity(ctx context.Context, subscriberID int, apn string) (*models.PGWIdentity, error) {
+	var rec models.PGWIdentity
+	if err := s.db.WithContext(ctx).
+		Where("subscriber_id = ? AND apn = ?", subscriberID, models.PGWIdentityAPNKey(apn)).
+		First(&rec).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, repository.ErrNotFound
+		}
+		return nil, err
+	}
+	return &rec, nil
+}
+
+func (s *Store) ListPGWIdentitiesBySubscriber(ctx context.Context, subscriberID int) ([]models.PGWIdentity, error) {
+	var out []models.PGWIdentity
+	if err := s.db.WithContext(ctx).Where("subscriber_id = ?", subscriberID).Order("apn").Find(&out).Error; err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Store) ListAllPGWIdentities(ctx context.Context) ([]models.PGWIdentity, error) {
+	var out []models.PGWIdentity
+	if err := s.db.WithContext(ctx).Find(&out).Error; err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Store) DeletePGWIdentity(ctx context.Context, subscriberID int, apn string) error {
+	return s.db.WithContext(ctx).
+		Where("subscriber_id = ? AND apn = ?", subscriberID, models.PGWIdentityAPNKey(apn)).
+		Delete(&models.PGWIdentity{}).Error
 }
 
 func (s *Store) GetRoamingRuleByMCCMNC(ctx context.Context, mcc, mnc string) (*models.RoamingRules, error) {

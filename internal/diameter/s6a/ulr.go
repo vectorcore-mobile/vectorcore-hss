@@ -200,14 +200,7 @@ func (h *Handlers) buildSubscriptionData(ctx context.Context, sub *models.Subscr
 		sd.IMSVoiceOverPSSessions = 0 // NOT_SUPPORTED
 	}
 
-	defaultStr := strconv.Itoa(sub.DefaultAPN)
-	ordered := []string{defaultStr}
-	for _, id := range strings.Split(sub.APNList, ",") {
-		id = strings.TrimSpace(id)
-		if id != defaultStr && id != "" {
-			ordered = append(ordered, id)
-		}
-	}
+	ordered := subscriberAPNOrder(sub)
 
 	// Parse APN IDs up front and batch-fetch both APN records and
 	// subscriber-routing (static IP) records in two queries total, instead
@@ -231,6 +224,16 @@ func (h *Handlers) buildSubscriptionData(ctx context.Context, sub *models.Subscr
 		for _, r := range routings {
 			routingByAPNID[r.APNID] = r
 		}
+	}
+
+	// Dynamically allocated PGW per APN (SWx PGW_UPDATE / S6a NOR), one
+	// query for all APNs. A lookup failure only drops the PGW identity: the
+	// MME then selects a PGW itself, as before.
+	var pgwByAPN map[string]*APNPGWIdentity
+	if ids, err := h.store.ListPGWIdentitiesBySubscriber(ctx, sub.SubscriberID); err != nil {
+		h.log.Warn("s6a: PGW identity lookup failed", zap.String("imsi", sub.IMSI), zap.Error(err))
+	} else {
+		pgwByAPN = avputil.PGWIdentitiesByAPN(ids)
 	}
 
 	// ContextIdentifier in APN-Configuration-Profile must point to the default
@@ -275,6 +278,7 @@ func (h *Handlers) buildSubscriptionData(ctx context.Context, sub *models.Subscr
 		}
 
 		applyCIoTConfig(&apnCfg, &a)
+		apnCfg.PGW = pgwByAPN[models.PGWIdentityAPNKey(a.APN)]
 
 		profile.APNConfiguration = append(profile.APNConfiguration, apnCfg)
 	}
@@ -461,4 +465,20 @@ func applyCIoTConfig(apnCfg *APNConfiguration, a *models.APN) {
 	if a.NIDDPreferredDataMode != nil {
 		apnCfg.PreferredDataMode = uint32(*a.NIDDPreferredDataMode)
 	}
+}
+
+// subscriberAPNOrder returns the subscriber's APN ids as sent in
+// APN-Configuration-Profile: default APN first, then apn_list in order. The
+// Context-Identifier of each APN-Configuration is its 1-based position here,
+// which is how a NOR's Context-Identifier is mapped back to an APN.
+func subscriberAPNOrder(sub *models.Subscriber) []string {
+	defaultStr := strconv.Itoa(sub.DefaultAPN)
+	ordered := []string{defaultStr}
+	for _, id := range strings.Split(sub.APNList, ",") {
+		id = strings.TrimSpace(id)
+		if id != defaultStr && id != "" {
+			ordered = append(ordered, id)
+		}
+	}
+	return ordered
 }

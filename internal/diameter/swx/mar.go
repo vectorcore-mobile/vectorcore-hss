@@ -79,6 +79,21 @@ func (h *Handlers) MAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		return avputil.ConstructFailureAnswer(msg, mar.SessionID, h.originHost, h.originRealm, avputil.DiameterAuthenticationDataUnavailable), err
 	}
 
+	// TS 29.273 §8.1.2.1.2 step 1 (user known) and step 5 (3GPP AAA Server
+	// already assisting the user).
+	sub, err := h.store.GetSubscriberByIMSI(ctx, imsi)
+	if err == repository.ErrNotFound {
+		h.log.Warn("swx: MAR unknown subscriber", zap.String("imsi", imsi))
+		return avputil.ConstructFailureAnswer(msg, mar.SessionID, h.originHost, h.originRealm, DiameterErrorUserUnknown), err
+	}
+	if err != nil {
+		return avputil.ConstructFailureAnswer(msg, mar.SessionID, h.originHost, h.originRealm, avputil.DiameterAuthenticationDataUnavailable), err
+	}
+	aaa := h.newMARServingAAA(sub, &mar)
+	if rej := aaa.check(msg, &mar); rej != nil {
+		return rej, nil
+	}
+
 	profile, err := crypto.LoadProfile(ctx, h.store, auc.AlgorithmProfileID)
 	if err != nil {
 		h.log.Error("swx: MAR profile load failed", zap.String("imsi", imsi), zap.Error(err))
@@ -103,6 +118,7 @@ func (h *Handlers) MAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	}
 
 	h.log.Debug("swx: MAR success", logFields...)
+	aaa.commit(ctx)
 
 	// SIP-Authenticate carries RAND || AUTN (32 bytes)
 	sipAuthenticate := append(vec.RAND, vec.AUTN...)

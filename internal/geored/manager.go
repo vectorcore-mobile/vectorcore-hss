@@ -100,6 +100,18 @@ func (m *Manager) PublishGxSessionDel(sessionID string) {
 	m.Publish(newEvent(EventGxSessionDel, PayloadGxSessionDel{PCRFSessionID: sessionID}))
 }
 
+func (m *Manager) PublishServingAAA(p PayloadServingAAA) {
+	m.Publish(newEvent(EventServingAAA, p))
+}
+
+func (m *Manager) PublishPGWIdentityPut(p PayloadPGWIdentity) {
+	m.Publish(newEvent(EventPGWIdentityPut, p))
+}
+
+func (m *Manager) PublishPGWIdentityDel(imsi, apn string) {
+	m.Publish(newEvent(EventPGWIdentityDel, PayloadPGWIdentityDel{IMSI: imsi, APN: apn}))
+}
+
 func (m *Manager) PublishOAMPut(evType EventType, record interface{}) {
 	raw, _ := json.Marshal(record)
 	m.Publish(newEvent(evType, PayloadOAMPut{Record: raw}))
@@ -210,5 +222,6 @@ func (m *Manager) applySnapshot(ctx context.Context, snap *Snapshot) error {
 	for _, e := range snap.GxSessions {
 		applyGxSessionAdd(ctx, m.store, e.IMSI, e.PCRFSessionID, e.APNID, e.APNName, e.PGWIP, e.UEIP)
 	}
+	applySnapshotNon3GPP(ctx, m.store, snap)
 	return nil
 }

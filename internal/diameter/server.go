@@ -57,6 +57,7 @@ type Server struct {
 	cxH   *cx.Handlers
 	gxH   *gx.Handlers
 	s6cH  *s6c.Handlers
+	swxH  *swx.Handlers
 	ct    *ConnTracker
 	pt    *PeerTracker
 }
@@ -94,6 +95,7 @@ func (s *Server) WithGeored(pub geored.TypedPublisher) *Server {
 	s.s6a.WithGeored(pub)
 	s.cxH.WithGeored(pub)
 	s.gxH.WithGeored(pub)
+	s.swxH.WithGeored(pub)
 	return s
 }
 
@@ -186,6 +188,13 @@ func NewServer(cfg *config.Config, store repository.Repository, log *zap.Logger)
 	h := s6aH
 	shH := sh.NewHandlers(cfg, store, log, ct)
 	swxH := swx.NewHandlers(cfg, store, log, ct)
+	// A PGW learned on non-3GPP access (SWx PGW_UPDATE) is pushed to the
+	// serving MME by IDR so an LTE handover attach finds it.
+	swxH.WithOnPGWIdentityChanged(s6aH.SendIDR)
+	// A PGW learned on 3GPP access (S6a NOR) is pushed to the serving AAA by
+	// SWx PPR so a non-3GPP attach/handover finds it.
+	s6aH.WithOnPGWIdentityChanged(swxH.SendPPRForIMSI)
+	s.swxH = swxH
 	rxH := rx.NewHandlers(cfg, store, log, ct)
 	slhH := slh.NewHandlers(cfg, store, log)
 	zhH := zh.NewHandlers(cfg, store, log)
@@ -425,6 +434,13 @@ func (s *Server) SendCLRByIMSI(ctx context.Context, imsi string) error {
 // SendIDRByIMSI pushes updated subscriber data to the serving MME.
 func (s *Server) SendIDRByIMSI(_ context.Context, imsi string) error {
 	s.s6a.SendIDR(imsi)
+	return nil
+}
+
+// SendPPRByIMSI pushes the subscriber's Non-3GPP-User-Data to the serving
+// 3GPP AAA Server (SWx PPR); a no-op when no AAA is serving the subscriber.
+func (s *Server) SendPPRByIMSI(_ context.Context, imsi string) error {
+	s.swxH.SendPPRForIMSI(imsi)
 	return nil
 }
 

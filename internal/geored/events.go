@@ -25,6 +25,10 @@ const (
 	EventIMSPCSCF      EventType = "ims_pcscf"
 	EventGxSessionAdd  EventType = "gx_session_add"
 	EventGxSessionDel  EventType = "gx_session_del"
+	// Non-3GPP / handover state (TS 29.273 SWx, TS 29.272 NOR).
+	EventServingAAA     EventType = "serving_aaa"
+	EventPGWIdentityPut EventType = "pgw_identity_put"
+	EventPGWIdentityDel EventType = "pgw_identity_del"
 
 	// OAM events — fired by API write handlers.
 	EventSubscriberPut EventType = "subscriber_put"
@@ -119,6 +123,35 @@ type PayloadGxSessionAdd struct {
 	Timestamp     *time.Time `json:"timestamp,omitempty"`
 }
 
+// PayloadServingAAA sets the 3GPP AAA Server serving the subscriber; nil
+// ServingAAA clears it.
+type PayloadServingAAA struct {
+	IMSI            string     `json:"imsi"`
+	ServingAAA      *string    `json:"serving_aaa"`
+	ServingAAARealm *string    `json:"serving_aaa_realm"`
+	Timestamp       *time.Time `json:"timestamp"`
+}
+
+// PayloadPGWIdentity is a stored PDN GW identity keyed by IMSI + APN
+// (subscriber_id is node-local).
+type PayloadPGWIdentity struct {
+	IMSI              string    `json:"imsi"`
+	APN               string    `json:"apn"`
+	ContextIdentifier *uint32   `json:"context_identifier,omitempty"`
+	MIPHomeAgentHost  *string   `json:"mip_home_agent_host,omitempty"`
+	MIPHomeAgentRealm *string   `json:"mip_home_agent_realm,omitempty"`
+	MIPHomeAgentIPv4  *string   `json:"mip_home_agent_ipv4,omitempty"`
+	MIPHomeAgentIPv6  *string   `json:"mip_home_agent_ipv6,omitempty"`
+	VisitedNetworkID  *string   `json:"visited_network_id,omitempty"`
+	Source            string    `json:"source"`
+	UpdatedAt         time.Time `json:"updated_at"`
+}
+
+type PayloadPGWIdentityDel struct {
+	IMSI string `json:"imsi"`
+	APN  string `json:"apn"`
+}
+
 type PayloadGxSessionDel struct {
 	PCRFSessionID string `json:"pcrf_session_id"`
 }
@@ -160,6 +193,9 @@ type TypedPublisher interface {
 	PublishIMSPCSCF(p PayloadIMSPCSCF)
 	PublishGxSessionAdd(p PayloadGxSessionAdd)
 	PublishGxSessionDel(sessionID string)
+	PublishServingAAA(p PayloadServingAAA)
+	PublishPGWIdentityPut(p PayloadPGWIdentity)
+	PublishPGWIdentityDel(imsi, apn string)
 	PublishOAMPut(evType EventType, record interface{})
 	PublishOAMDel(evType EventType, id interface{})
 }
@@ -178,6 +214,10 @@ func (NoopTypedPublisher) PublishGxSessionAdd(PayloadGxSessionAdd) {}
 func (NoopTypedPublisher) PublishGxSessionDel(string)              {}
 func (NoopTypedPublisher) PublishOAMPut(EventType, interface{})    {}
 func (NoopTypedPublisher) PublishOAMDel(EventType, interface{})    {}
+
+func (NoopTypedPublisher) PublishServingAAA(PayloadServingAAA)      {}
+func (NoopTypedPublisher) PublishPGWIdentityPut(PayloadPGWIdentity) {}
+func (NoopTypedPublisher) PublishPGWIdentityDel(string, string)     {}
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
