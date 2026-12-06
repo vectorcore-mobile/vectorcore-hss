@@ -61,6 +61,27 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
       </answer>
     </command>
 
+    <command code="274" short="AS" name="Abort-Session">
+      <request>
+        <rule avp="Session-Id"                     required="true"  max="1"/>
+        <rule avp="Origin-Host"                    required="true"  max="1"/>
+        <rule avp="Origin-Realm"                   required="true"  max="1"/>
+        <rule avp="Destination-Realm"              required="true"  max="1"/>
+        <rule avp="Destination-Host"               required="true"  max="1"/>
+        <rule avp="Auth-Application-Id"            required="true"  max="1"/>
+        <rule avp="Abort-Cause"                    required="true"  max="1"/>
+        <rule avp="Origin-State-Id"                required="false" max="1"/>
+      </request>
+      <answer>
+        <rule avp="Session-Id"                     required="true"  max="1"/>
+        <rule avp="Origin-Host"                    required="true"  max="1"/>
+        <rule avp="Origin-Realm"                   required="true"  max="1"/>
+        <rule avp="Result-Code"                    required="false" max="1"/>
+        <rule avp="Experimental-Result"            required="false" max="1"/>
+        <rule avp="Origin-State-Id"                required="false" max="1"/>
+      </answer>
+    </command>
+
     <command code="275" short="ST" name="Session-Termination">
       <request>
         <rule avp="Session-Id"                     required="true"  max="1"/>

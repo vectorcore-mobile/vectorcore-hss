@@ -2,6 +2,7 @@ package rx
 
 import (
 	"sync"
+	"time"
 
 	"github.com/fiorix/go-diameter/v4/diam"
 	"github.com/fiorix/go-diameter/v4/diam/avp"
@@ -28,6 +29,13 @@ type Handlers struct {
 
 	mu       sync.Mutex
 	sessions map[string]*rxSession // Rx session-id → rxSession
+
+	pendingMu  sync.Mutex
+	pending    map[txKey]chan *diam.Message // ASRs awaiting the ASA
+	async      func(func())                 // runs ASRs in the background; tests run them inline
+	afterFunc  func(time.Duration, func())  // schedules dropping an aborted session
+	asaTimeout time.Duration
+	abortGrace time.Duration
 }
 
 // buildRxAnswer constructs an Rx AAA/STA frame matching the PyHSS AVP layout:
@@ -79,6 +87,11 @@ func NewHandlers(cfg *config.Config, store repository.Repository, log *zap.Logge
 		peers:       peers,
 		tftHandling: cfg.PCRF.TFTHandling,
 		sessions:    make(map[string]*rxSession),
+		pending:     make(map[txKey]chan *diam.Message),
+		async:       func(f func()) { go f() },
+		afterFunc:   func(d time.Duration, f func()) { time.AfterFunc(d, f) },
+		asaTimeout:  asaTimeout,
+		abortGrace:  abortGrace,
 	}
 }
 

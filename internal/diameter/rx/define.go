@@ -134,4 +134,10 @@ type rxSession struct {
 	pgwPeer     string // ServingPGWPeer → connTracker key
 	pgwRealm    string // ServingPGWRealm
 	ruleNames   []string
+	afHost      string // AAR Origin-Host: Destination-Host of an ASR
+	afRealm     string // AAR Origin-Realm: Destination-Realm of an ASR
+	aborted     bool   // the Gx session ended and an ASR was sent (TS 29.214 §4.4.6.1)
 }
+
+// Abort-Cause AVP code (TS 29.214 §5.3.1).
+const avpAbortCause = uint32(500)

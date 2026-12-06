@@ -39,8 +39,13 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	// keeps the binding made by the initial AAR. Session binding and its
 	// failure answer apply to the initial AAR (§4.4.1). An Rx session this
 	// PCRF does not hold (e.g. after a restart) is bound like an initial one.
+	// An aborted Rx session (its Gx session ended, TS 29.214 §4.4.6.1) has
+	// no binding left: the AAR is bound again like an initial one.
 	h.mu.Lock()
 	prev, modification := h.sessions[sessionID]
+	if modification && prev.aborted {
+		modification = false
+	}
 	h.mu.Unlock()
 
 	var gxSessionID, pgwPeer, pgwRealm string
@@ -217,6 +222,8 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		pgwPeer:     pgwPeer,
 		pgwRealm:    pgwRealm,
 		ruleNames:   ruleNames,
+		afHost:      string(aar.OriginHost),
+		afRealm:     string(aar.OriginRealm),
 	}
 	h.mu.Unlock()
 
@@ -271,7 +278,11 @@ func (h *Handlers) STR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	}
 	h.mu.Unlock()
 
-	if ok && len(sess.ruleNames) > 0 {
+	// After an ASR the Gx session is gone (TS 29.213 §4.x IP-CAN session
+	// termination steps 11-12: STR/STA only); no rules to remove.
+	if ok && sess.aborted {
+		h.log.Debug("rx: STR after ASR", zap.String("session", sessionID))
+	} else if ok && len(sess.ruleNames) > 0 {
 		if err := h.sendGxRARRemove(sess.pgwPeer, sess.pgwRealm, sess.gxSessionID, sess.ruleNames); err != nil {
 			h.log.Error("rx: STR Gx RAR remove failed",
 				zap.String("session", sessionID), zap.Error(err))

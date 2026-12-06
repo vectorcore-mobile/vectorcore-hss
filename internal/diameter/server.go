@@ -199,6 +199,9 @@ func NewServer(cfg *config.Config, store repository.Repository, log *zap.Logger)
 	s6aH.WithOnPGWIdentityChanged(swxH.SendPPRForIMSI)
 	s.swxH = swxH
 	rxH := rx.NewHandlers(cfg, store, log, ct)
+	gxH.OnSessionTerminated(rxH.GxSessionTerminated)
+	// Rx ASA: answer to a PCRF-initiated ASR (TS 29.214 §5.6.8).
+	machine.HandleIdx(diam.CommandIndex{AppID: rx.AppIDRx, Code: 274, Request: false}, diam.HandlerFunc(rxH.HandleAnswer))
 	slhH := slh.NewHandlers(cfg, store, log)
 	zhH := zh.NewHandlers(cfg, store, log)
 	// Admission control: bounds how many S6a and Gx handler executions may

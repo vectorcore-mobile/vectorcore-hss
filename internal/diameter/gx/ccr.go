@@ -69,6 +69,12 @@ func (h *Handlers) CCR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		if termIMSI := extractIMSI(ccr.SubscriptionIDs); termIMSI != "" {
 			_ = h.store.DeleteEmergencySubscriberByIMSI(ctx, termIMSI)
 		}
+		// The IP-CAN session is terminated: Rx aborts the AF sessions bound
+		// to it (TS 29.214 §4.4.6.1; TS 29.213 IP-CAN session termination,
+		// step 4 onwards). The ASRs go out in the background.
+		if h.onTerminated != nil {
+			h.onTerminated(sessionID)
+		}
 		ans.NewAVP(avp.ResultCode, avp.Mbit, 0, datatype.Unsigned32(diam.Success))
 		return ans, nil
 	}
