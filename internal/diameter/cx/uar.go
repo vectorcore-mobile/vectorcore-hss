@@ -72,6 +72,18 @@ func (h *Handlers) UAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 
 	uatType := int(uar.UserAuthorizationType)
 
+	// REGISTRATION_AND_CAPABILITIES: the I-CSCF could not reach the assigned
+	// S-CSCF and selects another. TS 29.228 §6.1.1.1 step 5: "The HSS may
+	// return the Server-Capabilities AVP ... Result-Code shall be set to
+	// DIAMETER_SUCCESS. The HSS shall not return any S-CSCF name. Stop
+	// processing." Same for an IMS Emergency Registration. IMS Restoration
+	// Procedures are not supported, so no S-CSCF reassignment pending flag.
+	if uatType == UATRegistrationAndCapabilities {
+		ans.AddAVP(h.serverCapabilities())
+		ans.NewAVP(avp.ResultCode, avp.Mbit, 0, datatype.Unsigned32(diam.Success))
+		return ans, nil
+	}
+
 	// De-registration: return current S-CSCF (if any) with base Result-Code.
 	if uatType == UATDeRegistration {
 		if scscf != "" {

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/fiorix/go-diameter/v4/diam"
+	"github.com/fiorix/go-diameter/v4/diam/avp"
 	"github.com/fiorix/go-diameter/v4/diam/datatype"
 	"go.uber.org/zap"
 
@@ -88,6 +89,34 @@ func TestLIRUnregisteredServiceSendsSameServerCapabilities(t *testing.T) {
 	requireExperimentalResult(t, ans, DiameterUnregisteredService)
 	if a := findCxAVP(ans, avpServerName, Vendor3GPP); a != nil {
 		t.Fatalf("top-level Server-Name %v with DIAMETER_UNREGISTERED_SERVICE", a.Data)
+	}
+	if got := capabilityNames(t, ans); !reflect.DeepEqual(got, []string{scscfA, scscfB}) {
+		t.Fatalf("Server-Capabilities names = %v, want [%s %s]", got, scscfA, scscfB)
+	}
+}
+
+// TS 29.228 §6.1.1.1 step 5: REGISTRATION_AND_CAPABILITIES returns
+// Server-Capabilities, Result-Code DIAMETER_SUCCESS and no S-CSCF name, also
+// when an S-CSCF is assigned.
+func TestUARRegistrationAndCapabilitiesReturnsNoName(t *testing.T) {
+	loadCxTestDict(t)
+	store := twoSubscribers()
+	store.subs[0].SCSCF = strp(scscfA)
+	store.subs[0].SCSCFRegState = intp(1) // registered
+	h := newPoolHandlers(store, scscfA, scscfB)
+
+	req := newUARRequest("311435000070570"+imsDomain, "sip:+16752012832"+imsDomain)
+	req.NewAVP(avpUserAuthorizationType, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Enumerated(UATRegistrationAndCapabilities))
+	ans, err := h.UAR(nil, req)
+	if err != nil {
+		t.Fatalf("UAR failed: %v", err)
+	}
+	requireResultCodeSuccess(t, ans)
+	if er := findCxAVP(ans, avp.ExperimentalResult, 0); er != nil {
+		t.Fatalf("Experimental-Result present: %v", er.Data)
+	}
+	if a := findCxAVP(ans, avpServerName, Vendor3GPP); a != nil {
+		t.Fatalf("top-level Server-Name %v with REGISTRATION_AND_CAPABILITIES", a.Data)
 	}
 	if got := capabilityNames(t, ans); !reflect.DeepEqual(got, []string{scscfA, scscfB}) {
 		t.Fatalf("Server-Capabilities names = %v, want [%s %s]", got, scscfA, scscfB)
