@@ -88,7 +88,8 @@ func BuildSnapshot(ctx context.Context, store repository.Repository) (*Snapshot,
 					ENodeBID:          s.LastSeenENodeBID,
 					CellID:            s.LastSeenCellID,
 					ECI:               s.LastSeenECI,
-					LocationTimestamp: s.LastLocationUpdateTimestamp,
+					LocationTimestamp:   s.LastLocationUpdateTimestamp,
+					MMEPCSCFRestoration: s.MMEPCSCFRestoration,
 				})
 			}
 			if s.ServingSGSN != nil {
@@ -188,6 +189,7 @@ func applyServingMME(ctx context.Context, store repository.Repository, p Payload
 		CellID:            p.CellID,
 		ECI:               p.ECI,
 		LocationTimestamp: p.LocationTimestamp,
+		MMEPCSCFRestoration: p.MMEPCSCFRestoration,
 	})
 }
 

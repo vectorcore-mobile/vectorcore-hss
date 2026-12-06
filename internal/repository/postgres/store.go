@@ -362,6 +362,7 @@ func (s *Store) UpdateServingMME(ctx context.Context, imsi string, update *repos
 		"serving_mme_timestamp":      update.Timestamp,
 		"mme_number_for_mt_sms":      update.MMENumberForMTSMS,
 		"mme_registered_for_sms":     update.MMERegisteredForSMS,
+		"mme_pcscf_restoration":      update.MMEPCSCFRestoration,
 		"sms_register_request":       update.SMSRegisterRequest,
 		"sms_registration_timestamp": update.SMSRegistrationTimestamp,
 	}

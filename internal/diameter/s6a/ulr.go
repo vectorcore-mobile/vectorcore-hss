@@ -80,8 +80,14 @@ func (h *Handlers) ULR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 			}
 		}
 
+		// TS 23.380 §5.4.2.3: "If the MME/SGSN supports this mechanism, it
+		// shall indicate support of this feature to the HSS in S6a/S6d ULR.
+		// If support is indicated, this information shall be stored by HSS
+		// per MME/SGSN." Set on every ULR from the MME.
+		pcscfRestoration := supportsPCSCFRestoration(msg)
 		mmeUpdate := &repository.ServingMMEUpdate{
 			ServingMME: &origHost, Realm: &origRealm, Peer: &peer, Timestamp: &ts,
+			MMEPCSCFRestoration: &pcscfRestoration,
 		}
 		if smsAccepted {
 			smsAcceptedVal := true
@@ -128,18 +134,19 @@ func (h *Handlers) ULR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 			return avputil.ConstructFailureAnswer(msg, ulr.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
 		}
 		h.pub.PublishServingMME(geored.PayloadServingMME{
-			IMSI:              imsi,
-			ServingMME:        mmeUpdate.ServingMME,
-			ServingMMERealm:   mmeUpdate.Realm,
-			ServingMMEPeer:    mmeUpdate.Peer,
-			Timestamp:         mmeUpdate.Timestamp,
-			MCC:               mmeUpdate.MCC,
-			MNC:               mmeUpdate.MNC,
-			TAC:               mmeUpdate.TAC,
-			ENodeBID:          mmeUpdate.ENodeBID,
-			CellID:            mmeUpdate.CellID,
-			ECI:               mmeUpdate.ECI,
-			LocationTimestamp: mmeUpdate.LocationTimestamp,
+			IMSI:                imsi,
+			ServingMME:          mmeUpdate.ServingMME,
+			ServingMMERealm:     mmeUpdate.Realm,
+			ServingMMEPeer:      mmeUpdate.Peer,
+			Timestamp:           mmeUpdate.Timestamp,
+			MMEPCSCFRestoration: mmeUpdate.MMEPCSCFRestoration,
+			MCC:                 mmeUpdate.MCC,
+			MNC:                 mmeUpdate.MNC,
+			TAC:                 mmeUpdate.TAC,
+			ENodeBID:            mmeUpdate.ENodeBID,
+			CellID:              mmeUpdate.CellID,
+			ECI:                 mmeUpdate.ECI,
+			LocationTimestamp:   mmeUpdate.LocationTimestamp,
 		})
 	}
 
@@ -321,6 +328,50 @@ func findMMENumberForMTSMS(msg *diam.Message) (string, bool) {
 		return "", false
 	}
 	return "", false
+}
+
+// supportsPCSCFRestoration reports whether the ULR's Supported-Features
+// list 2 has bit 16, P-CSCF Restoration (TS 29.272 table 7.3.10/2).
+func supportsPCSCFRestoration(msg *diam.Message) bool {
+	return featureListBits(msg, FeatureListIDSMSInMME)&FeatureBitPCSCFRestoration != 0
+}
+
+// featureListBits returns the Feature-List of every 3GPP Supported-Features
+// AVP in msg with this Feature-List-ID, OR-ed together.
+func featureListBits(msg *diam.Message, id uint32) uint32 {
+	var bits uint32
+	for _, a := range msg.AVP {
+		if a.Code != avp.SupportedFeatures || a.VendorID != Vendor3GPP {
+			continue
+		}
+		grouped, ok := a.Data.(*diam.GroupedAVP)
+		if !ok {
+			continue
+		}
+		var gotID, list uint32
+		var haveID bool
+		for _, child := range grouped.AVP {
+			var v uint32
+			switch d := child.Data.(type) {
+			case datatype.Unsigned32:
+				v = uint32(d)
+			case datatype.Enumerated:
+				v = uint32(d)
+			default:
+				continue
+			}
+			switch child.Code {
+			case avp.FeatureListID:
+				gotID, haveID = v, true
+			case avp.FeatureList:
+				list = v
+			}
+		}
+		if haveID && gotID == id {
+			bits |= list
+		}
+	}
+	return bits
 }
 
 func supportsSMSInMME(msg *diam.Message) bool {

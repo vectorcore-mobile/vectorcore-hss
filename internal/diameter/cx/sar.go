@@ -97,6 +97,36 @@ func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	state := sub.RegState()
 	requesting := string(sar.ServerName)
 
+	// HSS-based P-CSCF restoration: TS 29.228 §6.1.2.1 defines the
+	// P-CSCF-Restoration-Indication (SAR-Flags bit 0, TS 29.229 §6.3.63) for
+	// UNREGISTERED_USER and ADMINISTRATIVE_DEREGISTRATION. "the HSS ... shall
+	// check whether at least one of the serving node(s) for corresponding
+	// user support this feature. If none of the serving nodes support the
+	// feature, the HSS shall stop processing this request and the
+	// Result-Code shall be set to DIAMETER_ERROR_SERVING_NODE_FEATURE_UNSUPPORTED."
+	restoration := sarRestoration(msg) && (satType == SATUnregisteredUser || satType == SATAdministrativeDeregistration)
+	restorationIMSI := ""
+	if sub.IMSI != nil {
+		restorationIMSI = *sub.IMSI
+	}
+	if restoration {
+		ok, err := h.restorationSupported(ctx, restorationIMSI)
+		if err != nil && err != repository.ErrNotFound {
+			return h.unableToComply(msg, sar.SessionID), err
+		}
+		if !ok {
+			h.log.Warn("cx: SAR P-CSCF restoration: no serving node supports it",
+				zap.String("user", identity), zap.String("imsi", restorationIMSI), zap.Int("sat", satType))
+			ans := buildCxAnswer(msg, sar.SessionID, h.originHost, h.originRealm)
+			ans.NewAVP(avp.ExperimentalResult, avp.Mbit, 0, &diam.GroupedAVP{AVP: []*diam.AVP{
+				diam.NewAVP(avp.VendorID, avp.Mbit, 0, datatype.Unsigned32(Vendor3GPP)),
+				diam.NewAVP(avp.ExperimentalResultCode, avp.Mbit, 0, datatype.Unsigned32(DiameterErrorServingNodeFeatureUnsupported)),
+			}})
+			addSupportedFeatures(ans)
+			return ans, nil
+		}
+	}
+
 	switch satType {
 	case SATRegistration, SATReRegistration:
 		if err := h.setSCSCF(ctx, sub.MSISDN, assignmentFromSAR(&sar), models.IMSRegStateRegistered, now); err != nil {
@@ -108,8 +138,11 @@ func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		// S-CSCF, and IMS restoration procedures are not supported ... the
 		// HSS shall include the name of the previously assigned S-CSCF in
 		// the response message and the Experimental-Result-Code shall be set
-		// to DIAMETER_ERROR_IDENTITY_ALREADY_REGISTERED."
-		if stored != "" && stored != requesting {
+		// to DIAMETER_ERROR_IDENTITY_ALREADY_REGISTERED." That check applies
+		// only "If the P-CSCF-Restoration-Indication is not included in
+		// SAR-Flags AVP" (TS 29.228 §6.1.2.1); with it, processing goes on
+		// and the requesting S-CSCF's name is stored.
+		if stored != "" && stored != requesting && !restoration {
 			h.log.Warn("cx: SAR UNREGISTERED_USER from another S-CSCF",
 				zap.String("user", identity), zap.String("assigned", stored), zap.String("requesting", requesting))
 			ans := buildCxAnswer(msg, sar.SessionID, h.originHost, h.originRealm)
@@ -118,6 +151,7 @@ func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 				diam.NewAVP(avp.VendorID, avp.Mbit, 0, datatype.Unsigned32(Vendor3GPP)),
 				diam.NewAVP(avp.ExperimentalResultCode, avp.Mbit, 0, datatype.Unsigned32(DiameterErrorIdentityAlreadyRegistered)),
 			}})
+			addSupportedFeatures(ans)
 			return ans, nil
 		}
 		// "...the HSS shall store the S-CSCF name." Not Registered or
@@ -154,6 +188,16 @@ func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		}
 	}
 
+	if restoration {
+		// TS 29.228 §6.1.2.1: "the HSS ... shall send a P-CSCF restoration
+		// indication to the serving nodes where the IMSI associated to the
+		// received Private Identity is registered, i.e. SGSN and/or MME,
+		// using S6a/S6d IDR/IDA ... The Result-Code shall be set to
+		// DIAMETER_SUCCESS." TS 23.380 §5.4.2.1 step 5: the SAA does not wait
+		// for the IDA.
+		h.restorer.RequestPCSCFRestoration(restorationIMSI)
+	}
+
 	// Build user profile data.
 	var ifc *models.IFCProfile
 	if sub.IFCProfileID != nil {
@@ -168,5 +212,6 @@ func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	}
 	ans.NewAVP(avpUserData, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.OctetString(profile))
 	ans.NewAVP(avp.ResultCode, avp.Mbit, 0, datatype.Unsigned32(diam.Success))
+	addSupportedFeatures(ans)
 	return ans, nil
 }

@@ -229,6 +229,10 @@ type Subscriber struct {
 	ServingMMEPeer              *string    `gorm:"column:serving_mme_peer;size:512"                json:"serving_mme_peer,omitempty"`
 	MMENumberForMTSMS           *string    `gorm:"column:mme_number_for_mt_sms;size:32"            json:"mme_number_for_mt_sms,omitempty"`
 	MMERegisteredForSMS         *bool      `gorm:"column:mme_registered_for_sms"                   json:"mme_registered_for_sms,omitempty"`
+	// MMEPCSCFRestoration: the serving MME indicated P-CSCF Restoration
+	// (S6a Feature-List-ID 2 bit 16, TS 29.272 table 7.3.10/2) in its last
+	// ULR; TS 23.380 §5.4.2.3 "stored by HSS per MME/SGSN".
+	MMEPCSCFRestoration *bool `gorm:"column:mme_pcscf_restoration" json:"mme_pcscf_restoration,omitempty"`
 	SMSRegisterRequest          *int       `gorm:"column:sms_register_request"                     json:"sms_register_request,omitempty"`
 	SMSRegistrationTimestamp    *time.Time `gorm:"column:sms_registration_timestamp"               json:"sms_registration_timestamp,omitempty"`
 	ServingMSC                  *string    `gorm:"column:serving_msc;size:512"                     json:"serving_msc,omitempty"`

@@ -174,6 +174,7 @@ func NewServer(cfg *config.Config, store repository.Repository, log *zap.Logger)
 	s6aH := s6a.NewHandlers(cfg, store, log, ct)
 	s13H := s13.NewHandlers(cfg, store, log)
 	cxH := cx.NewHandlers(cfg, store, log, ct)
+	cxH.WithPCSCFRestorer(s6aH) // TS 23.380 §5.4.2.1 step 5
 	gxH := gx.NewHandlers(cfg, store, log, ct)
 	s6cH := s6c.NewHandlers(cfg, store, log, ct)
 	s6aH.WithOnRegister(s6cH.SendALSCForIMSI)

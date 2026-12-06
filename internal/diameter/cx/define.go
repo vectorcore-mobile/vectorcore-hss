@@ -18,6 +18,10 @@ const (
 	DiameterErrorIdentityNotRegistered = uint32(5003)
 	DiameterErrorIdentityAlreadyRegistered = uint32(5005) // TS 29.229 §6.2.2.5
 	DiameterErrorAuthSchemeNotSupported = uint32(5013)
+	// DiameterErrorServingNodeFeatureUnsupported: the HSS supports the
+	// P-CSCF-Restoration-mechanism feature, but none of the user serving
+	// node(s) supports it (TS 29.229 §6.2.2.12).
+	DiameterErrorServingNodeFeatureUnsupported = uint32(5012)
 
 	// User-Authorization-Type
 	UATRegistration               = 0

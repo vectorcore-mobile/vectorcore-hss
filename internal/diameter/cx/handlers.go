@@ -32,7 +32,8 @@ type Handlers struct {
 	scscfPool   []string      // S-CSCF URIs to steer users to (Server-Capabilities, TS 29.228 §6.7)
 	scscfRR     atomic.Uint64 // round-robin counter for pool selection
 
-	async func(func()) // runs background RTR/PPR work; tests run it inline
+	async    func(func())  // runs background RTR/PPR work; tests run it inline
+	restorer PCSCFRestorer // S6a side of HSS-based P-CSCF restoration; nil: unsupported
 
 	pendingMu sync.Mutex
 	pending   map[txKey]chan *diam.Message // HSS-initiated requests awaiting an answer

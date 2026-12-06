@@ -76,6 +76,8 @@ type PayloadServingMME struct {
 	CellID            *string    `json:"cell_id,omitempty"`
 	ECI               *string    `json:"eci,omitempty"`
 	LocationTimestamp *time.Time `json:"location_timestamp,omitempty"`
+	// MMEPCSCFRestoration, see models.Subscriber.
+	MMEPCSCFRestoration *bool `json:"mme_pcscf_restoration,omitempty"`
 }
 
 type PayloadServingSGSN struct {
