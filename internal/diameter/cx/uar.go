@@ -26,22 +26,39 @@ func (h *Handlers) UAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	// Normalize identities — strip SIP URI scheme and @domain before DB lookup.
 	msisdn := normalizeMSISDN(string(uar.PublicIdentity))
 	imsi := normalizeIMSI(string(uar.UserName))
+	identity := msisdn
 
-	// Try lookup by MSISDN (from Public-Identity) first, then by IMSI (from User-Name).
+	// TS 29.228 §6.1.1.1 step 1: "Check that the Private User Identity and
+	// the Public User Identity exists in the HSS." The Public Identity is
+	// looked up by MSISDN, then by IMSI (the IMSI-derived public identity,
+	// sip:<imsi>@<ims domain>, is in the default iFC template); the Private
+	// Identity by the IMSI in its user part.
 	sub, err := h.store.GetIMSSubscriberByMSISDN(ctx, msisdn)
 	if err == repository.ErrNotFound {
-		sub, err = h.store.GetIMSSubscriberByIMSI(ctx, imsi)
+		sub, err = h.store.GetIMSSubscriberByIMSI(ctx, msisdn)
 	}
-	identity := msisdn
-	if identity == "" {
-		identity = imsi
-	}
-	if err == repository.ErrNotFound {
-		h.log.Warn("cx: UAR unknown identity", zap.String("identity", identity))
-		return avputil.ConstructFailureAnswer(msg, uar.SessionID, h.originHost, h.originRealm, DiameterErrorUserUnknown), err
-	}
-	if err != nil {
+	if err != nil && err != repository.ErrNotFound {
 		return h.unableToComply(msg, uar.SessionID), err
+	}
+	privSub, perr := h.store.GetIMSSubscriberByIMSI(ctx, imsi)
+	if perr != nil && perr != repository.ErrNotFound {
+		return h.unableToComply(msg, uar.SessionID), perr
+	}
+	if err == repository.ErrNotFound || perr == repository.ErrNotFound {
+		h.log.Warn("cx: UAR unknown identity", zap.String("public", string(uar.PublicIdentity)),
+			zap.String("private", string(uar.UserName)),
+			zap.Bool("public_known", err == nil), zap.Bool("private_known", perr == nil))
+		return avputil.ConstructFailureAnswer(msg, uar.SessionID, h.originHost, h.originRealm, DiameterErrorUserUnknown), nil
+	}
+	// Step 3: "Check that the Public User Identity received in the request
+	// is associated with the Private User Identity received in the request.
+	// If not Experimental-Result-Code shall be set to
+	// DIAMETER_ERROR_IDENTITIES_DONT_MATCH." One Private Identity per IMS
+	// subscriber record: associated means the same record.
+	if sub.IMSSubscriberID != privSub.IMSSubscriberID {
+		h.log.Warn("cx: UAR identities don't match", zap.String("public", string(uar.PublicIdentity)),
+			zap.String("private", string(uar.UserName)))
+		return avputil.ConstructFailureAnswer(msg, uar.SessionID, h.originHost, h.originRealm, DiameterErrorIdentitiesNotMatch), nil
 	}
 
 	// Treat empty string the same as nil — a leftover from a failed SAR.
