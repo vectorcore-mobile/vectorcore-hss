@@ -2,6 +2,7 @@ package gx
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -33,12 +34,7 @@ func (s *ccrtStore) DeleteEmergencySubscriberByIMSI(context.Context, string) err
 // TS 29.214 §4.4.6.1: the end of the IP-CAN session (CCR-T, TS 29.213
 // IP-CAN session termination step 3) is reported so Rx can send its ASRs.
 func TestCCRTerminationReportsSessionEnd(t *testing.T) {
-	if err := basedict.Load(); err != nil {
-		t.Fatal(err)
-	}
-	if err := LoadDict(); err != nil {
-		t.Fatal(err)
-	}
+	loadGxTestDicts(t)
 	store := &ccrtStore{}
 	h := &Handlers{store: store, log: zap.NewNop(), pub: geored.NoopTypedPublisher{}, timeout: time.Second}
 	var ended []string
@@ -58,4 +54,18 @@ func TestCCRTerminationReportsSessionEnd(t *testing.T) {
 	if len(ended) != 1 || ended[0] != "smf;1;51;app_gx" {
 		t.Fatalf("session end reported %v", ended)
 	}
+}
+
+var gxDictOnce sync.Once
+
+func loadGxTestDicts(t *testing.T) {
+	t.Helper()
+	gxDictOnce.Do(func() {
+		if err := basedict.Load(); err != nil {
+			t.Fatal(err)
+		}
+		if err := LoadDict(); err != nil {
+			t.Fatal(err)
+		}
+	})
 }

@@ -154,7 +154,7 @@ func applyEvent(ctx context.Context, store repository.Repository, e Event, log *
 			log.Warn("geored: bad gx_session_add payload", zap.Error(err))
 			return
 		}
-		applyGxSessionAdd(ctx, store, p.IMSI, p.PCRFSessionID, p.APNID, p.APNName, p.PGWIP, p.UEIP)
+		applyGxSessionAdd(ctx, store, p.IMSI, p.PCRFSessionID, p.APNID, p.APNName, p.PGWIP, p.UEIP, p.PCEFRestoration)
 
 	case EventGxSessionDel:
 		var p PayloadGxSessionDel

@@ -44,6 +44,8 @@ type SnapshotGxSession struct {
 	APNName       *string `json:"apn_name,omitempty"`
 	PGWIP         *string `json:"pgw_ip,omitempty"`
 	UEIP          *string `json:"ue_ip,omitempty"`
+	// PCEFRestoration, see models.ServingAPN.
+	PCEFRestoration *bool `json:"pcef_restoration,omitempty"`
 }
 
 // BuildSnapshot queries the local DB and assembles a full Snapshot.
@@ -161,8 +163,9 @@ func BuildSnapshot(ctx context.Context, store repository.Repository) (*Snapshot,
 				MSISDN:        s.MSISDN,
 				APNID:         s.APNID,
 				APNName:       s.APNName,
-				PGWIP:         s.PGWIP,
-				UEIP:          s.UEIP,
+				PGWIP:           s.PGWIP,
+				UEIP:            s.UEIP,
+				PCEFRestoration: s.PCEFRestoration,
 			})
 		}
 	}
@@ -220,7 +223,7 @@ func applyIMSSCSCF(ctx context.Context, store repository.Repository, p PayloadIM
 	})
 }
 
-func applyGxSessionAdd(ctx context.Context, store repository.Repository, imsi, pcrfSessionID string, apnID *int, apnName *string, pgwIP *string, ueIP *string) {
+func applyGxSessionAdd(ctx context.Context, store repository.Repository, imsi, pcrfSessionID string, apnID *int, apnName *string, pgwIP *string, ueIP *string, pcefRestoration *bool) {
 	sub, err := store.GetSubscriberByIMSI(ctx, imsi)
 	if err != nil {
 		return
@@ -238,8 +241,9 @@ func applyGxSessionAdd(ctx context.Context, store repository.Repository, imsi, p
 		APNID:         apnIDInt,
 		APNName:       apnNameStr,
 		PCRFSessionID: &pcrfSessionID,
-		ServingPGW:    pgwIP,
-		UEIP:          ueIP,
+		ServingPGW:      pgwIP,
+		UEIP:            ueIP,
+		PCEFRestoration: pcefRestoration,
 	})
 }
 

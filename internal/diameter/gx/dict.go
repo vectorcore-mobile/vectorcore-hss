@@ -233,6 +233,11 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
       </data>
     </avp>
 
+    <!-- TS 29.212 §5.3.113; 'M' cleared as a feature AVP (§5.4.1) -->
+    <avp name="PCSCF-Restoration-Indication" code="2826" must="V" must-not="M" may-encrypt="Y" vendor-id="10415">
+      <data type="Unsigned32"/>
+    </avp>
+
     <!-- Supported-Features and sub-AVPs — used by freeDiameter peers -->
     <avp name="Supported-Features" code="628" must="V" may="M" must-not="-" may-encrypt="N" vendor-id="10415">
       <!-- 3GPP TS 29.229 §6.3.29 -->

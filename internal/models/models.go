@@ -313,6 +313,11 @@ type ServingAPN struct {
 	ServingPGWRealm     *string    `gorm:"column:serving_pgw_realm;size:512"              json:"serving_pgw_realm,omitempty"`
 	ServingPGWPeer      *string    `gorm:"column:serving_pgw_peer;size:512"               json:"serving_pgw_peer,omitempty"`
 	LastModified        string     `gorm:"column:last_modified;size:100"                  json:"last_modified,omitempty"`
+
+	// PCEFRestoration: the PCEF offered PCSCF-Restoration-Enhancement (Gx
+	// Feature-List-ID 1 bit 24, TS 29.212 table 5.4.1.1) in CCR-I and the
+	// PCRF supports it. nil: not known (session from before it was kept).
+	PCEFRestoration *bool `gorm:"column:pcef_restoration" json:"pcef_restoration,omitempty"`
 }
 
 func (ServingAPN) TableName() string { return "serving_apn" }

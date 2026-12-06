@@ -349,6 +349,10 @@ func (s *shStore) DeleteServingAPNBySession(_ context.Context, _ string) error  
 func (s *shStore) GetServingAPNBySession(_ context.Context, _ string) (*models.ServingAPN, error) {
 	return nil, repository.ErrNotFound
 }
+func (s *shStore) GetServingAPNByIMSIAndAPN(context.Context, string, string) (*models.ServingAPN, error) {
+	return nil, repository.ErrNotFound
+}
+
 func (s *shStore) GetServingAPNByIMSI(_ context.Context, _ string) (*models.ServingAPN, error) {
 	return nil, repository.ErrNotFound
 }

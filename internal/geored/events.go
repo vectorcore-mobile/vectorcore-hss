@@ -127,6 +127,8 @@ type PayloadGxSessionAdd struct {
 	PGWIP         *string    `json:"pgw_ip,omitempty"`
 	UEIP          *string    `json:"ue_ip,omitempty"`
 	Timestamp     *time.Time `json:"timestamp,omitempty"`
+	// PCEFRestoration, see models.ServingAPN.
+	PCEFRestoration *bool `json:"pcef_restoration,omitempty"`
 }
 
 // PayloadServingAAA sets the 3GPP AAA Server serving the subscriber; nil

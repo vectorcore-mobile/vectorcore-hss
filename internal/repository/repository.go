@@ -62,6 +62,9 @@ type Repository interface {
 	DeleteServingAPNBySession(ctx context.Context, pcrfSessionID string) error
 	GetServingAPNBySession(ctx context.Context, pcrfSessionID string) (*models.ServingAPN, error)
 	GetServingAPNByIMSI(ctx context.Context, imsi string) (*models.ServingAPN, error)
+	// GetServingAPNByIMSIAndAPN finds the active Gx session of the subscriber
+	// with this IMSI on this APN (P-CSCF restoration binding, TS 29.214 §4.4.7).
+	GetServingAPNByIMSIAndAPN(ctx context.Context, imsi, apn string) (*models.ServingAPN, error)
 	GetServingAPNByMSISDN(ctx context.Context, msisdn string) (*models.ServingAPN, error)
 	// GetServingAPNByIdentity finds an active Gx session by matching identity
 	// against both imsi and msisdn columns in a single query. Used by the Rx
@@ -143,6 +146,8 @@ type GeoredServingAPN struct {
 	APNName       *string
 	PGWIP         *string
 	UEIP          *string
+	// PCEFRestoration, see models.ServingAPN.
+	PCEFRestoration *bool
 }
 
 type ServingMMEUpdate struct {

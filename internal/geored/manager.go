@@ -220,7 +220,7 @@ func (m *Manager) applySnapshot(ctx context.Context, snap *Snapshot) error {
 		applyIMSPCSCF(ctx, m.store, e)
 	}
 	for _, e := range snap.GxSessions {
-		applyGxSessionAdd(ctx, m.store, e.IMSI, e.PCRFSessionID, e.APNID, e.APNName, e.PGWIP, e.UEIP)
+		applyGxSessionAdd(ctx, m.store, e.IMSI, e.PCRFSessionID, e.APNID, e.APNName, e.PGWIP, e.UEIP, e.PCEFRestoration)
 	}
 	applySnapshotNon3GPP(ctx, m.store, snap)
 	return nil

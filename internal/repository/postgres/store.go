@@ -446,12 +446,38 @@ func (s *Store) GetAPNByName(ctx context.Context, apnName string) (*models.APN, 
 }
 
 func (s *Store) UpsertServingAPN(ctx context.Context, record *models.ServingAPN) error {
+	cols := []string{"apn_name", "pcrf_session_id", "ip_version", "ue_ip", "ue_ipv6_prefix", "serving_pgw", "serving_pgw_timestamp", "serving_pgw_realm", "serving_pgw_peer", "last_modified"}
+	// The PCEF's features are negotiated on CCR-I only (TS 29.212 §5.4.1);
+	// a CCR-U upsert carries nil and keeps the stored value.
+	if record.PCEFRestoration != nil {
+		cols = append(cols, "pcef_restoration")
+	}
 	return s.db.WithContext(ctx).
 		Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "subscriber_id"}, {Name: "apn"}},
-			DoUpdates: clause.AssignmentColumns([]string{"apn_name", "pcrf_session_id", "ip_version", "ue_ip", "ue_ipv6_prefix", "serving_pgw", "serving_pgw_timestamp", "serving_pgw_realm", "serving_pgw_peer", "last_modified"}),
+			DoUpdates: clause.AssignmentColumns(cols),
 		}).
 		Create(record).Error
+}
+
+func (s *Store) GetServingAPNByIMSIAndAPN(ctx context.Context, imsi, apn string) (*models.ServingAPN, error) {
+	var sub models.Subscriber
+	if err := s.db.WithContext(ctx).Where("imsi = ?", imsi).First(&sub).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, repository.ErrNotFound
+		}
+		return nil, err
+	}
+	var rec models.ServingAPN
+	if err := s.db.WithContext(ctx).
+		Where("subscriber_id = ? AND LOWER(apn_name) = LOWER(?) AND pcrf_session_id IS NOT NULL", sub.SubscriberID, apn).
+		First(&rec).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, repository.ErrNotFound
+		}
+		return nil, err
+	}
+	return &rec, nil
 }
 
 func (s *Store) UpsertEmergencySubscriber(ctx context.Context, rec *models.EmergencySubscriber) error {
@@ -695,18 +721,19 @@ func (s *Store) ListAllIMSSubscribers(ctx context.Context) ([]models.IMSSubscrib
 
 func (s *Store) ListAllServingAPN(ctx context.Context) ([]repository.GeoredServingAPN, error) {
 	type row struct {
-		PCRFSessionID *string
-		IMSI          string
-		MSISDN        *string
-		APNID         *int
-		APNName       *string
-		PGWIP         *string
-		UEIP          *string
+		PCRFSessionID   *string
+		IMSI            string
+		MSISDN          *string
+		APNID           *int
+		APNName         *string
+		PGWIP           *string
+		UEIP            *string
+		PCEFRestoration *bool
 	}
 	var rows []row
 	err := s.db.WithContext(ctx).
 		Table("serving_apn sa").
-		Select("sa.pcrf_session_id, sub.imsi, sub.msisdn, sa.apn as apn_id, sa.apn_name, sa.serving_pgw as pgwip, sa.ue_ip").
+		Select("sa.pcrf_session_id, sub.imsi, sub.msisdn, sa.apn as apn_id, sa.apn_name, sa.serving_pgw as pgwip, sa.ue_ip, sa.pcef_restoration").
 		Joins("JOIN subscriber sub ON sub.subscriber_id = sa.subscriber_id").
 		Where("sa.pcrf_session_id IS NOT NULL").
 		Scan(&rows).Error
@@ -721,13 +748,14 @@ func (s *Store) ListAllServingAPN(ctx context.Context) ([]repository.GeoredServi
 		apnID := r.APNID
 		apnName := r.APNName
 		out = append(out, repository.GeoredServingAPN{
-			PCRFSessionID: *r.PCRFSessionID,
-			IMSI:          r.IMSI,
-			MSISDN:        r.MSISDN,
-			APNID:         apnID,
-			APNName:       apnName,
-			PGWIP:         r.PGWIP,
-			UEIP:          r.UEIP,
+			PCRFSessionID:   *r.PCRFSessionID,
+			IMSI:            r.IMSI,
+			MSISDN:          r.MSISDN,
+			APNID:           apnID,
+			APNName:         apnName,
+			PGWIP:           r.PGWIP,
+			UEIP:            r.UEIP,
+			PCEFRestoration: r.PCEFRestoration,
 		})
 	}
 	return out, nil

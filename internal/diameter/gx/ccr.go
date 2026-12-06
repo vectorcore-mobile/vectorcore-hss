@@ -157,14 +157,19 @@ func (h *Handlers) CCR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		h.log.Error("gx: CCR failed to resolve charging rules", zap.Error(err))
 	}
 
-	// Supported-Features — must be echoed per 3GPP TS 29.212 §4.5.
-	// Without this the P-GW treats the PCRF as feature-unsupported and stops
-	// sending CCR-I for subsequent attach attempts.
-	ans.NewAVP(avp.SupportedFeatures, avp.Vbit, Vendor3GPP, &diam.GroupedAVP{AVP: []*diam.AVP{
-		diam.NewAVP(avp.VendorID, avp.Mbit, 0, datatype.Unsigned32(Vendor3GPP)),
-		diam.NewAVP(avp.FeatureListID, avp.Vbit, Vendor3GPP, datatype.Unsigned32(1)),
-		diam.NewAVP(avp.FeatureList, avp.Vbit, Vendor3GPP, datatype.Unsigned32(11)), // Rel8+Rel9+RuleVersioning
-	}})
+	// Supported-Features (TS 29.212 §5.4.1): negotiated on the initial
+	// CCR/CCA only; "Once the PCRF and PCEF have negotiated the set of
+	// supported features during session establishment, the set of common
+	// features shall be used during the lifetime of the Diameter session."
+	var pcefRestoration *bool
+	if reqType == CCRequestTypeInitial {
+		list1, sf := negotiatedFeatures(OfferedFeatures(msg))
+		for _, a := range sf {
+			ans.AddAVP(a)
+		}
+		ok := list1&FeaturePCSCFRestorationEnhancement != 0
+		pcefRestoration = &ok
+	}
 
 	// Default-EPS-Bearer-QoS from APN QCI/ARP.
 	if apnRecord != nil {
@@ -226,6 +231,7 @@ func (h *Handlers) CCR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 			ServingPGWRealm:     &pgwRealm,
 			ServingPGWPeer:      &pgwHost,
 			LastModified:        now.Format(time.RFC3339),
+			PCEFRestoration:     pcefRestoration,
 		}
 		if err := h.store.UpsertServingAPN(ctx, record); err != nil {
 			h.log.Error("gx: CCR failed to upsert serving_apn", zap.Error(err))
@@ -233,13 +239,14 @@ func (h *Handlers) CCR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 			apnIDPtr := &apnID
 			apnNamePtr := &apnName
 			h.pub.PublishGxSessionAdd(geored.PayloadGxSessionAdd{
-				PCRFSessionID: sessionID,
-				IMSI:          imsi,
-				MSISDN:        sub.MSISDN,
-				APNID:         apnIDPtr,
-				APNName:       apnNamePtr,
-				PGWIP:         record.ServingPGW,
-				UEIP:          ueIPPtr,
+				PCRFSessionID:   sessionID,
+				IMSI:            imsi,
+				MSISDN:          sub.MSISDN,
+				APNID:           apnIDPtr,
+				APNName:         apnNamePtr,
+				PGWIP:           record.ServingPGW,
+				UEIP:            ueIPPtr,
+				PCEFRestoration: pcefRestoration,
 			})
 		}
 	}
