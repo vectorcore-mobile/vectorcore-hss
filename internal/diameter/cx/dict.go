@@ -121,12 +121,15 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
         <rule avp="Destination-Host" required="true" max="1"/>
         <rule avp="Destination-Realm" required="true" max="1"/>
         <rule avp="User-Name" required="true" max="1"/>
+        <rule avp="Vendor-Specific-Application-Id" required="true" max="1"/>
+        <rule avp="Public-Identity" required="false"/>
         <rule avp="Deregistration-Reason" required="true" max="1"/>
       </request>
       <answer>
         <rule avp="Session-Id" required="true" max="1"/>
         <rule avp="Auth-Session-State" required="true" max="1"/>
         <rule avp="Result-Code" required="false" max="1"/>
+        <rule avp="Experimental-Result" required="false" max="1"/>
         <rule avp="Origin-Host" required="true" max="1"/>
         <rule avp="Origin-Realm" required="true" max="1"/>
       </answer>
@@ -140,6 +143,7 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
         <rule avp="Destination-Host" required="true" max="1"/>
         <rule avp="Destination-Realm" required="true" max="1"/>
         <rule avp="User-Name" required="true" max="1"/>
+        <rule avp="Vendor-Specific-Application-Id" required="true" max="1"/>
         <rule avp="User-Data" required="false" max="1"/>
       </request>
       <answer>

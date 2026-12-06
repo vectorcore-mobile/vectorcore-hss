@@ -105,6 +105,9 @@ type PayloadIMSSCSCF struct {
 	// RegState is the Cx registration state (models.IMSRegState*). Absent
 	// from older peers: the receiver then leaves its stored state unchanged.
 	RegState *int `json:"reg_state,omitempty"`
+	// PrivateID is the Private Identity of the SAR that stored the S-CSCF
+	// name, written together with SCSCF.
+	PrivateID *string `json:"private_id,omitempty"`
 }
 
 type PayloadIMSPCSCF struct {

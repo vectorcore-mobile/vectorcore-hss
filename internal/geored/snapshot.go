@@ -135,6 +135,7 @@ func BuildSnapshot(ctx context.Context, store repository.Repository) (*Snapshot,
 					Peer:      s.SCSCFPeer,
 					Timestamp: ts,
 					RegState:  s.SCSCFRegState,
+					PrivateID: s.SCSCFPrivateID,
 				})
 			}
 			if s.PCSCF != nil {
@@ -215,6 +216,7 @@ func applyIMSSCSCF(ctx context.Context, store repository.Repository, p PayloadIM
 		Peer:      p.Peer,
 		Timestamp: p.Timestamp,
 		RegState:  p.RegState,
+		PrivateID: p.PrivateID,
 	})
 }
 

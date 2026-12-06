@@ -23,6 +23,7 @@ type sarStore struct {
 func (s *sarStore) UpdateIMSSCSCF(_ context.Context, _ string, u *repository.IMSSCSCFUpdate) error {
 	s.updates++
 	s.sub.SCSCF, s.sub.SCSCFRealm, s.sub.SCSCFPeer, s.sub.SCSCFTimestamp = u.SCSCF, u.Realm, u.Peer, u.Timestamp
+	s.sub.SCSCFPrivateID = u.PrivateID
 	if u.RegState != nil {
 		v := *u.RegState
 		s.sub.SCSCFRegState = &v

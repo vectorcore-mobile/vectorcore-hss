@@ -199,6 +199,9 @@ type IMSSCSCFUpdate struct {
 	// RegState is the Cx registration state (models.IMSRegState*); nil
 	// leaves the stored state unchanged.
 	RegState *int
+	// PrivateID is the Private Identity of the SAR that stored the S-CSCF
+	// name; written with SCSCF (nil clears it).
+	PrivateID *string
 }
 
 type IMSPCSCFUpdate struct {

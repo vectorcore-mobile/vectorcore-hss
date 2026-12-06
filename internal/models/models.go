@@ -428,6 +428,11 @@ type IMSSubscriber struct {
 	// identity (TS 29.228 §6.1.2.1): IMSRegState* values. nil on rows written
 	// before the column existed; see RegState.
 	SCSCFRegState *int `gorm:"column:scscf_reg_state" json:"scscf_reg_state,omitempty"`
+	// SCSCFPrivateID is the Private Identity (User-Name) of the SAR that
+	// stored the S-CSCF name. RTR and PPR must carry "a Private Identity that
+	// is known to the S-CSCF based on an earlier SAR/SAA procedure" (TS 29.228
+	// tables 6.1.3.1, 6.2.2.1).
+	SCSCFPrivateID *string `gorm:"column:scscf_private_id;size:512" json:"scscf_private_id,omitempty"`
 }
 
 func (IMSSubscriber) TableName() string { return "ims_subscriber" }

@@ -276,6 +276,9 @@ func NewServer(cfg *config.Config, store repository.Repository, log *zap.Logger)
 		}
 		return cxH.MAR(conn, msg)
 	}))
+	// Cx RTA/PPA: answers to HSS-initiated RTR/PPR (TS 29.229 §6.1.10, §6.1.12).
+	machine.HandleIdx(diam.CommandIndex{AppID: cx.AppIDCx, Code: 304, Request: false}, diam.HandlerFunc(cxH.HandleAnswer))
+	machine.HandleIdx(diam.CommandIndex{AppID: cx.AppIDCx, Code: 305, Request: false}, diam.HandlerFunc(cxH.HandleAnswer))
 	machine.HandleIdx(diam.CommandIndex{AppID: swx.AppIDSWx, Code: 304, Request: true}, diam.HandlerFunc(wrap("SWx-RTR", swxH.UnsupportedRequest)))
 	machine.HandleIdx(diam.CommandIndex{AppID: swx.AppIDSWx, Code: 304, Request: false}, diam.HandlerFunc(func(conn diam.Conn, msg *diam.Message) {
 		swxH.RTA(conn, msg)

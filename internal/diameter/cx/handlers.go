@@ -3,6 +3,7 @@ package cx
 import (
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/fiorix/go-diameter/v4/diam"
@@ -30,7 +31,10 @@ type Handlers struct {
 	peers       PeerLookup
 	scscfPool   []string      // S-CSCF URIs to steer users to (Server-Capabilities, TS 29.228 §6.7)
 	scscfRR     atomic.Uint64 // round-robin counter for pool selection
-	pub         geored.TypedPublisher
+
+	pendingMu sync.Mutex
+	pending   map[txKey]chan *diam.Message // HSS-initiated requests awaiting an answer
+	pub       geored.TypedPublisher
 }
 
 // encodePLMN encodes MCC/MNC strings into the 3-byte BCD PLMN format used by 3GPP.
@@ -154,6 +158,7 @@ func NewHandlers(cfg *config.Config, store repository.Repository, log *zap.Logge
 		peers:       peers,
 		scscfPool:   cfg.HSS.SCSCFPool,
 		pub:         geored.NoopTypedPublisher{},
+		pending:     make(map[txKey]chan *diam.Message),
 	}
 }
 

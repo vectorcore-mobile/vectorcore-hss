@@ -401,10 +401,11 @@ func (s *Store) GetIMSSubscriberByIMSI(ctx context.Context, imsi string) (*model
 
 func (s *Store) UpdateIMSSCSCF(ctx context.Context, msisdn string, update *repository.IMSSCSCFUpdate) error {
 	updates := map[string]interface{}{
-		"scscf":           update.SCSCF,
-		"scscf_realm":     update.Realm,
-		"scscf_peer":      update.Peer,
-		"scscf_timestamp": update.Timestamp,
+		"scscf":            update.SCSCF,
+		"scscf_realm":      update.Realm,
+		"scscf_peer":       update.Peer,
+		"scscf_timestamp":  update.Timestamp,
+		"scscf_private_id": update.PrivateID,
 	}
 	if update.RegState != nil {
 		updates["scscf_reg_state"] = *update.RegState

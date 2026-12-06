@@ -16,18 +16,42 @@ import (
 	"github.com/svinson1121/vectorcore-hss/internal/repository"
 )
 
-// setSCSCF stores the S-CSCF name (nil clears it) and the Cx registration
-// state, and replicates both to GeoRed peers.
-func (h *Handlers) setSCSCF(ctx context.Context, msisdn string, name *string, state int, now time.Time) error {
-	realm := ""
-	upd := &repository.IMSSCSCFUpdate{SCSCF: name, Timestamp: &now, RegState: &state}
-	if name != nil {
-		upd.Realm = &realm
+// scscfAssignment is what the HSS keeps about the assigned S-CSCF. A nil
+// name clears every field.
+type scscfAssignment struct {
+	name      *string // Server-Name of the SAR
+	peer      *string // Origin-Host of the SAR: Destination-Host of RTR/PPR
+	realm     *string // Origin-Realm of the SAR: Destination-Realm of RTR/PPR
+	privateID *string // User-Name of the SAR: User-Name of RTR/PPR
+}
+
+// assignmentFromSAR is the S-CSCF assignment a SAR stores. TS 29.228 tables
+// 6.1.3.1 and 6.2.2.1: RTR/PPR go to "the S-CSCF which originated the last
+// update of the name ... the same as the Origin-Host AVP in the message sent
+// from the S-CSCF", with "a Private Identity that is known to the S-CSCF
+// based on an earlier SAR/SAA procedure".
+func assignmentFromSAR(sar *SAR) scscfAssignment {
+	name, peer, realm, priv := string(sar.ServerName), string(sar.OriginHost), string(sar.OriginRealm), string(sar.UserName)
+	return scscfAssignment{name: &name, peer: &peer, realm: &realm, privateID: &priv}
+}
+
+// storedAssignment is the assignment held for the subscriber.
+func storedAssignment(sub *models.IMSSubscriber) scscfAssignment {
+	return scscfAssignment{name: sub.SCSCF, peer: sub.SCSCFPeer, realm: sub.SCSCFRealm, privateID: sub.SCSCFPrivateID}
+}
+
+// setSCSCF stores the S-CSCF assignment (a nil name clears it) and the Cx
+// registration state, and replicates both to GeoRed peers.
+func (h *Handlers) setSCSCF(ctx context.Context, msisdn string, a scscfAssignment, state int, now time.Time) error {
+	if a.name == nil {
+		a = scscfAssignment{}
 	}
+	upd := &repository.IMSSCSCFUpdate{SCSCF: a.name, Realm: a.realm, Peer: a.peer, PrivateID: a.privateID, Timestamp: &now, RegState: &state}
 	if err := h.store.UpdateIMSSCSCF(ctx, msisdn, upd); err != nil {
 		return err
 	}
-	h.pub.PublishIMSSCSCF(geored.PayloadIMSSCSCF{MSISDN: msisdn, SCSCF: upd.SCSCF, Realm: upd.Realm, Timestamp: &now, RegState: &state})
+	h.pub.PublishIMSSCSCF(geored.PayloadIMSSCSCF{MSISDN: msisdn, SCSCF: upd.SCSCF, Realm: upd.Realm, Peer: upd.Peer,
+		PrivateID: upd.PrivateID, Timestamp: &now, RegState: &state})
 	return nil
 }
 
@@ -75,7 +99,7 @@ func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 
 	switch satType {
 	case SATRegistration, SATReRegistration:
-		if err := h.setSCSCF(ctx, sub.MSISDN, &requesting, models.IMSRegStateRegistered, now); err != nil {
+		if err := h.setSCSCF(ctx, sub.MSISDN, assignmentFromSAR(&sar), models.IMSRegStateRegistered, now); err != nil {
 			return h.unableToComply(msg, sar.SessionID), err
 		}
 	case SATUnregisteredUser:
@@ -100,13 +124,13 @@ func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		// Unregistered: "set or keep the registration state ... as
 		// unregistered". Registered with IMS restoration procedures not
 		// supported: "set the registration state ... as unregistered".
-		if err := h.setSCSCF(ctx, sub.MSISDN, &requesting, models.IMSRegStateUnregistered, now); err != nil {
+		if err := h.setSCSCF(ctx, sub.MSISDN, assignmentFromSAR(&sar), models.IMSRegStateUnregistered, now); err != nil {
 			return h.unableToComply(msg, sar.SessionID), err
 		}
 	case SATTimeoutDeregistration, SATUserDeregistration, SATDeregistrationTooMuchData, SATAdministrativeDeregistration:
 		// Registered (one Private Identity) or Unregistered: "set the
 		// registration state ... to Not Registered and clear the S-CSCF name".
-		if err := h.setSCSCF(ctx, sub.MSISDN, nil, models.IMSRegStateNotRegistered, now); err != nil {
+		if err := h.setSCSCF(ctx, sub.MSISDN, scscfAssignment{}, models.IMSRegStateNotRegistered, now); err != nil {
 			return h.unableToComply(msg, sar.SessionID), err
 		}
 	case SATTimeoutDeregistrationStoreServerName, SATUserDeregistrationStoreServerName:
@@ -115,7 +139,7 @@ func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		// Identity registered "set the registration state ... to
 		// Unregistered".
 		if stored != "" {
-			if err := h.setSCSCF(ctx, sub.MSISDN, &stored, models.IMSRegStateUnregistered, now); err != nil {
+			if err := h.setSCSCF(ctx, sub.MSISDN, storedAssignment(sub), models.IMSRegStateUnregistered, now); err != nil {
 				return h.unableToComply(msg, sar.SessionID), err
 			}
 		}
@@ -124,7 +148,7 @@ func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		// registration state ... is Not Registered, the HSS shall clear the
 		// S-CSCF name".
 		if state == models.IMSRegStateNotRegistered && stored != "" {
-			if err := h.setSCSCF(ctx, sub.MSISDN, nil, models.IMSRegStateNotRegistered, now); err != nil {
+			if err := h.setSCSCF(ctx, sub.MSISDN, scscfAssignment{}, models.IMSRegStateNotRegistered, now); err != nil {
 				return h.unableToComply(msg, sar.SessionID), err
 			}
 		}
