@@ -125,6 +125,9 @@ type SubscriptionID struct {
 
 // rxSession records the state of an active Rx session so we can remove
 // dedicated bearer rules when the session is torn down (STR).
+// IP-CAN_SESSION_NOT_AVAILABLE, Rx Experimental-Result-Code (TS 29.214 §5.5).
+const DiameterIPCANSessionNotAvailable = uint32(5065)
+
 type rxSession struct {
 	imsi        string
 	gxSessionID string // PCRFSessionID from serving_apn → used in Gx RAR
