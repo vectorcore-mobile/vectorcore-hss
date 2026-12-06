@@ -150,7 +150,8 @@ func (s *Server) getIMSSubscriberByIMSI(ctx context.Context, input *IMSSubscribe
 }
 
 func (s *Server) updateIMSSubscriber(ctx context.Context, input *IMSSubscriberUpdateInput) (*IMSSubscriberOutput, error) {
-	if err := s.db.WithContext(ctx).First(&models.IMSSubscriber{}, input.ID).Error; err != nil {
+	var existing models.IMSSubscriber
+	if err := s.db.WithContext(ctx).First(&existing, input.ID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, huma.Error404NotFound("not found", err)
 		}
@@ -163,13 +164,7 @@ func (s *Server) updateIMSSubscriber(ctx context.Context, input *IMSSubscriberUp
 	input.Body.MSISDN = msisdn
 	input.Body.LastModified = time.Now().UTC().Format(time.RFC3339)
 	input.Body.IMSSubscriberID = input.ID
-	// Clearing the S-CSCF name also ends the Cx registration: the state
-	// goes with the name (TS 29.228 §6.1.2.1: Not Registered has no S-CSCF
-	// name stored).
-	if input.Body.SCSCF == nil || *input.Body.SCSCF == "" {
-		notRegistered := models.IMSRegStateNotRegistered
-		input.Body.SCSCFRegState = &notRegistered
-	}
+	keepNetworkState(input.Body, &existing)
 	if err := s.db.WithContext(ctx).Save(input.Body).Error; err != nil {
 		return nil, huma.Error500InternalServerError("db error", err)
 	}
@@ -194,4 +189,17 @@ func (s *Server) deleteIMSSubscriber(ctx context.Context, input *IMSSubscriberID
 		s.geored.PublishOAMDel(geored.EventIMSSubDel, item.MSISDN)
 	}
 	return nil, nil
+}
+
+// keepNetworkState copies the fields the HSS maintains from Cx and Rx
+// signalling (S-CSCF assignment and Cx registration state, TS 29.228
+// §6.1.2.1; P-CSCF) from the stored row into an update body. An update
+// provisions the subscriber; it must not wipe a registration the S-CSCF
+// still holds. Ending a registration is the deregistration action (RTR,
+// TS 29.228 §6.1.3).
+func keepNetworkState(body, stored *models.IMSSubscriber) {
+	body.SCSCF, body.SCSCFRealm, body.SCSCFPeer, body.SCSCFTimestamp = stored.SCSCF, stored.SCSCFRealm, stored.SCSCFPeer, stored.SCSCFTimestamp
+	body.SCSCFRegState, body.SCSCFPrivateID = stored.SCSCFRegState, stored.SCSCFPrivateID
+	body.PCSCF, body.PCSCFRealm, body.PCSCFPeer, body.PCSCFTimestamp = stored.PCSCF, stored.PCSCFRealm, stored.PCSCFPeer, stored.PCSCFTimestamp
+	body.PCSCFActiveSession = stored.PCSCFActiveSession
 }
