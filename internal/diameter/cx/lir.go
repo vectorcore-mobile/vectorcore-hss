@@ -41,7 +41,10 @@ func (h *Handlers) LIR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	h.log.Debug("cx: LIR success", zap.String("identity", identity))
 	ans := buildCxAnswer(msg, lir.SessionID, h.originHost, h.originRealm)
 
-	if sub.SCSCF != nil {
+	// A blank stored name (a leftover from a failed SAR) is not an S-CSCF
+	// name: TS 29.228 §6.1.4.1 step 3 requires Server-Name to "contain the
+	// SIP URI of the server". Treat it as no S-CSCF assigned, as UAR does.
+	if sub.SCSCF != nil && *sub.SCSCF != "" {
 		ans.NewAVP(avpServerName, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.UTF8String(*sub.SCSCF))
 	} else {
 		ans.NewAVP(avpServerCapabilities, avp.Mbit|avp.Vbit, Vendor3GPP, &diam.GroupedAVP{AVP: []*diam.AVP{}})
