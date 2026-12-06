@@ -160,6 +160,10 @@ func (m *mockStore) GetServingAPNBySession(_ context.Context, _ string) (*models
 	return nil, repository.ErrNotFound
 }
 
+func (m *mockStore) GetServingAPNByIMSIAndAPN(context.Context, string, string) (*models.ServingAPN, error) {
+	return nil, repository.ErrNotFound
+}
+
 func (m *mockStore) GetServingAPNByIMSI(_ context.Context, _ string) (*models.ServingAPN, error) {
 	return nil, repository.ErrNotFound
 }

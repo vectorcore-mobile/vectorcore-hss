@@ -234,3 +234,38 @@ func TestListMWDDueForAlertRetry(t *testing.T) {
 		t.Fatalf("limited result = %+v, want only sc-never", limited)
 	}
 }
+
+// P-CSCF restoration (TS 29.214 §4.4.7): the IMS PDN connection is found by
+// IMSI and APN, and the PCEF's PCSCF-Restoration-Enhancement support
+// negotiated on CCR-I survives a CCR-U upsert (TS 29.212 §5.4.1).
+func TestServingAPNByIMSIAndAPNKeepsPCEFRestoration(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	str := func(v string) *string { return &v }
+	yes := true
+	if err := s.db.Create(&models.Subscriber{SubscriberID: 7, IMSI: "246990200000011", AUCID: 1, DefaultAPN: 1, APNList: "1"}).Error; err != nil {
+		t.Fatalf("subscriber: %v", err)
+	}
+	for _, r := range []*models.ServingAPN{
+		{SubscriberID: 7, APNID: 1, APNName: "internet", PCRFSessionID: str("smf;1;50;app_gx"), PCEFRestoration: &yes},
+		{SubscriberID: 7, APNID: 2, APNName: "ims", PCRFSessionID: str("smf;1;51;app_gx"), PCEFRestoration: &yes},
+	} {
+		if err := s.UpsertServingAPN(ctx, r); err != nil {
+			t.Fatalf("upsert: %v", err)
+		}
+	}
+	// CCR-U: no feature negotiation, PCEFRestoration nil.
+	if err := s.UpsertServingAPN(ctx, &models.ServingAPN{SubscriberID: 7, APNID: 2, APNName: "ims", PCRFSessionID: str("smf;1;51;app_gx"), UEIP: str("10.46.0.26")}); err != nil {
+		t.Fatalf("CCR-U upsert: %v", err)
+	}
+	got, err := s.GetServingAPNByIMSIAndAPN(ctx, "246990200000011", "IMS")
+	if err != nil || *got.PCRFSessionID != "smf;1;51;app_gx" {
+		t.Fatalf("lookup got %+v err %v, want the IMS session", got, err)
+	}
+	if got.PCEFRestoration == nil || !*got.PCEFRestoration {
+		t.Fatalf("pcef_restoration lost on CCR-U: %v", got.PCEFRestoration)
+	}
+	if _, err := s.GetServingAPNByIMSIAndAPN(ctx, "246990200000011", "camera"); err != repository.ErrNotFound {
+		t.Fatalf("unknown APN err %v, want ErrNotFound", err)
+	}
+}

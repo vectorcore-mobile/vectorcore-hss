@@ -17,6 +17,7 @@ import (
 
 	"github.com/svinson1121/vectorcore-hss/internal/config"
 	"github.com/svinson1121/vectorcore-hss/internal/metrics"
+	"github.com/svinson1121/vectorcore-hss/internal/models"
 	"github.com/svinson1121/vectorcore-hss/internal/taccache"
 	"github.com/svinson1121/vectorcore-hss/internal/version"
 )
@@ -36,6 +37,21 @@ type IDRSender interface {
 // Server serving the subscriber (SWx PPR).
 type PPRSender interface {
 	SendPPRByIMSI(ctx context.Context, imsi string) error
+}
+
+// CxNotifier runs the HSS-initiated Cx procedures towards the S-CSCF
+// (TS 29.228 §6.1.3 RTR, §6.2.2 PPR) when the API changes IMS data.
+type CxNotifier interface {
+	// IMSSubscriberDeleted sends RTR PERMANENT_TERMINATION in the background
+	// for the row as it was before the delete.
+	IMSSubscriberDeleted(sub models.IMSSubscriber)
+	// IMSProfileChanged pushes the user profile (PPR) in the background.
+	IMSProfileChanged(msisdn string)
+	// IFCProfileChanged pushes the profile of every assigned subscriber that
+	// uses the iFC profile.
+	IFCProfileChanged(ifcProfileID int)
+	// IMSDeregister is the operator's network initiated de-registration.
+	IMSDeregister(ctx context.Context, msisdn string, reasonCode int) error
 }
 
 // CacheInvalidator allows the API to evict subscriber and APN cache entries
@@ -95,6 +111,7 @@ type Server struct {
 	clr          CLRSender         // nil when CLR is not wired (e.g. Diameter disabled)
 	idr          IDRSender         // nil when S6a subscriber-data push is not wired
 	ppr          PPRSender         // nil when SWx profile push is not wired
+	cx           CxNotifier        // nil when Cx is not wired
 	cache        CacheInvalidator  // nil when Diameter store is not wired
 	tac          *taccache.Cache   // nil when TAC DB is disabled in config
 	geored       GeoredManager     // nil when GeoRed is disabled
@@ -148,6 +165,12 @@ func (s *Server) WithCLR(c CLRSender) *Server {
 // WithPPR attaches a SWx PPR dispatcher to the API server.
 func (s *Server) WithPPR(p PPRSender) *Server {
 	s.ppr = p
+	return s
+}
+
+// WithCx attaches the Cx RTR/PPR dispatcher to the API server.
+func (s *Server) WithCx(c CxNotifier) *Server {
+	s.cx = c
 	return s
 }
 

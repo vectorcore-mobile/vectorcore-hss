@@ -54,6 +54,8 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
         <rule avp="Public-Identity" required="false"/>
         <rule avp="Server-Name" required="true" max="1"/>
         <rule avp="Server-Assignment-Type" required="true" max="1"/>
+        <rule avp="Supported-Features" required="false"/>
+        <rule avp="SAR-Flags" required="false" max="1"/>
       </request>
       <answer>
         <rule avp="Session-Id" required="true" max="1"/>
@@ -64,6 +66,7 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
         <rule avp="Origin-Realm" required="true" max="1"/>
         <rule avp="User-Name" required="false" max="1"/>
         <rule avp="User-Data" required="false" max="1"/>
+        <rule avp="Supported-Features" required="false"/>
       </answer>
     </command>
     <command code="302" short="LI" name="Location-Info">
@@ -74,6 +77,7 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
         <rule avp="Origin-Realm" required="true" max="1"/>
         <rule avp="Destination-Realm" required="true" max="1"/>
         <rule avp="Public-Identity" required="true" max="1"/>
+        <rule avp="Originating-Request" required="false" max="1"/>
       </request>
       <answer>
         <rule avp="Session-Id" required="true" max="1"/>
@@ -120,14 +124,18 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
         <rule avp="Destination-Host" required="true" max="1"/>
         <rule avp="Destination-Realm" required="true" max="1"/>
         <rule avp="User-Name" required="true" max="1"/>
+        <rule avp="Vendor-Specific-Application-Id" required="true" max="1"/>
+        <rule avp="Public-Identity" required="false"/>
         <rule avp="Deregistration-Reason" required="true" max="1"/>
       </request>
       <answer>
         <rule avp="Session-Id" required="true" max="1"/>
         <rule avp="Auth-Session-State" required="true" max="1"/>
         <rule avp="Result-Code" required="false" max="1"/>
+        <rule avp="Experimental-Result" required="false" max="1"/>
         <rule avp="Origin-Host" required="true" max="1"/>
         <rule avp="Origin-Realm" required="true" max="1"/>
+        <rule avp="Identity-with-Emergency-Registration" required="false"/>
       </answer>
     </command>
     <command code="305" short="PP" name="Push-Profile">
@@ -139,6 +147,7 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
         <rule avp="Destination-Host" required="true" max="1"/>
         <rule avp="Destination-Realm" required="true" max="1"/>
         <rule avp="User-Name" required="true" max="1"/>
+        <rule avp="Vendor-Specific-Application-Id" required="true" max="1"/>
         <rule avp="User-Data" required="false" max="1"/>
       </request>
       <answer>
@@ -163,6 +172,7 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
       <data type="Grouped">
         <rule avp="Mandatory-Capability" required="false"/>
         <rule avp="Optional-Capability" required="false"/>
+        <rule avp="Server-Name" required="false"/>
       </data>
     </avp>
     <avp name="Mandatory-Capability" code="604" must="M,V" must-not="-" may-encrypt="N" vendor-id="10415">
@@ -242,12 +252,41 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
     <avp name="Integrity-Key" code="626" must="M,V" must-not="-" may-encrypt="N" vendor-id="10415">
       <data type="OctetString"/>
     </avp>
+    <avp name="Originating-Request" code="633" must="M,V" must-not="-" may-encrypt="N" vendor-id="10415">
+      <data type="Enumerated">
+        <item code="0" name="ORIGINATING"/>
+      </data>
+    </avp>
+    <avp name="Identity-with-Emergency-Registration" code="651" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+      <data type="Grouped">
+        <rule avp="User-Name" required="true" max="1"/>
+        <rule avp="Public-Identity" required="true" max="1"/>
+      </data>
+    </avp>
     <avp name="User-Authorization-Type" code="623" must="M,V" must-not="-" may-encrypt="N" vendor-id="10415">
       <data type="Enumerated">
         <item code="0" name="REGISTRATION"/>
         <item code="1" name="DE_REGISTRATION"/>
         <item code="2" name="REGISTRATION_AND_CAPABILITIES"/>
       </data>
+    </avp>
+    <!-- TS 29.229 §6.3.63, table 6.3.1: V set, M not set -->
+    <avp name="SAR-Flags" code="655" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+      <data type="Unsigned32"/>
+    </avp>
+    <!-- TS 29.229 §6.3.29-6.3.31 -->
+    <avp name="Supported-Features" code="628" must="V" may="M" must-not="-" may-encrypt="N" vendor-id="10415">
+      <data type="Grouped">
+        <rule avp="Vendor-Id" required="true" max="1"/>
+        <rule avp="Feature-List-ID" required="true" max="1"/>
+        <rule avp="Feature-List" required="true" max="1"/>
+      </data>
+    </avp>
+    <avp name="Feature-List-ID" code="629" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+      <data type="Unsigned32"/>
+    </avp>
+    <avp name="Feature-List" code="630" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+      <data type="Unsigned32"/>
     </avp>
   </application>
 </diameter>`

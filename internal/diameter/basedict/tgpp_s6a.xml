@@ -966,11 +966,34 @@
             </data>
         </avp>
 
+        <!-- TS 29.272 §7.1.9: Supported-Features as defined in TS 29.229
+             §6.3.29-6.3.31 -->
+        <avp name="Supported-Features" code="628" must="V" may="M" may-encrypt="N" vendor-id="10415">
+            <data type="Grouped">
+                <rule avp="Vendor-Id" required="true" max="1"/>
+                <rule avp="Feature-List-ID" required="true" max="1"/>
+                <rule avp="Feature-List" required="true" max="1"/>
+            </data>
+        </avp>
+
+        <avp name="Feature-List-ID" code="629" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+            <data type="Unsigned32"/>
+        </avp>
+
+        <avp name="Feature-List" code="630" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+            <data type="Unsigned32"/>
+        </avp>
+
         <avp name="ULR-Flags" code="1405" must="M,V" may-encrypt="N" vendor-id="10415">
             <data type="Unsigned32"/>
         </avp>
 
         <avp name="ULA-Flags" code="1406" must="M,V" may-encrypt="N" vendor-id="10415">
+            <data type="Unsigned32"/>
+        </avp>
+
+        <!-- TS 29.272 §7.3.103; table 7.3.1: M, V -->
+        <avp name="IDR-Flags" code="1490" must="M,V" may-encrypt="N" vendor-id="10415">
             <data type="Unsigned32"/>
         </avp>
 

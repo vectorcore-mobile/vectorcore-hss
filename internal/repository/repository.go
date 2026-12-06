@@ -62,6 +62,9 @@ type Repository interface {
 	DeleteServingAPNBySession(ctx context.Context, pcrfSessionID string) error
 	GetServingAPNBySession(ctx context.Context, pcrfSessionID string) (*models.ServingAPN, error)
 	GetServingAPNByIMSI(ctx context.Context, imsi string) (*models.ServingAPN, error)
+	// GetServingAPNByIMSIAndAPN finds the active Gx session of the subscriber
+	// with this IMSI on this APN (P-CSCF restoration binding, TS 29.214 §4.4.7).
+	GetServingAPNByIMSIAndAPN(ctx context.Context, imsi, apn string) (*models.ServingAPN, error)
 	GetServingAPNByMSISDN(ctx context.Context, msisdn string) (*models.ServingAPN, error)
 	// GetServingAPNByIdentity finds an active Gx session by matching identity
 	// against both imsi and msisdn columns in a single query. Used by the Rx
@@ -143,6 +146,8 @@ type GeoredServingAPN struct {
 	APNName       *string
 	PGWIP         *string
 	UEIP          *string
+	// PCEFRestoration, see models.ServingAPN.
+	PCEFRestoration *bool
 }
 
 type ServingMMEUpdate struct {
@@ -152,6 +157,7 @@ type ServingMMEUpdate struct {
 	Timestamp                *time.Time
 	MMENumberForMTSMS        *string
 	MMERegisteredForSMS      *bool
+	MMEPCSCFRestoration      *bool // TS 29.272 table 7.3.10/2 bit 16
 	SMSRegisterRequest       *int
 	SMSRegistrationTimestamp *time.Time
 	// Location fields decoded from User-Location-Info AVP (optional).
@@ -196,6 +202,12 @@ type IMSSCSCFUpdate struct {
 	Realm     *string
 	Peer      *string
 	Timestamp *time.Time
+	// RegState is the Cx registration state (models.IMSRegState*); nil
+	// leaves the stored state unchanged.
+	RegState *int
+	// PrivateID is the Private Identity of the SAR that stored the S-CSCF
+	// name; written with SCSCF (nil clears it).
+	PrivateID *string
 }
 
 type IMSPCSCFUpdate struct {

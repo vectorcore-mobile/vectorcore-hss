@@ -47,15 +47,25 @@ func BuildCxUserData(sub *models.IMSSubscriber, ifc *models.IFCProfile, mcc, mnc
 		}
 	}
 
+	// TS 29.228 Annex E: IMSSubscription is PrivateID, ServiceProfile (1 to
+	// n), then Extension (tIMSSubscriptionExtension) holding the IMSI (tIMSI,
+	// TS 23.003 syntax). The S-CSCF puts it in Restoration-Info for
+	// PCRF-based P-CSCF restoration (TS 24.229 §5.4.3.3, TS 23.380 §5.5.2).
+	ext := ""
+	if imsi != "" {
+		ext = fmt.Sprintf("\n  <Extension>\n    <IMSI>%s</IMSI>\n  </Extension>", escapeXML(imsi))
+	}
+
 	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <IMSSubscription>
   <PrivateID>%s</PrivateID>
   <ServiceProfile>
     %s
-  </ServiceProfile>
+  </ServiceProfile>%s
 </IMSSubscription>`,
 		escapeXML(privateID),
 		ifcContent,
+		ext,
 	)
 }
 
@@ -63,9 +73,20 @@ func BuildCxUserData(sub *models.IMSSubscriber, ifc *models.IFCProfile, mcc, mnc
 // for an IMS subscriber. If ifc is non-nil its XMLData is embedded inside the
 // ServiceProfile element as the Initial Filter Criteria content.
 func BuildShUserData(sub *models.IMSSubscriber, ifc *models.IFCProfile, mcc, mnc string) string {
+	// TS 29.328 §7.6.3 / Annex tIMSUserState from the Cx registration state
+	// (TS 29.228 §6.1.2.1). Cx "unregistered" ("registered as a consequence
+	// of an originating or terminating request or there is an S-CSCF keeping
+	// the user profile stored") maps to REGISTERED_UNREG_SERVICES, which
+	// ShDataType_Rel17.xsd defines as "Registered, with services for
+	// unregistered"; TS 29.328 states no mapping, this is the closest match.
+	// OPEN: AUTHENTICATION_PENDING needs an authentication pending flag,
+	// which this HSS does not keep.
 	userState := IMSUserStateNotRegistered
-	if sub.SCSCF != nil && *sub.SCSCF != "" {
+	switch sub.RegState() {
+	case models.IMSRegStateRegistered:
 		userState = IMSUserStateRegistered
+	case models.IMSRegStateUnregistered:
+		userState = IMSUserStateRegisteredUnregServices
 	}
 
 	imsi := ""

@@ -71,6 +71,11 @@ const DEFAULT_IFC_TEMPLATE = `<!--VectorCore iFC Template. Variables: {imsi} {ms
             <Method>REGISTER</Method>
             <Extension></Extension>
         </SPT>
+        <SPT>
+            <ConditionNegated>0</ConditionNegated>
+            <Group>0</Group>
+            <SessionCase>0</SessionCase>
+        </SPT>
     </TriggerPoint>
     <ApplicationServer>
         <ServerName>sip:smsc.ims.mnc{mnc}.mcc{mcc}.3gppnetwork.org:5060</ServerName>
@@ -123,8 +128,13 @@ const DEFAULT_IFC_TEMPLATE = `<!--VectorCore iFC Template. Variables: {imsi} {ms
             <Group>1</Group>
             <SIPHeader>
                 <Header>Recv-Info</Header>
-                <Content>"g.3gpp.ussd"</Content>
+                <Content>g.3gpp.ussd</Content>
             </SIPHeader>
+        </SPT>
+        <SPT>
+            <ConditionNegated>0</ConditionNegated>
+            <Group>2</Group>
+            <SessionCase>0</SessionCase>
         </SPT>
     </TriggerPoint>
     <ApplicationServer>

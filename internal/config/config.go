@@ -231,9 +231,11 @@ type HSSConfig struct {
 	SLhAuthorizedRealms []string `yaml:"SLhAuthorizedRealms"`
 	MCC                 string   `yaml:"MCC"` // e.g. "311"
 	MNC                 string   `yaml:"MNC"` // e.g. "435"
-	// SCSCFPool is the list of S-CSCF URIs offered to the I-CSCF on first
-	// registration (when the subscriber has no S-CSCF assigned yet).
-	// Mirrors PyHSS scscf_pool. At least one entry is recommended.
+	// SCSCFPool is the list of S-CSCF URIs the I-CSCF is steered to when it
+	// selects an S-CSCF (UAR first registration, LIR for unregistered
+	// services): sent as Server-Name entries inside Server-Capabilities
+	// (TS 29.228 §6.7), rotated round-robin. Empty: Server-Capabilities
+	// with no entries, any S-CSCF may be chosen.
 	SCSCFPool []string `yaml:"scscf_pool"`
 	// TLS — leave empty to disable. Future: also supported for API.
 	TLSCertFile string `yaml:"TLSCertFile"`

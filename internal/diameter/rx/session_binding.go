@@ -14,24 +14,29 @@ import (
 type rxBindingStore interface {
 	GetServingAPNByUEIP(ctx context.Context, ueIP string) (*models.ServingAPN, error)
 	GetServingAPNByUEIPv6Prefix(ctx context.Context, prefix string) (*models.ServingAPN, error)
-	GetServingAPNByIdentity(ctx context.Context, identity string) (*models.ServingAPN, error)
 	GetSubscriberByIMSI(ctx context.Context, imsi string) (*models.Subscriber, error)
 	GetSubscriberByMSISDN(ctx context.Context, msisdn string) (*models.Subscriber, error)
 }
 
 const (
-	rxBindingUEIP     = "ue-ip"
-	rxBindingUEIPv6   = "ue-ipv6"
-	rxBindingIdentity = "identity"
+	rxBindingUEIP   = "ue-ip"
+	rxBindingUEIPv6 = "ue-ipv6"
 )
 
-// bindRxToGxSession finds the Gx session an AAR's rules belong to. Per TS
-// 29.213 §4 the binding key is the UE IP address: a subscriber with both an
-// internet and an IMS PDN has two Gx sessions, and only the one owning the
-// AAR's Framed-IP-Address, or the /64 of its Framed-IPv6-Prefix, may carry
-// the media bearers. The identity-only lookup, which returns the
-// subscriber's oldest session, is kept as a fallback for an AAR without a
-// usable UE address.
+// bindRxToGxSession performs session binding for an initial AAR (TS 29.213
+// §5.2): the AAR is associated with "one and only one existing IP-CAN
+// session", and "This association is done comparing the user IP address
+// received via the Rx interface in either the Frame-IP-Address AVP or the
+// Framed-Ipv6-Prefix AVP with the Ipv4 address or Ipv6 prefix received via
+// the Gx interface." The Subscription-Id identity "may also assist": a UE IP
+// match owned by another subscriber is rejected. There is no identity-only
+// binding; it could pick the subscriber's internet PDN.
+//
+// repository.ErrNotFound means binding failed (TS 29.214 §4.4.1:
+// IP-CAN_SESSION_NOT_AVAILABLE): no Framed-IP-Address / Framed-Ipv6-Prefix,
+// no Gx session with that address, a session of another subscriber, or one
+// without the Gx Session-Id or PCEF peer needed to install rules. Any other
+// error is a lookup failure.
 func bindRxToGxSession(ctx context.Context, store rxBindingStore, identity string, framedIP, framedIPv6Prefix []byte) (*models.ServingAPN, string, error) {
 	if len(framedIP) == net.IPv4len {
 		rec, err := store.GetServingAPNByUEIP(ctx, net.IP(framedIP).String())
@@ -51,12 +56,13 @@ func bindRxToGxSession(ctx context.Context, store rxBindingStore, identity strin
 			return nil, "", err
 		}
 	}
-	rec, err := store.GetServingAPNByIdentity(ctx, identity)
-	return rec, rxBindingIdentity, err
+	return nil, "", repository.ErrNotFound
 }
 
 func usableBinding(ctx context.Context, store rxBindingStore, rec *models.ServingAPN, identity string) bool {
-	return rec.PCRFSessionID != nil && rec.ServingPGWPeer != nil && belongsToIdentity(ctx, store, rec, identity)
+	return rec.PCRFSessionID != nil && *rec.PCRFSessionID != "" &&
+		rec.ServingPGWPeer != nil && *rec.ServingPGWPeer != "" &&
+		belongsToIdentity(ctx, store, rec, identity)
 }
 
 // belongsToIdentity guards against a stale serving_apn row for a reused UE

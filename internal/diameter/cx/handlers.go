@@ -3,6 +3,7 @@ package cx
 import (
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/fiorix/go-diameter/v4/diam"
@@ -28,9 +29,15 @@ type Handlers struct {
 	mcc         string
 	mnc         string
 	peers       PeerLookup
-	scscfPool   []string      // S-CSCF URIs for first-registration assignment
+	scscfPool   []string      // S-CSCF URIs to steer users to (Server-Capabilities, TS 29.228 §6.7)
 	scscfRR     atomic.Uint64 // round-robin counter for pool selection
-	pub         geored.TypedPublisher
+
+	async    func(func())  // runs background RTR/PPR work; tests run it inline
+	restorer PCSCFRestorer // S6a side of HSS-based P-CSCF restoration; nil: unsupported
+
+	pendingMu sync.Mutex
+	pending   map[txKey]chan *diam.Message // HSS-initiated requests awaiting an answer
+	pub       geored.TypedPublisher
 }
 
 // encodePLMN encodes MCC/MNC strings into the 3-byte BCD PLMN format used by 3GPP.
@@ -109,14 +116,38 @@ func buildCxAnswer(req *diam.Message, sessionID datatype.UTF8String, originHost,
 	return ans
 }
 
-// pickSCSCF returns the next S-CSCF URI from the pool using round-robin,
-// or "" if the pool is empty.
-func (h *Handlers) pickSCSCF() string {
-	if len(h.scscfPool) == 0 {
-		return ""
+// unableToComply builds a Cx answer with Result-Code DIAMETER_UNABLE_TO_COMPLY
+// (5012). It is a base protocol code (RFC 6733 §7.1.5), so it goes in
+// Result-Code: TS 29.229 §6.2 puts only its own codes in Experimental-Result,
+// where 5012 is DIAMETER_ERROR_SERVING_NODE_FEATURE_UNSUPPORTED (§6.2.2.12).
+func (h *Handlers) unableToComply(req *diam.Message, sessionID datatype.UTF8String) *diam.Message {
+	ans := buildCxAnswer(req, sessionID, h.originHost, h.originRealm)
+	ans.NewAVP(avp.ResultCode, avp.Mbit, 0, datatype.Unsigned32(diam.UnableToComply))
+	return ans
+}
+
+// serverCapabilities builds the Server-Capabilities AVP sent when the I-CSCF
+// selects an S-CSCF (UAR first registration, TS 29.228 §6.1.1.1 step 6; LIR
+// DIAMETER_UNREGISTERED_SERVICE, §6.1.4.1 step 3, which "shall send the same
+// server capability set").
+//
+// With scscf_pool configured, the user is steered to those S-CSCFs: TS 29.228
+// §6.7, "the HSS shall include Server-Name AVPs in the Server-Capabilities
+// AVP and should not include Mandatory-Capability AVPs or Optional-Capability
+// AVPs" (TS 29.229 §6.3.4: *[Server-Name]). How to choose among them is left
+// to the operator; the list is rotated on each answer so that the first
+// entry, which I-CSCFs try first, is spread round-robin and the others are
+// backups. Without a pool the set is empty: any S-CSCF.
+func (h *Handlers) serverCapabilities() *diam.AVP {
+	var names []*diam.AVP
+	if n := len(h.scscfPool); n > 0 {
+		start := (h.scscfRR.Add(1) - 1) % uint64(n)
+		for i := 0; i < n; i++ {
+			uri := h.scscfPool[(start+uint64(i))%uint64(n)]
+			names = append(names, diam.NewAVP(avpServerName, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.UTF8String(uri)))
+		}
 	}
-	idx := h.scscfRR.Add(1) - 1
-	return h.scscfPool[idx%uint64(len(h.scscfPool))]
+	return diam.NewAVP(avpServerCapabilities, avp.Mbit|avp.Vbit, Vendor3GPP, &diam.GroupedAVP{AVP: names})
 }
 
 func NewHandlers(cfg *config.Config, store repository.Repository, log *zap.Logger, peers PeerLookup) *Handlers {
@@ -130,6 +161,8 @@ func NewHandlers(cfg *config.Config, store repository.Repository, log *zap.Logge
 		peers:       peers,
 		scscfPool:   cfg.HSS.SCSCFPool,
 		pub:         geored.NoopTypedPublisher{},
+		pending:     make(map[txKey]chan *diam.Message),
+		async:       func(f func()) { go f() },
 	}
 }
 

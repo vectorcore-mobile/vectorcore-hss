@@ -115,12 +115,6 @@ func TestBindRxToGxSession(t *testing.T) {
 			wantSession: "smf;1790704676;51;app_gx", wantBinding: rxBindingUEIP},
 		{name: "unresolvable identity trusts UE IP", identity: "sip-local-part", framedIP: ip("10.46.0.26"),
 			wantSession: "smf;1790704676;51;app_gx", wantBinding: rxBindingUEIP},
-		{name: "no Framed-IP falls back to identity", identity: "246990200000011",
-			wantSession: "smf;1790704676;50;app_gx", wantBinding: rxBindingIdentity},
-		{name: "unknown UE IP falls back to identity", identity: "246990200000011", framedIP: ip("10.46.9.9"),
-			wantSession: "smf;1790704676;50;app_gx", wantBinding: rxBindingIdentity},
-		{name: "UE IP owned by another subscriber is not used", identity: "246990200000011", framedIP: ip("10.46.0.27"),
-			wantSession: "smf;1790704676;50;app_gx", wantBinding: rxBindingIdentity},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -138,10 +132,31 @@ func TestBindRxToGxSession(t *testing.T) {
 	}
 }
 
-func TestBindRxToGxSessionUnknownSubscriber(t *testing.T) {
-	_, _, err := bindRxToGxSession(context.Background(), newCaptureBindingStore(), "001010000000001", nil, nil)
-	if err != repository.ErrNotFound {
-		t.Fatalf("err got %v, want ErrNotFound", err)
+// TS 29.213 §5.2: binding compares the UE IP address; the identity only
+// assists. Without a usable UE IP match binding fails (ErrNotFound), even
+// when the subscriber has Gx sessions.
+func TestBindRxToGxSessionFails(t *testing.T) {
+	ip := func(s string) []byte { return net.ParseIP(s).To4() }
+	noPeer := newCaptureBindingStore()
+	noPeer.serving[1].ServingPGWPeer = nil
+	tests := []struct {
+		name     string
+		store    *bindingStore
+		identity string
+		framedIP []byte
+	}{
+		{"no Framed-IP-Address or Framed-Ipv6-Prefix", newCaptureBindingStore(), "246990200000011", nil},
+		{"unknown UE IP", newCaptureBindingStore(), "246990200000011", ip("10.46.9.9")},
+		{"UE IP owned by another subscriber", newCaptureBindingStore(), "246990200000011", ip("10.46.0.27")},
+		{"unknown subscriber, no UE IP", newCaptureBindingStore(), "001010000000001", nil},
+		{"Gx session without PCEF peer", noPeer, "246990200000011", ip("10.46.0.26")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, _, err := bindRxToGxSession(context.Background(), tt.store, tt.identity, tt.framedIP, nil); err != repository.ErrNotFound {
+				t.Fatalf("err got %v, want ErrNotFound", err)
+			}
+		})
 	}
 }
 
@@ -185,9 +200,8 @@ func TestBindRxToGxSessionIPv6(t *testing.T) {
 		t.Fatalf("dual AAR got session %v binding %q err %v, want IPv4 match first", rec.PCRFSessionID, binding, err)
 	}
 
-	// An address outside every stored /64 falls back to identity.
-	_, binding, err = bindRxToGxSession(ctx, store, "246990200000011", nil, framedIPv6Prefix("2001:db8:99::1", 128))
-	if err != nil || binding != rxBindingIdentity {
-		t.Fatalf("unknown IPv6 got binding %q err %v, want identity fallback", binding, err)
+	// An address outside every stored /64 does not bind.
+	if _, _, err = bindRxToGxSession(ctx, store, "246990200000011", nil, framedIPv6Prefix("2001:db8:99::1", 128)); err != repository.ErrNotFound {
+		t.Fatalf("unknown IPv6 got err %v, want ErrNotFound", err)
 	}
 }

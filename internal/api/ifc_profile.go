@@ -67,7 +67,8 @@ func (s *Server) getIFCProfile(ctx context.Context, input *IFCProfileIDInput) (*
 }
 
 func (s *Server) updateIFCProfile(ctx context.Context, input *IFCProfileUpdateInput) (*IFCProfileOutput, error) {
-	if err := s.db.WithContext(ctx).First(&models.IFCProfile{}, input.ID).Error; err != nil {
+	var existing models.IFCProfile
+	if err := s.db.WithContext(ctx).First(&existing, input.ID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, huma.Error404NotFound("not found", err)
 		}
@@ -80,6 +81,11 @@ func (s *Server) updateIFCProfile(ctx context.Context, input *IFCProfileUpdateIn
 	input.Body.IFCProfileID = input.ID
 	if err := s.db.WithContext(ctx).Save(input.Body).Error; err != nil {
 		return nil, huma.Error500InternalServerError("db error", err)
+	}
+	// The XML is the user profile the S-CSCF holds: push it (PPR,
+	// TS 29.228 §6.2.2) to every assigned subscriber using it.
+	if s.cx != nil && existing.XMLData != input.Body.XMLData {
+		s.cx.IFCProfileChanged(input.ID)
 	}
 	return s.getIFCProfile(ctx, &IFCProfileIDInput{ID: input.ID})
 }

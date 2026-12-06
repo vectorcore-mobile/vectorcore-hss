@@ -22,6 +22,9 @@ const (
 
 	FeatureListIDSMSInMME = uint32(2)
 	FeatureBitSMSInMME    = uint32(1 << 0)
+	// FeatureBitPCSCFRestoration: Feature-List-ID 2 bit 16, P-CSCF
+	// Restoration (TS 29.272 table 7.3.10/2).
+	FeatureBitPCSCFRestoration = uint32(1 << 16)
 
 	avpAlertReason               = uint32(1434)
 	avpMMENumberForMTSMS         = uint32(1645)

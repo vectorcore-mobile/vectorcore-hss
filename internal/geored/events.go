@@ -76,6 +76,8 @@ type PayloadServingMME struct {
 	CellID            *string    `json:"cell_id,omitempty"`
 	ECI               *string    `json:"eci,omitempty"`
 	LocationTimestamp *time.Time `json:"location_timestamp,omitempty"`
+	// MMEPCSCFRestoration, see models.Subscriber.
+	MMEPCSCFRestoration *bool `json:"mme_pcscf_restoration,omitempty"`
 }
 
 type PayloadServingSGSN struct {
@@ -102,6 +104,12 @@ type PayloadIMSSCSCF struct {
 	Realm     *string    `json:"realm"`
 	Peer      *string    `json:"peer"`
 	Timestamp *time.Time `json:"timestamp"`
+	// RegState is the Cx registration state (models.IMSRegState*). Absent
+	// from older peers: the receiver then leaves its stored state unchanged.
+	RegState *int `json:"reg_state,omitempty"`
+	// PrivateID is the Private Identity of the SAR that stored the S-CSCF
+	// name, written together with SCSCF.
+	PrivateID *string `json:"private_id,omitempty"`
 }
 
 type PayloadIMSPCSCF struct {
@@ -121,6 +129,8 @@ type PayloadGxSessionAdd struct {
 	PGWIP         *string    `json:"pgw_ip,omitempty"`
 	UEIP          *string    `json:"ue_ip,omitempty"`
 	Timestamp     *time.Time `json:"timestamp,omitempty"`
+	// PCEFRestoration, see models.ServingAPN.
+	PCEFRestoration *bool `json:"pcef_restoration,omitempty"`
 }
 
 // PayloadServingAAA sets the 3GPP AAA Server serving the subscriber; nil

@@ -19,7 +19,7 @@ func (h *Handlers) MAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	var mar MAR
 	if err := msg.Unmarshal(&mar); err != nil {
 		h.log.Error("cx: MAR unmarshal failed", zap.Error(err))
-		return avputil.ConstructFailureAnswer(msg, "", h.originHost, h.originRealm, diam.UnableToComply), err
+		return h.unableToComply(msg, ""), err
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -34,7 +34,7 @@ func (h *Handlers) MAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		return avputil.ConstructFailureAnswer(msg, mar.SessionID, h.originHost, h.originRealm, DiameterErrorUserUnknown), err
 	}
 	if err != nil {
-		return avputil.ConstructFailureAnswer(msg, mar.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
+		return h.unableToComply(msg, mar.SessionID), err
 	}
 
 	// Look up AUC record for auth material.
@@ -44,7 +44,7 @@ func (h *Handlers) MAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		return avputil.ConstructFailureAnswer(msg, mar.SessionID, h.originHost, h.originRealm, avputil.DiameterErrorUserUnknown), err
 	}
 	if err != nil {
-		return avputil.ConstructFailureAnswer(msg, mar.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
+		return h.unableToComply(msg, mar.SessionID), err
 	}
 
 	// Determine auth scheme.
@@ -71,13 +71,13 @@ func (h *Handlers) MAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	profile, err := crypto.LoadProfile(ctx, h.store, auc.AlgorithmProfileID)
 	if err != nil {
 		h.log.Error("cx: MAR profile load failed", zap.String("imsi", imsi), zap.Error(err))
-		return avputil.ConstructFailureAnswer(msg, mar.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
+		return h.unableToComply(msg, mar.SessionID), err
 	}
 
 	v, err := crypto.GenerateEAPAKAVector(auc, profile, h.store, ctx)
 	if err != nil {
 		h.log.Error("cx: MAR vector generation failed", zap.String("imsi", imsi), zap.Error(err))
-		return avputil.ConstructFailureAnswer(msg, mar.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
+		return h.unableToComply(msg, mar.SessionID), err
 	}
 
 	// SIP-Authenticate = RAND(16) || AUTN(16)

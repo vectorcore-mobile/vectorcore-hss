@@ -184,6 +184,10 @@ func (s *s6aTestStore) GetServingAPNBySession(_ context.Context, _ string) (*mod
 	return nil, repository.ErrNotFound
 }
 
+func (s *s6aTestStore) GetServingAPNByIMSIAndAPN(context.Context, string, string) (*models.ServingAPN, error) {
+	return nil, repository.ErrNotFound
+}
+
 func (s *s6aTestStore) GetServingAPNByIMSI(_ context.Context, _ string) (*models.ServingAPN, error) {
 	return nil, repository.ErrNotFound
 }

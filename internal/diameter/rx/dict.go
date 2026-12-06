@@ -40,6 +40,10 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
         <rule avp="Subscription-Id"                required="false"/>
         <rule avp="Supported-Features"             required="false"/>
         <rule avp="Rx-Request-Type"                required="false" max="1"/>
+        <rule avp="Auth-Session-State"             required="false" max="1"/>
+        <rule avp="Called-Station-Id"              required="false" max="1"/>
+        <rule avp="Framed-IP-Address"              required="false" max="1"/>
+        <rule avp="Framed-IPv6-Prefix"             required="false" max="1"/>
         <rule avp="Specific-Action"                required="false"/>
         <rule avp="Service-Info-Status"            required="false" max="1"/>
         <rule avp="Origin-State-Id"                required="false" max="1"/>
@@ -54,10 +58,32 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
         <rule avp="Origin-Host"                    required="true"  max="1"/>
         <rule avp="Origin-Realm"                   required="true"  max="1"/>
         <rule avp="Supported-Features"             required="false"/>
+        <rule avp="Auth-Session-State"             required="false" max="1"/>
         <rule avp="Origin-State-Id"                required="false" max="1"/>
         <rule avp="Error-Message"                  required="false" max="1"/>
         <rule avp="Failed-AVP"                     required="false"/>
         <rule avp="Proxy-Info"                     required="false"/>
+      </answer>
+    </command>
+
+    <command code="274" short="AS" name="Abort-Session">
+      <request>
+        <rule avp="Session-Id"                     required="true"  max="1"/>
+        <rule avp="Origin-Host"                    required="true"  max="1"/>
+        <rule avp="Origin-Realm"                   required="true"  max="1"/>
+        <rule avp="Destination-Realm"              required="true"  max="1"/>
+        <rule avp="Destination-Host"               required="true"  max="1"/>
+        <rule avp="Auth-Application-Id"            required="true"  max="1"/>
+        <rule avp="Abort-Cause"                    required="true"  max="1"/>
+        <rule avp="Origin-State-Id"                required="false" max="1"/>
+      </request>
+      <answer>
+        <rule avp="Session-Id"                     required="true"  max="1"/>
+        <rule avp="Origin-Host"                    required="true"  max="1"/>
+        <rule avp="Origin-Realm"                   required="true"  max="1"/>
+        <rule avp="Result-Code"                    required="false" max="1"/>
+        <rule avp="Experimental-Result"            required="false" max="1"/>
+        <rule avp="Origin-State-Id"                required="false" max="1"/>
       </answer>
     </command>
 
@@ -222,6 +248,21 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
         <item code="0" name="FINAL_SERVICE_INFORMATION"/>
         <item code="1" name="PRELIMINARY_SERVICE_INFORMATION"/>
       </data>
+    </avp>
+
+    <!-- TS 29.229 §6.3.29-31; Rx feature negotiation, TS 29.214 §5.4.1 -->
+    <avp name="Supported-Features" code="628" must="V" may="M" must-not="-" may-encrypt="N" vendor-id="10415">
+      <data type="Grouped">
+        <rule avp="Vendor-Id"       required="true" max="1"/>
+        <rule avp="Feature-List-ID" required="true" max="1"/>
+        <rule avp="Feature-List"    required="true" max="1"/>
+      </data>
+    </avp>
+    <avp name="Feature-List-ID" code="629" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+      <data type="Unsigned32"/>
+    </avp>
+    <avp name="Feature-List" code="630" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+      <data type="Unsigned32"/>
     </avp>
 
     <avp name="Rx-Request-Type" code="533" must="M,V" may="-" must-not="-" may-encrypt="Y" vendor-id="10415">

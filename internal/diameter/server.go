@@ -78,6 +78,9 @@ func tooBusyAnswer(msg *diam.Message, originHost, originRealm string) *diam.Mess
 // directly connected Diameter peers.
 func (s *Server) Peers() *PeerTracker { return s.pt }
 
+// CxHandlers returns the Cx handlers (HSS-initiated RTR/PPR).
+func (s *Server) CxHandlers() *cx.Handlers { return s.cxH }
+
 // S6aHandlers returns the S6a handler set, e.g. so the API layer can read
 // the recent auth failure ring buffer.
 func (s *Server) S6aHandlers() *s6a.Handlers { return s.s6a }
@@ -171,6 +174,7 @@ func NewServer(cfg *config.Config, store repository.Repository, log *zap.Logger)
 	s6aH := s6a.NewHandlers(cfg, store, log, ct)
 	s13H := s13.NewHandlers(cfg, store, log)
 	cxH := cx.NewHandlers(cfg, store, log, ct)
+	cxH.WithPCSCFRestorer(s6aH) // TS 23.380 §5.4.2.1 step 5
 	gxH := gx.NewHandlers(cfg, store, log, ct)
 	s6cH := s6c.NewHandlers(cfg, store, log, ct)
 	s6aH.WithOnRegister(s6cH.SendALSCForIMSI)
@@ -196,6 +200,9 @@ func NewServer(cfg *config.Config, store repository.Repository, log *zap.Logger)
 	s6aH.WithOnPGWIdentityChanged(swxH.SendPPRForIMSI)
 	s.swxH = swxH
 	rxH := rx.NewHandlers(cfg, store, log, ct)
+	gxH.OnSessionTerminated(rxH.GxSessionTerminated)
+	// Rx ASA: answer to a PCRF-initiated ASR (TS 29.214 §5.6.8).
+	machine.HandleIdx(diam.CommandIndex{AppID: rx.AppIDRx, Code: 274, Request: false}, diam.HandlerFunc(rxH.HandleAnswer))
 	slhH := slh.NewHandlers(cfg, store, log)
 	zhH := zh.NewHandlers(cfg, store, log)
 	// Admission control: bounds how many S6a and Gx handler executions may
@@ -276,6 +283,9 @@ func NewServer(cfg *config.Config, store repository.Repository, log *zap.Logger)
 		}
 		return cxH.MAR(conn, msg)
 	}))
+	// Cx RTA/PPA: answers to HSS-initiated RTR/PPR (TS 29.229 §6.1.10, §6.1.12).
+	machine.HandleIdx(diam.CommandIndex{AppID: cx.AppIDCx, Code: 304, Request: false}, diam.HandlerFunc(cxH.HandleAnswer))
+	machine.HandleIdx(diam.CommandIndex{AppID: cx.AppIDCx, Code: 305, Request: false}, diam.HandlerFunc(cxH.HandleAnswer))
 	machine.HandleIdx(diam.CommandIndex{AppID: swx.AppIDSWx, Code: 304, Request: true}, diam.HandlerFunc(wrap("SWx-RTR", swxH.UnsupportedRequest)))
 	machine.HandleIdx(diam.CommandIndex{AppID: swx.AppIDSWx, Code: 304, Request: false}, diam.HandlerFunc(func(conn diam.Conn, msg *diam.Message) {
 		swxH.RTA(conn, msg)

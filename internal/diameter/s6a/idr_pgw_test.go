@@ -7,7 +7,6 @@ import (
 	"errors"
 	"net"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/fiorix/go-diameter/v4/diam"
@@ -38,23 +37,24 @@ func (p *idrPeers) GetConn(host string) (diam.Conn, bool) {
 }
 
 // The HSS only sends IDR, so its dictionary has no Insert-Subscriber-Data
-// command; the test adds a minimal one to decode what was sent.
-var loadIDRDictOnce sync.Once
-
+// command; the test adds a minimal one to decode what was sent. Handlers
+// built by newS6aTestHandlers replace dict.Default (basedict.Load), so the
+// command is added again whenever the current dictionary lacks it.
 func loadIDRDict(t *testing.T) {
 	t.Helper()
-	loadIDRDictOnce.Do(func() {
-		const x = `<?xml version="1.0" encoding="UTF-8"?>
+	if _, err := dict.Default.FindCommand(AppIDS6a, cmdIDR); err == nil {
+		return
+	}
+	const x = `<?xml version="1.0" encoding="UTF-8"?>
 <diameter><application id="16777251" type="auth" name="S6a IDR test">
   <command code="319" short="ID" name="Insert-Subscriber-Data">
     <request><rule avp="Session-Id" required="true" max="1"/></request>
     <answer><rule avp="Session-Id" required="true" max="1"/></answer>
   </command>
 </application></diameter>`
-		if err := dict.Default.Load(strings.NewReader(x)); err != nil {
-			t.Fatalf("load IDR test dict: %v", err)
-		}
-	})
+	if err := dict.Default.Load(strings.NewReader(x)); err != nil {
+		t.Fatalf("load IDR test dict: %v", err)
+	}
 }
 
 // sendIDR runs SendIDR against store and returns the decoded IDR, or nil

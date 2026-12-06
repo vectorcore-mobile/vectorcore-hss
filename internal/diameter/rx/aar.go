@@ -29,40 +29,59 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
+	// TS 29.214 §4.4.7: a P-CSCF restoration request keeps no Rx session.
+	if int(aar.RxRequestType) == RxRequestTypePCSCFRestoration {
+		return h.restoration(ctx, msg, &aar), nil
+	}
+
 	sessionID := string(aar.SessionID)
 	identity := extractSubscriberID(aar.SubscriptionIDs)
 
 	h.log.Debug("rx: AAR", zap.String("session", sessionID), zap.String("subscriber", identity),
 		zap.Int("media_components", len(aar.MediaComponents)))
 
-	// Bind to the Gx session owning the AAR's UE IP (TS 29.213 §4). The
-	// P-CSCF may send any Subscription-ID-Type (IMSI, E164, or SIP-URI) and
-	// the local part of a SIP URI may be either the IMSI or the MSISDN; the
-	// identity-only lookup is the fallback when no UE IP matches.
-	gxRec, binding, err := bindRxToGxSession(ctx, h.store, identity, []byte(aar.FramedIPAddress), avputil.FramedIPv6PrefixRaw(msg))
-	if err == repository.ErrNotFound {
-		h.log.Warn("rx: AAR no active Gx session for subscriber", zap.String("subscriber", identity))
-		// Return success anyway — voice call can still proceed without dedicated bearer.
-		return buildRxAnswer(msg, aar.SessionID, h.originHost, h.originRealm), nil
+	// An AAR on an existing Rx session modifies it (TS 29.214 §4.4.2) and
+	// keeps the binding made by the initial AAR. Session binding and its
+	// failure answer apply to the initial AAR (§4.4.1). An Rx session this
+	// PCRF does not hold (e.g. after a restart) is bound like an initial one.
+	// An aborted Rx session (its Gx session ended, TS 29.214 §4.4.6.1) has
+	// no binding left: the AAR is bound again like an initial one.
+	h.mu.Lock()
+	prev, modification := h.sessions[sessionID]
+	if modification && prev.aborted {
+		modification = false
 	}
-	if err != nil {
-		h.log.Error("rx: AAR Gx session lookup failed", zap.String("subscriber", identity), zap.Error(err))
-		return buildRxAnswer(msg, aar.SessionID, h.originHost, h.originRealm), nil
-	}
+	h.mu.Unlock()
 
-	if gxRec.PCRFSessionID == nil || gxRec.ServingPGWPeer == nil {
-		h.log.Warn("rx: AAR Gx session has no PCRF session or PGW peer", zap.String("subscriber", identity))
-		return buildRxAnswer(msg, aar.SessionID, h.originHost, h.originRealm), nil
-	}
-
-	h.log.Debug("rx: AAR bound to Gx session", zap.String("subscriber", identity),
-		zap.String("binding", binding), zap.String("gx_session", *gxRec.PCRFSessionID),
-		zap.String("apn", gxRec.APNName))
-
-	pgwPeer := *gxRec.ServingPGWPeer
-	pgwRealm := ""
-	if gxRec.ServingPGWRealm != nil {
-		pgwRealm = *gxRec.ServingPGWRealm
+	var gxSessionID, pgwPeer, pgwRealm string
+	if modification {
+		gxSessionID, pgwPeer, pgwRealm = prev.gxSessionID, prev.pgwPeer, prev.pgwRealm
+		h.log.Debug("rx: AAR modifies Rx session", zap.String("subscriber", identity),
+			zap.String("gx_session", gxSessionID))
+	} else {
+		gxRec, binding, err := bindRxToGxSession(ctx, h.store, identity, []byte(aar.FramedIPAddress), avputil.FramedIPv6PrefixRaw(msg))
+		if err == repository.ErrNotFound {
+			// TS 29.214 §4.4.1: "If the PCRF fails in executing session
+			// binding, the PCRF responds to the AF with an AA-Answer
+			// including the Experimental-Result-Code AVP set to the value
+			// IP-CAN_SESSION_NOT_AVAILABLE."
+			h.log.Warn("rx: AAR session binding failed: no IP-CAN session for the UE address",
+				zap.String("subscriber", identity), zap.String("session", sessionID))
+			return buildRxExperimentalAnswer(msg, aar.SessionID, h.originHost, h.originRealm, DiameterIPCANSessionNotAvailable), nil
+		}
+		if err != nil {
+			// A lookup error is not a binding failure: RFC 6733 §7.1.5
+			// DIAMETER_UNABLE_TO_COMPLY in Result-Code.
+			h.log.Error("rx: AAR Gx session lookup failed", zap.String("subscriber", identity), zap.Error(err))
+			return buildRxResultAnswer(msg, aar.SessionID, h.originHost, h.originRealm, diam.UnableToComply), nil
+		}
+		gxSessionID, pgwPeer = *gxRec.PCRFSessionID, *gxRec.ServingPGWPeer
+		if gxRec.ServingPGWRealm != nil {
+			pgwRealm = *gxRec.ServingPGWRealm
+		}
+		h.log.Debug("rx: AAR bound to Gx session", zap.String("subscriber", identity),
+			zap.String("binding", binding), zap.String("gx_session", gxSessionID),
+			zap.String("apn", gxRec.APNName))
 	}
 
 	// Build one bearer rule per qualifying media component, then install all
@@ -191,7 +210,7 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 			ruleNames = append(ruleNames, r.name)
 		}
 
-		if err := h.sendGxRAR(pgwPeer, pgwRealm, *gxRec.PCRFSessionID, ruleDefs); err != nil {
+		if err := h.sendGxRAR(pgwPeer, pgwRealm, gxSessionID, ruleDefs); err != nil {
 			h.log.Error("rx: AAR Gx RAR failed", zap.String("subscriber", identity), zap.Error(err))
 			ruleNames = nil
 		} else {
@@ -204,10 +223,12 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	h.mu.Lock()
 	h.sessions[sessionID] = &rxSession{
 		imsi:        identity,
-		gxSessionID: *gxRec.PCRFSessionID,
+		gxSessionID: gxSessionID,
 		pgwPeer:     pgwPeer,
 		pgwRealm:    pgwRealm,
 		ruleNames:   ruleNames,
+		afHost:      string(aar.OriginHost),
+		afRealm:     string(aar.OriginRealm),
 	}
 	h.mu.Unlock()
 
@@ -262,7 +283,11 @@ func (h *Handlers) STR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	}
 	h.mu.Unlock()
 
-	if ok && len(sess.ruleNames) > 0 {
+	// After an ASR the Gx session is gone (TS 29.213 §4.x IP-CAN session
+	// termination steps 11-12: STR/STA only); no rules to remove.
+	if ok && sess.aborted {
+		h.log.Debug("rx: STR after ASR", zap.String("session", sessionID))
+	} else if ok && len(sess.ruleNames) > 0 {
 		if err := h.sendGxRARRemove(sess.pgwPeer, sess.pgwRealm, sess.gxSessionID, sess.ruleNames); err != nil {
 			h.log.Error("rx: STR Gx RAR remove failed",
 				zap.String("session", sessionID), zap.Error(err))
