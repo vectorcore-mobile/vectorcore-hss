@@ -25,6 +25,10 @@ var ErrNoAnswer = errors.New("cx: no answer from the S-CSCF")
 type AnswerResult struct {
 	ResultCode             uint32
 	ExperimentalResultCode uint32
+	// EmergencyRegistered lists the Public-Identity of every
+	// Identity-with-Emergency-Registration in an RTA (TS 29.229 §6.3.57):
+	// identities the S-CSCF keeps because they are emergency registered.
+	EmergencyRegistered []string
 }
 
 // Success reports DIAMETER_SUCCESS (RFC 6733 §7.1.2).
@@ -113,6 +117,22 @@ func answerResult(ans *diam.Message) AnswerResult {
 					if v, ok := c.Data.(datatype.Unsigned32); ok {
 						r.ExperimentalResultCode = uint32(v)
 					}
+				}
+			}
+		}
+	}
+	for _, a := range ans.AVP {
+		if a.Code != avpIdentityWithEmergencyRegistration || a.VendorID != Vendor3GPP {
+			continue
+		}
+		g, ok := a.Data.(*diam.GroupedAVP)
+		if !ok {
+			continue
+		}
+		for _, c := range g.AVP {
+			if c.Code == avpPublicIdentity && c.VendorID == Vendor3GPP {
+				if v, ok := c.Data.(datatype.UTF8String); ok {
+					r.EmergencyRegistered = append(r.EmergencyRegistered, string(v))
 				}
 			}
 		}

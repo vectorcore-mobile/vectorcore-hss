@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -22,6 +23,7 @@ import (
 	"github.com/svinson1121/vectorcore-hss/internal/api"
 	"github.com/svinson1121/vectorcore-hss/internal/config"
 	"github.com/svinson1121/vectorcore-hss/internal/diameter"
+	"github.com/svinson1121/vectorcore-hss/internal/diameter/cx"
 	"github.com/svinson1121/vectorcore-hss/internal/fivegc"
 	"github.com/svinson1121/vectorcore-hss/internal/geored"
 	"github.com/svinson1121/vectorcore-hss/internal/gsup"
@@ -29,6 +31,7 @@ import (
 	"github.com/svinson1121/vectorcore-hss/internal/models"
 	"github.com/svinson1121/vectorcore-hss/internal/pcf"
 	"github.com/svinson1121/vectorcore-hss/internal/peertracker"
+	"github.com/svinson1121/vectorcore-hss/internal/repository"
 	pgstore "github.com/svinson1121/vectorcore-hss/internal/repository/postgres"
 	"github.com/svinson1121/vectorcore-hss/internal/taccache"
 	"github.com/svinson1121/vectorcore-hss/internal/udm"
@@ -40,6 +43,27 @@ import (
 type peerListAdapter struct{ pt *diameter.PeerTracker }
 type servicePeerListAdapter struct{ pt *peertracker.Tracker }
 type multiServicePeerListAdapter struct{ trackers []*peertracker.Tracker }
+
+// cxNotifierAdapter adapts cx.Handlers to the api.CxNotifier interface.
+type cxNotifierAdapter struct{ h *cx.Handlers }
+
+func (a cxNotifierAdapter) IMSSubscriberDeleted(sub models.IMSSubscriber) { a.h.SubscriberDeleted(sub) }
+func (a cxNotifierAdapter) IMSProfileChanged(msisdn string)               { a.h.ProfileChanged(msisdn) }
+func (a cxNotifierAdapter) IFCProfileChanged(id int)                      { a.h.IFCProfileChanged(id) }
+func (a cxNotifierAdapter) IMSDeregister(ctx context.Context, msisdn string, reason int) error {
+	err := a.h.Deregister(ctx, msisdn, reason)
+	switch {
+	case errors.Is(err, repository.ErrNotFound):
+		return api.ErrCxSubscriberUnknown
+	case errors.Is(err, cx.ErrNotAssigned):
+		return api.ErrCxNotAssigned
+	case errors.Is(err, cx.ErrNoAssignment):
+		return api.ErrCxNoAssignment
+	case errors.Is(err, cx.ErrNotUnregistered):
+		return api.ErrCxNotUnregistered
+	}
+	return err
+}
 
 // authFailureAdapter adapts s6a.Handlers to the api.AuthFailureLister interface.
 type authFailureAdapter struct{ srv *diameter.Server }
@@ -292,7 +316,7 @@ func main() {
 	}
 
 	if cfg.API.Enabled {
-		apiSrv := api.New(db, cfg.API, log).WithCLR(srv).WithIDR(srv).WithPPR(srv).WithCache(store).WithPeers(&peerListAdapter{srv.Peers()}).WithAuthFailures(&authFailureAdapter{srv})
+		apiSrv := api.New(db, cfg.API, log).WithCLR(srv).WithIDR(srv).WithPPR(srv).WithCx(cxNotifierAdapter{srv.CxHandlers()}).WithCache(store).WithPeers(&peerListAdapter{srv.Peers()}).WithAuthFailures(&authFailureAdapter{srv})
 		if gsupSrv != nil {
 			apiSrv.WithGSUPPeers(&servicePeerListAdapter{gsupSrv.Peers()})
 		}

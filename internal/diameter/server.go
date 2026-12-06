@@ -78,6 +78,9 @@ func tooBusyAnswer(msg *diam.Message, originHost, originRealm string) *diam.Mess
 // directly connected Diameter peers.
 func (s *Server) Peers() *PeerTracker { return s.pt }
 
+// CxHandlers returns the Cx handlers (HSS-initiated RTR/PPR).
+func (s *Server) CxHandlers() *cx.Handlers { return s.cxH }
+
 // S6aHandlers returns the S6a handler set, e.g. so the API layer can read
 // the recent auth failure ring buffer.
 func (s *Server) S6aHandlers() *s6a.Handlers { return s.s6a }

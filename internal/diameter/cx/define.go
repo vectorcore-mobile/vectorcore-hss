@@ -44,6 +44,7 @@ const (
 	avpServerName               = uint32(602)
 	avpServerCapabilities       = uint32(603)
 	avpOriginatingRequest       = uint32(633) // TS 29.229 §6.3.34
+	avpIdentityWithEmergencyRegistration = uint32(651) // TS 29.229 §6.3.57
 	avpMandatoryCapability      = uint32(604)
 	avpOptionalCapability       = uint32(605)
 	avpUserData                 = uint32(606)

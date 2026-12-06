@@ -132,6 +132,7 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
         <rule avp="Experimental-Result" required="false" max="1"/>
         <rule avp="Origin-Host" required="true" max="1"/>
         <rule avp="Origin-Realm" required="true" max="1"/>
+        <rule avp="Identity-with-Emergency-Registration" required="false"/>
       </answer>
     </command>
     <command code="305" short="PP" name="Push-Profile">
@@ -251,6 +252,12 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
     <avp name="Originating-Request" code="633" must="M,V" must-not="-" may-encrypt="N" vendor-id="10415">
       <data type="Enumerated">
         <item code="0" name="ORIGINATING"/>
+      </data>
+    </avp>
+    <avp name="Identity-with-Emergency-Registration" code="651" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+      <data type="Grouped">
+        <rule avp="User-Name" required="true" max="1"/>
+        <rule avp="Public-Identity" required="true" max="1"/>
       </data>
     </avp>
     <avp name="User-Authorization-Type" code="623" must="M,V" must-not="-" may-encrypt="N" vendor-id="10415">

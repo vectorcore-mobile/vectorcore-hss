@@ -51,3 +51,107 @@ func TestUpdateIMSSubscriberKeepsNetworkState(t *testing.T) {
 		t.Fatalf("registration state = %d, want registered", got.RegState())
 	}
 }
+
+type cxRecorder struct {
+	deleted  []string
+	profiles []string
+	ifcs     []int
+	dereg    []int
+	err      error
+}
+
+func (r *cxRecorder) IMSSubscriberDeleted(sub models.IMSSubscriber) {
+	r.deleted = append(r.deleted, sub.MSISDN)
+}
+func (r *cxRecorder) IMSProfileChanged(msisdn string) { r.profiles = append(r.profiles, msisdn) }
+func (r *cxRecorder) IFCProfileChanged(id int)        { r.ifcs = append(r.ifcs, id) }
+func (r *cxRecorder) IMSDeregister(_ context.Context, _ string, reason int) error {
+	r.dereg = append(r.dereg, reason)
+	return r.err
+}
+
+func assignedIMSSub(t *testing.T, s *Server) (models.IMSSubscriber, models.IFCProfile, models.IFCProfile) {
+	t.Helper()
+	p1 := models.IFCProfile{Name: "one", XMLData: "<a/>"}
+	p2 := models.IFCProfile{Name: "two", XMLData: "<b/>"}
+	mustCreate(t, s.db, &p1)
+	mustCreate(t, s.db, &p2)
+	sub := models.IMSSubscriber{MSISDN: "16752012832", IMSI: sptr("311435000070570"), IFCProfileID: &p1.IFCProfileID,
+		SCSCF: sptr("sip:scscf.example.net:6060"), SCSCFRegState: iptr(models.IMSRegStateRegistered)}
+	mustCreate(t, s.db, &sub)
+	return sub, p1, p2
+}
+
+// TS 29.228 §6.2.2: a changed user profile is pushed; the IMSI is never
+// changed through PPR.
+func TestUpdateIMSSubscriberPPRTriggers(t *testing.T) {
+	s := newTestServer(t)
+	cx := &cxRecorder{}
+	s.WithCx(cx)
+	sub, p1, p2 := assignedIMSSub(t, s)
+	upd := func(b models.IMSSubscriber) {
+		t.Helper()
+		if _, err := s.updateIMSSubscriber(context.Background(), &IMSSubscriberUpdateInput{ID: sub.IMSSubscriberID, Body: &b}); err != nil {
+			t.Fatalf("update: %v", err)
+		}
+	}
+	upd(models.IMSSubscriber{MSISDN: "16752012832", IMSI: sptr("311435000070570"), IFCProfileID: &p1.IFCProfileID})
+	if len(cx.profiles) != 0 {
+		t.Fatal("PPR for an unchanged profile")
+	}
+	upd(models.IMSSubscriber{MSISDN: "16752012832", IMSI: sptr("311435000070570"), IFCProfileID: &p2.IFCProfileID})
+	if len(cx.profiles) != 1 {
+		t.Fatal("no PPR after the iFC profile changed")
+	}
+	upd(models.IMSSubscriber{MSISDN: "16752012832", IMSI: sptr("311435000070999"), IFCProfileID: &p1.IFCProfileID})
+	if len(cx.profiles) != 1 {
+		t.Fatal("PPR sent with a changed IMSI")
+	}
+}
+
+func TestDeleteIMSSubscriberSendsRTR(t *testing.T) {
+	s := newTestServer(t)
+	cx := &cxRecorder{}
+	s.WithCx(cx)
+	sub, _, _ := assignedIMSSub(t, s)
+	if _, err := s.deleteIMSSubscriber(context.Background(), &IMSSubscriberIDInput{ID: sub.IMSSubscriberID}); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if len(cx.deleted) != 1 || cx.deleted[0] != sub.MSISDN {
+		t.Fatalf("RTR notifications = %v", cx.deleted)
+	}
+}
+
+func TestUpdateIFCProfilePushesProfile(t *testing.T) {
+	s := newTestServer(t)
+	cx := &cxRecorder{}
+	s.WithCx(cx)
+	_, p1, _ := assignedIMSSub(t, s)
+	body := p1
+	body.XMLData = "<c/>"
+	if _, err := s.updateIFCProfile(context.Background(), &IFCProfileUpdateInput{ID: p1.IFCProfileID, Body: &body}); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if len(cx.ifcs) != 1 || cx.ifcs[0] != p1.IFCProfileID {
+		t.Fatalf("PPR notifications = %v", cx.ifcs)
+	}
+}
+
+func TestDeregisterIMSSubscriberReasons(t *testing.T) {
+	s := newTestServer(t)
+	cx := &cxRecorder{}
+	s.WithCx(cx)
+	if _, err := s.deregisterIMSSubscriber(context.Background(), &IMSDeregisterInput{MSISDN: "16752012832"}); err != nil {
+		t.Fatalf("deregister: %v", err)
+	}
+	if _, err := s.deregisterIMSSubscriber(context.Background(), &IMSDeregisterInput{MSISDN: "16752012832", Reason: "remove_scscf"}); err != nil {
+		t.Fatalf("deregister: %v", err)
+	}
+	if len(cx.dereg) != 2 || cx.dereg[0] != 2 || cx.dereg[1] != 3 {
+		t.Fatalf("reasons = %v, want [SERVER_CHANGE REMOVE_S-CSCF]", cx.dereg)
+	}
+	cx.err = ErrCxNotUnregistered
+	if _, err := s.deregisterIMSSubscriber(context.Background(), &IMSDeregisterInput{MSISDN: "16752012832", Reason: "remove_scscf"}); err == nil {
+		t.Fatal("refusal not reported")
+	}
+}

@@ -32,6 +32,8 @@ type Handlers struct {
 	scscfPool   []string      // S-CSCF URIs to steer users to (Server-Capabilities, TS 29.228 §6.7)
 	scscfRR     atomic.Uint64 // round-robin counter for pool selection
 
+	async func(func()) // runs background RTR/PPR work; tests run it inline
+
 	pendingMu sync.Mutex
 	pending   map[txKey]chan *diam.Message // HSS-initiated requests awaiting an answer
 	pub       geored.TypedPublisher
@@ -159,6 +161,7 @@ func NewHandlers(cfg *config.Config, store repository.Repository, log *zap.Logge
 		scscfPool:   cfg.HSS.SCSCFPool,
 		pub:         geored.NoopTypedPublisher{},
 		pending:     make(map[txKey]chan *diam.Message),
+		async:       func(f func()) { go f() },
 	}
 }
 
