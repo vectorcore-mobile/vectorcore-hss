@@ -9,6 +9,7 @@ const (
 	// Cx success Experimental-Result-Codes (3GPP TS 29.229 §6.2)
 	DiameterFirstRegistration      = uint32(2001)
 	DiameterSubsequentRegistration = uint32(2002)
+	DiameterUnregisteredService    = uint32(2003) // TS 29.229 §6.2.1.3
 
 	// Cx error result codes (3GPP TS 29.229)
 	DiameterErrorUserUnknown           = uint32(5001)
@@ -37,6 +38,7 @@ const (
 	avpVisitedNetworkIdentifier = uint32(600)
 	avpServerName               = uint32(602)
 	avpServerCapabilities       = uint32(603)
+	avpOriginatingRequest       = uint32(633) // TS 29.229 §6.3.34
 	avpMandatoryCapability      = uint32(604)
 	avpOptionalCapability       = uint32(605)
 	avpUserData                 = uint32(606)

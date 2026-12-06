@@ -74,6 +74,7 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
         <rule avp="Origin-Realm" required="true" max="1"/>
         <rule avp="Destination-Realm" required="true" max="1"/>
         <rule avp="Public-Identity" required="true" max="1"/>
+        <rule avp="Originating-Request" required="false" max="1"/>
       </request>
       <answer>
         <rule avp="Session-Id" required="true" max="1"/>
@@ -241,6 +242,11 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
     </avp>
     <avp name="Integrity-Key" code="626" must="M,V" must-not="-" may-encrypt="N" vendor-id="10415">
       <data type="OctetString"/>
+    </avp>
+    <avp name="Originating-Request" code="633" must="M,V" must-not="-" may-encrypt="N" vendor-id="10415">
+      <data type="Enumerated">
+        <item code="0" name="ORIGINATING"/>
+      </data>
     </avp>
     <avp name="User-Authorization-Type" code="623" must="M,V" must-not="-" may-encrypt="N" vendor-id="10415">
       <data type="Enumerated">
