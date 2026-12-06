@@ -86,8 +86,8 @@ func (h *Handlers) LIR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	if unregService {
 		// "The Server-Capabilities AVP may be present. The HSS shall send the
 		// same server capability set that is sent in the user registration
-		// status response during the registration." UAR sends an empty set.
-		ans.NewAVP(avpServerCapabilities, avp.Mbit|avp.Vbit, Vendor3GPP, &diam.GroupedAVP{AVP: []*diam.AVP{}})
+		// status response during the registration."
+		ans.AddAVP(h.serverCapabilities())
 		code = DiameterUnregisteredService
 	}
 	ans.NewAVP(avp.ExperimentalResult, avp.Mbit, 0, &diam.GroupedAVP{AVP: []*diam.AVP{

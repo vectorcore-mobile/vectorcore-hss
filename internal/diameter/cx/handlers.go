@@ -28,7 +28,7 @@ type Handlers struct {
 	mcc         string
 	mnc         string
 	peers       PeerLookup
-	scscfPool   []string      // S-CSCF URIs for first-registration assignment
+	scscfPool   []string      // S-CSCF URIs to steer users to (Server-Capabilities, TS 29.228 §6.7)
 	scscfRR     atomic.Uint64 // round-robin counter for pool selection
 	pub         geored.TypedPublisher
 }
@@ -119,14 +119,28 @@ func (h *Handlers) unableToComply(req *diam.Message, sessionID datatype.UTF8Stri
 	return ans
 }
 
-// pickSCSCF returns the next S-CSCF URI from the pool using round-robin,
-// or "" if the pool is empty.
-func (h *Handlers) pickSCSCF() string {
-	if len(h.scscfPool) == 0 {
-		return ""
+// serverCapabilities builds the Server-Capabilities AVP sent when the I-CSCF
+// selects an S-CSCF (UAR first registration, TS 29.228 §6.1.1.1 step 6; LIR
+// DIAMETER_UNREGISTERED_SERVICE, §6.1.4.1 step 3, which "shall send the same
+// server capability set").
+//
+// With scscf_pool configured, the user is steered to those S-CSCFs: TS 29.228
+// §6.7, "the HSS shall include Server-Name AVPs in the Server-Capabilities
+// AVP and should not include Mandatory-Capability AVPs or Optional-Capability
+// AVPs" (TS 29.229 §6.3.4: *[Server-Name]). How to choose among them is left
+// to the operator; the list is rotated on each answer so that the first
+// entry, which I-CSCFs try first, is spread round-robin and the others are
+// backups. Without a pool the set is empty: any S-CSCF.
+func (h *Handlers) serverCapabilities() *diam.AVP {
+	var names []*diam.AVP
+	if n := len(h.scscfPool); n > 0 {
+		start := (h.scscfRR.Add(1) - 1) % uint64(n)
+		for i := 0; i < n; i++ {
+			uri := h.scscfPool[(start+uint64(i))%uint64(n)]
+			names = append(names, diam.NewAVP(avpServerName, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.UTF8String(uri)))
+		}
 	}
-	idx := h.scscfRR.Add(1) - 1
-	return h.scscfPool[idx%uint64(len(h.scscfPool))]
+	return diam.NewAVP(avpServerCapabilities, avp.Mbit|avp.Vbit, Vendor3GPP, &diam.GroupedAVP{AVP: names})
 }
 
 func NewHandlers(cfg *config.Config, store repository.Repository, log *zap.Logger, peers PeerLookup) *Handlers {

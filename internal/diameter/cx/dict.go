@@ -164,6 +164,7 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
       <data type="Grouped">
         <rule avp="Mandatory-Capability" required="false"/>
         <rule avp="Optional-Capability" required="false"/>
+        <rule avp="Server-Name" required="false"/>
       </data>
     </avp>
     <avp name="Mandatory-Capability" code="604" must="M,V" must-not="-" may-encrypt="N" vendor-id="10415">
