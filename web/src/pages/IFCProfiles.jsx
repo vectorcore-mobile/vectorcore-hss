@@ -123,7 +123,7 @@ const DEFAULT_IFC_TEMPLATE = `<!--VectorCore iFC Template. Variables: {imsi} {ms
             <Group>1</Group>
             <SIPHeader>
                 <Header>Recv-Info</Header>
-                <Content>"g.3gpp.ussd"</Content>
+                <Content>g.3gpp.ussd</Content>
             </SIPHeader>
         </SPT>
     </TriggerPoint>
