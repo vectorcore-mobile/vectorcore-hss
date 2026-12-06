@@ -47,15 +47,25 @@ func BuildCxUserData(sub *models.IMSSubscriber, ifc *models.IFCProfile, mcc, mnc
 		}
 	}
 
+	// TS 29.228 Annex E: IMSSubscription is PrivateID, ServiceProfile (1 to
+	// n), then Extension (tIMSSubscriptionExtension) holding the IMSI (tIMSI,
+	// TS 23.003 syntax). The S-CSCF puts it in Restoration-Info for
+	// PCRF-based P-CSCF restoration (TS 24.229 §5.4.3.3, TS 23.380 §5.5.2).
+	ext := ""
+	if imsi != "" {
+		ext = fmt.Sprintf("\n  <Extension>\n    <IMSI>%s</IMSI>\n  </Extension>", escapeXML(imsi))
+	}
+
 	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <IMSSubscription>
   <PrivateID>%s</PrivateID>
   <ServiceProfile>
     %s
-  </ServiceProfile>
+  </ServiceProfile>%s
 </IMSSubscription>`,
 		escapeXML(privateID),
 		ifcContent,
+		ext,
 	)
 }
 

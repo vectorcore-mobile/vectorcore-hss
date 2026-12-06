@@ -1,6 +1,7 @@
 package ims
 
 import (
+	"encoding/xml"
 	"strings"
 	"testing"
 
@@ -85,5 +86,39 @@ func TestBuildShUserDataIMSUserState(t *testing.T) {
 				t.Fatalf("Sh-Data missing %s: %s", tc.want, got)
 			}
 		})
+	}
+}
+
+// TS 29.228 Annex E, table E.2: IMSSubscription is PrivateID, ServiceProfile
+// (1 to n), Extension (0 to 1) holding the IMSI.
+func TestBuildCxUserDataIMSIExtension(t *testing.T) {
+	imsi := "311435000070570"
+	sub := &models.IMSSubscriber{MSISDN: "16752012832", IMSI: &imsi}
+	doc := BuildCxUserData(sub, &models.IFCProfile{XMLData: "<InitialFilterCriteria><Priority>1</Priority></InitialFilterCriteria>"}, "311", "435")
+
+	var x struct {
+		XMLName  xml.Name
+		Children []struct {
+			XMLName xml.Name
+			IMSI    string `xml:"IMSI"`
+		} `xml:",any"`
+	}
+	if err := xml.Unmarshal([]byte(doc), &x); err != nil {
+		t.Fatalf("user data does not parse: %v\n%s", err, doc)
+	}
+	var order []string
+	for _, c := range x.Children {
+		order = append(order, c.XMLName.Local)
+	}
+	if want := []string{"PrivateID", "ServiceProfile", "Extension"}; strings.Join(order, ",") != strings.Join(want, ",") {
+		t.Fatalf("IMSSubscription children = %v, want %v", order, want)
+	}
+	if got := x.Children[2].IMSI; got != imsi {
+		t.Fatalf("Extension/IMSI = %q, want %q", got, imsi)
+	}
+
+	noIMSI := BuildCxUserData(&models.IMSSubscriber{MSISDN: "16752012832"}, nil, "311", "435")
+	if strings.Contains(noIMSI, "<Extension>") {
+		t.Fatalf("Extension present without an IMSI:\n%s", noIMSI)
 	}
 }
