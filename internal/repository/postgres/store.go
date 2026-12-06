@@ -406,6 +406,9 @@ func (s *Store) UpdateIMSSCSCF(ctx context.Context, msisdn string, update *repos
 		"scscf_peer":      update.Peer,
 		"scscf_timestamp": update.Timestamp,
 	}
+	if update.RegState != nil {
+		updates["scscf_reg_state"] = *update.RegState
+	}
 	return s.db.WithContext(ctx).Model(&models.IMSSubscriber{}).Where("msisdn = ?", msisdn).Updates(updates).Error
 }
 

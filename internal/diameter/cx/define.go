@@ -16,7 +16,7 @@ const (
 	DiameterErrorIdentitiesNotMatch    = uint32(5002)
 	DiameterErrorRoamingNotAllowed     = uint32(5004)
 	DiameterErrorIdentityNotRegistered = uint32(5003)
-	DiameterErrorServerSelection       = uint32(5005)
+	DiameterErrorIdentityAlreadyRegistered = uint32(5005) // TS 29.229 §6.2.2.5
 	DiameterErrorAuthSchemeNotSupported = uint32(5013)
 
 	// User-Authorization-Type
@@ -31,7 +31,12 @@ const (
 	SATUnregisteredUser         = 3
 	SATTimeoutDeregistration    = 4
 	SATUserDeregistration       = 5
+	SATTimeoutDeregistrationStoreServerName = 6
+	SATUserDeregistrationStoreServerName    = 7
 	SATAdministrativeDeregistration = 8
+	SATAuthenticationFailure                = 9
+	SATAuthenticationTimeout                = 10
+	SATDeregistrationTooMuchData            = 11
 
 	// AVP codes
 	avpPublicIdentity           = uint32(601)

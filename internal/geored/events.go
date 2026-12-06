@@ -102,6 +102,9 @@ type PayloadIMSSCSCF struct {
 	Realm     *string    `json:"realm"`
 	Peer      *string    `json:"peer"`
 	Timestamp *time.Time `json:"timestamp"`
+	// RegState is the Cx registration state (models.IMSRegState*). Absent
+	// from older peers: the receiver then leaves its stored state unchanged.
+	RegState *int `json:"reg_state,omitempty"`
 }
 
 type PayloadIMSPCSCF struct {

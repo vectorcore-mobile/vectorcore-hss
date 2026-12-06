@@ -163,6 +163,13 @@ func (s *Server) updateIMSSubscriber(ctx context.Context, input *IMSSubscriberUp
 	input.Body.MSISDN = msisdn
 	input.Body.LastModified = time.Now().UTC().Format(time.RFC3339)
 	input.Body.IMSSubscriberID = input.ID
+	// Clearing the S-CSCF name also ends the Cx registration: the state
+	// goes with the name (TS 29.228 §6.1.2.1: Not Registered has no S-CSCF
+	// name stored).
+	if input.Body.SCSCF == nil || *input.Body.SCSCF == "" {
+		notRegistered := models.IMSRegStateNotRegistered
+		input.Body.SCSCFRegState = &notRegistered
+	}
 	if err := s.db.WithContext(ctx).Save(input.Body).Error; err != nil {
 		return nil, huma.Error500InternalServerError("db error", err)
 	}

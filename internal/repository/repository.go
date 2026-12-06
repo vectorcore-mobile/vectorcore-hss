@@ -196,6 +196,9 @@ type IMSSCSCFUpdate struct {
 	Realm     *string
 	Peer      *string
 	Timestamp *time.Time
+	// RegState is the Cx registration state (models.IMSRegState*); nil
+	// leaves the stored state unchanged.
+	RegState *int
 }
 
 type IMSPCSCFUpdate struct {

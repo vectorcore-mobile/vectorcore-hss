@@ -423,9 +423,42 @@ type IMSSubscriber struct {
 	SCSCFPeer          *string    `gorm:"column:scscf_peer;size:512"                         json:"scscf_peer,omitempty"`
 	SHTemplatePath     *string    `gorm:"column:sh_template_path;size:512"                   json:"sh_template_path,omitempty"`
 	LastModified       string     `gorm:"column:last_modified;size:100"                      json:"last_modified,omitempty"`
+
+	// SCSCFRegState is the Cx registration state of the subscriber's public
+	// identity (TS 29.228 §6.1.2.1): IMSRegState* values. nil on rows written
+	// before the column existed; see RegState.
+	SCSCFRegState *int `gorm:"column:scscf_reg_state" json:"scscf_reg_state,omitempty"`
 }
 
 func (IMSSubscriber) TableName() string { return "ims_subscriber" }
+
+// Cx registration states of a public identity (TS 29.228 §6.1.2.1, §6.1.1.1):
+//   - Not Registered: no S-CSCF name, or one stored only while authentication
+//     is pending;
+//   - Registered: registered by the UE through an S-CSCF;
+//   - Unregistered: "registered as a consequence of an originating or
+//     terminating request or there is an S-CSCF keeping the user profile
+//     stored" (SAR UNREGISTERED_USER, or a deregistration with
+//     *_STORE_SERVER_NAME).
+const (
+	IMSRegStateNotRegistered = 0
+	IMSRegStateRegistered    = 1
+	IMSRegStateUnregistered  = 2
+)
+
+// RegState returns the Cx registration state. A row without a stored state
+// (written before scscf_reg_state existed, or replicated from a GeoRed peer
+// that does not send it) keeps the earlier meaning: an S-CSCF name stored
+// means Registered.
+func (s *IMSSubscriber) RegState() int {
+	if s.SCSCFRegState != nil {
+		return *s.SCSCFRegState
+	}
+	if s.SCSCF != nil && *s.SCSCF != "" {
+		return IMSRegStateRegistered
+	}
+	return IMSRegStateNotRegistered
+}
 
 // ── IFC_PROFILE ───────────────────────────────────────────────────────────────
 

@@ -16,6 +16,21 @@ import (
 	"github.com/svinson1121/vectorcore-hss/internal/repository"
 )
 
+// setSCSCF stores the S-CSCF name (nil clears it) and the Cx registration
+// state, and replicates both to GeoRed peers.
+func (h *Handlers) setSCSCF(ctx context.Context, msisdn string, name *string, state int, now time.Time) error {
+	realm := ""
+	upd := &repository.IMSSCSCFUpdate{SCSCF: name, Timestamp: &now, RegState: &state}
+	if name != nil {
+		upd.Realm = &realm
+	}
+	if err := h.store.UpdateIMSSCSCF(ctx, msisdn, upd); err != nil {
+		return err
+	}
+	h.pub.PublishIMSSCSCF(geored.PayloadIMSSCSCF{MSISDN: msisdn, SCSCF: upd.SCSCF, Realm: upd.Realm, Timestamp: &now, RegState: &state})
+	return nil
+}
+
 func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error) {
 	var sar SAR
 	if err := msg.Unmarshal(&sar); err != nil {
@@ -46,28 +61,73 @@ func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	satType := int(sar.ServerAssignmentType)
 	now := time.Now()
 
+	// Registration state handling: TS 29.228 §6.1.2.1 step 5. Each
+	// subscriber record holds one Private Identity, so "registered with only
+	// one Private User Identity" always applies. IMS Restoration Procedures
+	// (S-CSCF reassignment pending flag, S-CSCF Restoration Information) are
+	// not supported.
+	stored := ""
+	if sub.SCSCF != nil {
+		stored = *sub.SCSCF
+	}
+	state := sub.RegState()
+	requesting := string(sar.ServerName)
+
 	switch satType {
 	case SATRegistration, SATReRegistration:
-		serverName := string(sar.ServerName)
-		realm := ""
-		if err := h.store.UpdateIMSSCSCF(ctx, sub.MSISDN, &repository.IMSSCSCFUpdate{
-			SCSCF:     &serverName,
-			Realm:     &realm,
-			Timestamp: &now,
-		}); err != nil {
+		if err := h.setSCSCF(ctx, sub.MSISDN, &requesting, models.IMSRegStateRegistered, now); err != nil {
 			return h.unableToComply(msg, sar.SessionID), err
 		}
-		h.pub.PublishIMSSCSCF(geored.PayloadIMSSCSCF{MSISDN: sub.MSISDN, SCSCF: &serverName, Realm: &realm, Timestamp: &now})
-	case SATUserDeregistration, SATAdministrativeDeregistration, SATTimeoutDeregistration:
-		if err := h.store.UpdateIMSSCSCF(ctx, sub.MSISDN, &repository.IMSSCSCFUpdate{
-			SCSCF:     nil,
-			Timestamp: &now,
-		}); err != nil {
-			return h.unableToComply(msg, sar.SessionID), err
-		}
-		h.pub.PublishIMSSCSCF(geored.PayloadIMSSCSCF{MSISDN: sub.MSISDN, SCSCF: nil, Timestamp: &now})
 	case SATUnregisteredUser:
-		// No SCSCF update — just return profile.
+		// "If there is already an S-CSCF assigned to the user and the
+		// requesting S-CSCF is not the same as the previously assigned
+		// S-CSCF, and IMS restoration procedures are not supported ... the
+		// HSS shall include the name of the previously assigned S-CSCF in
+		// the response message and the Experimental-Result-Code shall be set
+		// to DIAMETER_ERROR_IDENTITY_ALREADY_REGISTERED."
+		if stored != "" && stored != requesting {
+			h.log.Warn("cx: SAR UNREGISTERED_USER from another S-CSCF",
+				zap.String("user", identity), zap.String("assigned", stored), zap.String("requesting", requesting))
+			ans := buildCxAnswer(msg, sar.SessionID, h.originHost, h.originRealm)
+			ans.NewAVP(avpServerName, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.UTF8String(stored))
+			ans.NewAVP(avp.ExperimentalResult, avp.Mbit, 0, &diam.GroupedAVP{AVP: []*diam.AVP{
+				diam.NewAVP(avp.VendorID, avp.Mbit, 0, datatype.Unsigned32(Vendor3GPP)),
+				diam.NewAVP(avp.ExperimentalResultCode, avp.Mbit, 0, datatype.Unsigned32(DiameterErrorIdentityAlreadyRegistered)),
+			}})
+			return ans, nil
+		}
+		// "...the HSS shall store the S-CSCF name." Not Registered or
+		// Unregistered: "set or keep the registration state ... as
+		// unregistered". Registered with IMS restoration procedures not
+		// supported: "set the registration state ... as unregistered".
+		if err := h.setSCSCF(ctx, sub.MSISDN, &requesting, models.IMSRegStateUnregistered, now); err != nil {
+			return h.unableToComply(msg, sar.SessionID), err
+		}
+	case SATTimeoutDeregistration, SATUserDeregistration, SATDeregistrationTooMuchData, SATAdministrativeDeregistration:
+		// Registered (one Private Identity) or Unregistered: "set the
+		// registration state ... to Not Registered and clear the S-CSCF name".
+		if err := h.setSCSCF(ctx, sub.MSISDN, nil, models.IMSRegStateNotRegistered, now); err != nil {
+			return h.unableToComply(msg, sar.SessionID), err
+		}
+	case SATTimeoutDeregistrationStoreServerName, SATUserDeregistrationStoreServerName:
+		// "the HSS decides whether to keep the S-CSCF name ... stored or
+		// not". This HSS keeps it: DIAMETER_SUCCESS, and with one Private
+		// Identity registered "set the registration state ... to
+		// Unregistered".
+		if stored != "" {
+			if err := h.setSCSCF(ctx, sub.MSISDN, &stored, models.IMSRegStateUnregistered, now); err != nil {
+				return h.unableToComply(msg, sar.SessionID), err
+			}
+		}
+	case SATAuthenticationFailure, SATAuthenticationTimeout:
+		// "the HSS shall keep the registration state ... and only if the
+		// registration state ... is Not Registered, the HSS shall clear the
+		// S-CSCF name".
+		if state == models.IMSRegStateNotRegistered && stored != "" {
+			if err := h.setSCSCF(ctx, sub.MSISDN, nil, models.IMSRegStateNotRegistered, now); err != nil {
+				return h.unableToComply(msg, sar.SessionID), err
+			}
+		}
 	}
 
 	// Build user profile data.
