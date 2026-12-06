@@ -19,7 +19,7 @@ func (h *Handlers) LIR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	var lir LIR
 	if err := msg.Unmarshal(&lir); err != nil {
 		h.log.Error("cx: LIR unmarshal failed", zap.Error(err))
-		return avputil.ConstructFailureAnswer(msg, "", h.originHost, h.originRealm, diam.UnableToComply), err
+		return h.unableToComply(msg, ""), err
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -37,7 +37,7 @@ func (h *Handlers) LIR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		return avputil.ConstructFailureAnswer(msg, lir.SessionID, h.originHost, h.originRealm, DiameterErrorUserUnknown), nil
 	}
 	if err != nil {
-		return avputil.ConstructFailureAnswer(msg, lir.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
+		return h.unableToComply(msg, lir.SessionID), err
 	}
 
 	// A blank stored name (a leftover from a failed SAR) is not an S-CSCF
@@ -67,7 +67,7 @@ func (h *Handlers) LIR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		if sub.IFCProfileID != nil {
 			ifc, err = h.store.GetIFCProfileByID(ctx, *sub.IFCProfileID)
 			if err != nil && err != repository.ErrNotFound {
-				return avputil.ConstructBaseFailureAnswer(msg, lir.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
+				return h.unableToComply(msg, lir.SessionID), err
 			}
 		}
 		if ifc != nil {
@@ -76,7 +76,7 @@ func (h *Handlers) LIR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 				// "If the HSS cannot fulfil the received request ... it shall
 				// set Result-Code to DIAMETER_UNABLE_TO_COMPLY."
 				h.log.Error("cx: LIR cannot read the iFC profile", zap.String("identity", identity), zap.Error(err))
-				return avputil.ConstructBaseFailureAnswer(msg, lir.SessionID, h.originHost, h.originRealm, diam.UnableToComply), nil
+				return h.unableToComply(msg, lir.SessionID), nil
 			}
 		}
 	}

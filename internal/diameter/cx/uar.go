@@ -17,7 +17,7 @@ func (h *Handlers) UAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	var uar UAR
 	if err := msg.Unmarshal(&uar); err != nil {
 		h.log.Error("cx: UAR unmarshal failed", zap.Error(err))
-		return avputil.ConstructFailureAnswer(msg, "", h.originHost, h.originRealm, diam.UnableToComply), err
+		return h.unableToComply(msg, ""), err
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -41,7 +41,7 @@ func (h *Handlers) UAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		return avputil.ConstructFailureAnswer(msg, uar.SessionID, h.originHost, h.originRealm, DiameterErrorUserUnknown), err
 	}
 	if err != nil {
-		return avputil.ConstructFailureAnswer(msg, uar.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
+		return h.unableToComply(msg, uar.SessionID), err
 	}
 
 	// Treat empty string the same as nil — a leftover from a failed SAR.

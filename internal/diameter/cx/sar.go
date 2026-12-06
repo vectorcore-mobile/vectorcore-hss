@@ -20,7 +20,7 @@ func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	var sar SAR
 	if err := msg.Unmarshal(&sar); err != nil {
 		h.log.Error("cx: SAR unmarshal failed", zap.Error(err))
-		return avputil.ConstructFailureAnswer(msg, "", h.originHost, h.originRealm, diam.UnableToComply), err
+		return h.unableToComply(msg, ""), err
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -40,7 +40,7 @@ func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		return avputil.ConstructFailureAnswer(msg, sar.SessionID, h.originHost, h.originRealm, DiameterErrorUserUnknown), err
 	}
 	if err != nil {
-		return avputil.ConstructFailureAnswer(msg, sar.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
+		return h.unableToComply(msg, sar.SessionID), err
 	}
 
 	satType := int(sar.ServerAssignmentType)
@@ -55,7 +55,7 @@ func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 			Realm:     &realm,
 			Timestamp: &now,
 		}); err != nil {
-			return avputil.ConstructFailureAnswer(msg, sar.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
+			return h.unableToComply(msg, sar.SessionID), err
 		}
 		h.pub.PublishIMSSCSCF(geored.PayloadIMSSCSCF{MSISDN: sub.MSISDN, SCSCF: &serverName, Realm: &realm, Timestamp: &now})
 	case SATUserDeregistration, SATAdministrativeDeregistration, SATTimeoutDeregistration:
@@ -63,7 +63,7 @@ func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 			SCSCF:     nil,
 			Timestamp: &now,
 		}); err != nil {
-			return avputil.ConstructFailureAnswer(msg, sar.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
+			return h.unableToComply(msg, sar.SessionID), err
 		}
 		h.pub.PublishIMSSCSCF(geored.PayloadIMSSCSCF{MSISDN: sub.MSISDN, SCSCF: nil, Timestamp: &now})
 	case SATUnregisteredUser:

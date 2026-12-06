@@ -109,6 +109,16 @@ func buildCxAnswer(req *diam.Message, sessionID datatype.UTF8String, originHost,
 	return ans
 }
 
+// unableToComply builds a Cx answer with Result-Code DIAMETER_UNABLE_TO_COMPLY
+// (5012). It is a base protocol code (RFC 6733 §7.1.5), so it goes in
+// Result-Code: TS 29.229 §6.2 puts only its own codes in Experimental-Result,
+// where 5012 is DIAMETER_ERROR_SERVING_NODE_FEATURE_UNSUPPORTED (§6.2.2.12).
+func (h *Handlers) unableToComply(req *diam.Message, sessionID datatype.UTF8String) *diam.Message {
+	ans := buildCxAnswer(req, sessionID, h.originHost, h.originRealm)
+	ans.NewAVP(avp.ResultCode, avp.Mbit, 0, datatype.Unsigned32(diam.UnableToComply))
+	return ans
+}
+
 // pickSCSCF returns the next S-CSCF URI from the pool using round-robin,
 // or "" if the pool is empty.
 func (h *Handlers) pickSCSCF() string {

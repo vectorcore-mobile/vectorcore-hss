@@ -24,6 +24,7 @@ type cxStore struct {
 	repository.Repository
 	sub *models.IMSSubscriber
 	ifc *models.IFCProfile
+	err error // returned by the subscriber lookups when set
 }
 
 func (s *cxStore) GetIFCProfileByID(_ context.Context, id int) (*models.IFCProfile, error) {
@@ -34,6 +35,9 @@ func (s *cxStore) GetIFCProfileByID(_ context.Context, id int) (*models.IFCProfi
 }
 
 func (s *cxStore) GetIMSSubscriberByMSISDN(_ context.Context, msisdn string) (*models.IMSSubscriber, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
 	if s.sub != nil && s.sub.MSISDN == msisdn {
 		return s.sub, nil
 	}
@@ -41,6 +45,9 @@ func (s *cxStore) GetIMSSubscriberByMSISDN(_ context.Context, msisdn string) (*m
 }
 
 func (s *cxStore) GetIMSSubscriberByIMSI(_ context.Context, imsi string) (*models.IMSSubscriber, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
 	if s.sub != nil && s.sub.IMSI != nil && *s.sub.IMSI == imsi {
 		return s.sub, nil
 	}
