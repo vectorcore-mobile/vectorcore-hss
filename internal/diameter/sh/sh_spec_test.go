@@ -124,7 +124,9 @@ func TestUDR_InvalidMSISDNReturnsUserUnknownWithoutLookup(t *testing.T) {
 	}
 }
 
-func TestUDR_UnsupportedDataReferenceReturns5009(t *testing.T) {
+// TS 29.328 §6.1.1.1 step 1: a Data-Reference not in the AS Permissions
+// List gets DIAMETER_ERROR_USER_DATA_CANNOT_BE_READ (TS 29.329 §6.2.2.3).
+func TestUDR_UnsupportedDataReferenceCannotBeRead(t *testing.T) {
 	store := newShStore()
 	store.addIMSSubscriber(&models.IMSSubscriber{
 		MSISDN: "12345678901",
@@ -138,10 +140,22 @@ func TestUDR_UnsupportedDataReferenceReturns5009(t *testing.T) {
 		t.Fatalf("UDR returned error: %v", err)
 	}
 
-	requireExperimentalResultCode(t, ans, DiameterErrorNotSupportedUserData)
+	requireExperimentalResultCode(t, ans, DiameterErrorUserDataCannotBeRead)
 	if a := findAVPDirect(ans, avpUserData, Vendor3GPP); a != nil {
 		t.Fatal("unexpected User-Data AVP on unsupported Data-Reference")
 	}
+}
+
+// Step 1 comes before step 2: an unknown user asking for a Data-Reference
+// that cannot be read gets 5102, not DIAMETER_ERROR_USER_UNKNOWN.
+func TestUDR_DataReferenceCheckedBeforeUser(t *testing.T) {
+	h := newShTestHandlers(newShStore())
+	// 22 IPAddressSecureBindingInformation: defined, not served here.
+	ans, err := h.UDR(nil, buildUDRByPublicIdentity("tel:12345678901", 22))
+	if err != nil {
+		t.Fatalf("UDR returned error: %v", err)
+	}
+	requireExperimentalResultCode(t, ans, DiameterErrorUserDataCannotBeRead)
 }
 
 func TestSendPNRStoresPendingSessionUntilPNA(t *testing.T) {

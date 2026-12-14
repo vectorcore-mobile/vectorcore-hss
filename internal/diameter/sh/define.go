@@ -8,7 +8,9 @@ const (
 
 	DiameterErrorUserUnknown          = uint32(5001)
 	DiameterErrorUserDataNotAvailable = uint32(5007) // subscriber exists but requested data not stored
-	DiameterErrorNotSupportedUserData = uint32(5009) // Data-Reference value not supported by HSS
+	// DiameterErrorUserDataCannotBeRead: "The requested user data is not
+	// allowed to be read" (TS 29.329 §6.2.2.3).
+	DiameterErrorUserDataCannotBeRead = uint32(5102)
 
 	// Data-Reference values (3GPP TS 29.328 §6.3.2)
 	DataReferenceRepositoryData       = int32(0)

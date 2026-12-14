@@ -133,6 +133,17 @@ func (h *Handlers) UDR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		return avputil.ConstructBaseFailureAnswer(msg, "", h.originHost, h.originRealm, diam.UnableToComply), err
 	}
 
+	// TS 29.328 §6.1.1.1 step 1, before the user is looked up (step 2):
+	// "If one or more Data References in the request are not allowed to be
+	// read, Experimental-Result shall be set to
+	// DIAMETER_ERROR_USER_DATA_CANNOT_BE_READ". The AS Permissions List the
+	// HSS keeps (§6.2) allows Sh-Pull of the Data References it serves.
+	if ref, ok := unreadableDataReference(msg); !ok {
+		h.log.Warn("sh: UDR Data-Reference not allowed to be read (DIAMETER_ERROR_USER_DATA_CANNOT_BE_READ)",
+			zap.Int32("data_reference", ref), zap.String("origin_host", originHostOf(msg)))
+		return avputil.ConstructFailureAnswer(msg, udr.SessionID, h.originHost, h.originRealm, DiameterErrorUserDataCannotBeRead), nil
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -183,13 +194,6 @@ func (h *Handlers) UDR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		DataReferenceUserState,
 		DataReferenceMSISDN:
 		// IMS profile data — fall through to build the Sh User-Data XML.
-
-	default:
-		h.log.Warn("sh: UDR unrecognised Data-Reference",
-			zap.String("identity", identity),
-			zap.Int32("data_reference", dataRef),
-		)
-		return avputil.ConstructFailureAnswer(msg, udr.SessionID, h.originHost, h.originRealm, DiameterErrorNotSupportedUserData), nil
 	}
 
 	// IFC is only returned when explicitly requested (Data-Reference=13).
@@ -227,4 +231,42 @@ func (h *Handlers) decodeMSISDN(b []byte) (string, error) {
 		}
 	}
 	return tbcd.DecodeMSISDN(b)
+}
+
+// readableDataReferences are the Data References this HSS serves by
+// Sh-Pull: its AS Permissions List (TS 29.328 §6.2), the same for every AS.
+var readableDataReferences = map[int32]bool{
+	DataReferenceRepositoryData:        true,
+	DataReferenceIMSPublicIdentity:     true,
+	DataReferenceIMSUserState:          true,
+	DataReferenceSCSCFName:             true,
+	DataReferenceInitialFilterCriteria: true,
+	DataReferenceLocationInformation:   true,
+	DataReferenceUserState:             true,
+	DataReferenceMSISDN:                true,
+}
+
+// unreadableDataReference checks every Data-Reference AVP in the request
+// (more than one with Update-Eff-Enhance, TS 29.329 §6.1.1) and returns the
+// first one not allowed to be read, with false.
+func unreadableDataReference(msg *diam.Message) (int32, bool) {
+	for _, a := range msg.AVP {
+		if a.Code != avpDataReference || a.VendorID != Vendor3GPP {
+			continue
+		}
+		v, ok := a.Data.(datatype.Enumerated)
+		if !ok || !readableDataReferences[int32(v)] {
+			return int32(v), false
+		}
+	}
+	return 0, true
+}
+
+func originHostOf(msg *diam.Message) string {
+	if a, err := msg.FindAVP(avp.OriginHost, 0); err == nil && a != nil {
+		if v, ok := a.Data.(datatype.DiameterIdentity); ok {
+			return string(v)
+		}
+	}
+	return ""
 }
