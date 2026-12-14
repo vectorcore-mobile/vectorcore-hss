@@ -34,7 +34,7 @@ func (s *Server) startNRFRegistration() {
 		HeartBeatTimer: sbi.HeartbeatTimer,
 		PLMNList:       sbi.PLMNListFromConfig(s.cfg.MCC, s.cfg.MNC),
 		IPv4Addresses:  []string{ourIP},
-		AllowedNFTypes: []string{"AMF", "SMF", "AF", "UDM", "NRF"},
+		AllowedNFTypes: allowedNFTypes,
 		NFServices:     services,
 	}
 
@@ -42,6 +42,12 @@ func (s *Server) startNRFRegistration() {
 	registrar.Start()
 	go s.fetchJWKS(registrar.Client())
 }
+
+// allowedNFTypes is the NF profile's allowedNfTypes, TS 29.510 table
+// 6.1.6.2.2-1: "Type of the NFs allowed to access the NF instance". PCSCF
+// (NFType, table 6.1.6.3.3-1): "The P-CSCF acting as a NF service consumer"
+// of Npcf_PolicyAuthorization (TS 29.514 §4.2.2.27).
+var allowedNFTypes = []string{"AMF", "SMF", "AF", "PCSCF", "UDM", "NRF"}
 
 func (s *Server) fetchJWKS(client *sbi.Client) {
 	url := fmt.Sprintf("%s/nnrf-nfm/v1/nf-instances?nf-type=NRF", s.cfg.NRFAddress)

@@ -48,6 +48,7 @@ type appSessionContextReqData struct {
 	SuppFeat      string                     `json:"suppFeat"`
 	UeIpv4        string                     `json:"ueIpv4,omitempty"`
 	UeIpv6        string                     `json:"ueIpv6,omitempty"`
+	UeMac         string                     `json:"ueMac,omitempty"`
 }
 
 type appSessionContextRespData struct {
@@ -137,11 +138,13 @@ func (s *Server) handleAppSessionCreate(w http.ResponseWriter, r *http.Request) 
 	case strings.TrimSpace(req.SuppFeat) == "":
 		writeProblem(w, http.StatusBadRequest, "MANDATORY_IE_MISSING", "suppFeat")
 		return
-	case len(req.MedComponents) == 0:
-		writeProblem(w, http.StatusBadRequest, "MANDATORY_IE_MISSING", "medComponents")
-		return
-	case req.UeIpv4 == "" && req.UeIpv6 == "":
-		writeProblem(w, http.StatusBadRequest, "MANDATORY_IE_MISSING", "ueIpv4 or ueIpv6")
+	case req.UeIpv4 == "" && req.UeIpv6 == "" && req.UeMac == "":
+		// TS 29.514 §5.6.2.3 / OpenAPI AppSessionContextReqData: notifUri,
+		// suppFeat and oneOf ueIpv4, ueIpv6, ueMac are required;
+		// medComponents is optional ("O"). A UE known only by its MAC
+		// (Ethernet PDU session) fails session binding below: this PCF
+		// binds by IP address only.
+		writeProblem(w, http.StatusBadRequest, "MANDATORY_IE_MISSING", "ueIpv4, ueIpv6 or ueMac")
 		return
 	}
 
