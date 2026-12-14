@@ -22,7 +22,7 @@ func (h *Handlers) CCR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	var ccr CCR
 	if err := msg.Unmarshal(&ccr); err != nil {
 		h.log.Error("gx: CCR unmarshal failed", zap.Error(err))
-		return avputil.ConstructFailureAnswer(msg, "", h.originHost, h.originRealm, diam.UnableToComply), err
+		return unableToComply(msg, h.originHost, h.originRealm), err
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), h.timeout)
@@ -543,4 +543,28 @@ func ccrTypeName(t int) string {
 	default:
 		return "CCR-?"
 	}
+}
+
+// unableToComply answers a CCR that cannot be read with Result-Code
+// DIAMETER_UNABLE_TO_COMPLY (5012): a base code, "returned when a request is
+// rejected for unspecified reasons" (RFC 6733 §7.1.5), so in Result-Code; TS
+// 29.212 §5.5 puts only Gx values in Experimental-Result. The CCA grammar (TS
+// 29.212 §5.6.3) needs Auth-Application-Id, CC-Request-Type and
+// CC-Request-Number; the request's are echoed where present, with its
+// Session-Id (RFC 6733 §6.2: "If the Session-Id is present in the request,
+// it MUST be included in the answer").
+func unableToComply(req *diam.Message, originHost, originRealm string) *diam.Message {
+	var sessionID datatype.UTF8String
+	if a, err := req.FindAVP(avp.SessionID, 0); err == nil && a != nil {
+		sessionID, _ = a.Data.(datatype.UTF8String)
+	}
+	ans := buildGxAnswer(req, sessionID, originHost, originRealm)
+	if a, err := req.FindAVP(avpCCRequestType, 0); err == nil && a != nil {
+		ans.NewAVP(avpCCRequestType, avp.Mbit, 0, a.Data)
+	}
+	if a, err := req.FindAVP(avpCCRequestNumber, 0); err == nil && a != nil {
+		ans.NewAVP(avpCCRequestNumber, avp.Mbit, 0, a.Data)
+	}
+	ans.NewAVP(avp.ResultCode, avp.Mbit, 0, datatype.Unsigned32(diam.UnableToComply))
+	return ans
 }

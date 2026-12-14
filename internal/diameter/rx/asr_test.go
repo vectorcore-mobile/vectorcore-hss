@@ -100,6 +100,12 @@ func (at *asrTest) aar(t *testing.T, sid string, components ...*diam.AVP) {
 
 func (at *asrTest) str(t *testing.T, sid string) uint32 {
 	t.Helper()
+	rc, _ := at.strCodes(t, sid)
+	return rc
+}
+
+func (at *asrTest) strCodes(t *testing.T, sid string) (uint32, uint32) {
+	t.Helper()
 	m := diam.NewRequest(diam.SessionTermination, AppIDRx, dict.Default)
 	m.NewAVP(avp.SessionID, avp.Mbit, 0, datatype.UTF8String(sid))
 	m.NewAVP(avp.OriginHost, avp.Mbit, 0, datatype.DiameterIdentity(afHost))
@@ -111,8 +117,7 @@ func (at *asrTest) str(t *testing.T, sid string) uint32 {
 	if err != nil {
 		t.Fatalf("STR: %v", err)
 	}
-	rc, _ := answerCodes(t, ans)
-	return rc
+	return answerCodes(t, ans)
 }
 
 func (at *asrTest) has(sid string) bool {
@@ -233,10 +238,27 @@ func TestGraceTimerKeepsReestablishedSession(t *testing.T) {
 	}
 }
 
-// An STR for an Rx session the PCRF no longer holds is still answered.
+// PCRF-6: an STR for an Rx session the PCRF does not hold is answered with
+// DIAMETER_UNKNOWN_SESSION_ID (5002) in Result-Code (RFC 6733 §7.1.5, §8.4.2).
 func TestSTRForUnknownRxSessionAnswered(t *testing.T) {
 	at := newASRTest(t, diam.Success)
-	if rc := at.str(t, "pcscf;1;gone"); rc != diam.Success {
+	rc, er := at.strCodes(t, "pcscf;1;gone")
+	if rc != diam.UnknownSessionID || er != 0 {
+		t.Fatalf("STA Result-Code %d, Experimental-Result-Code %d; want Result-Code %d", rc, er, diam.UnknownSessionID)
+	}
+}
+
+// An STR for a held Rx session still succeeds and drops the session.
+func TestSTRForKnownRxSession(t *testing.T) {
+	at := newASRTest(t, diam.Success)
+	at.aar(t, "pcscf;1;call")
+	if rc := at.str(t, "pcscf;1;call"); rc != diam.Success {
 		t.Fatalf("STA Result-Code %d", rc)
+	}
+	if at.has("pcscf;1;call") {
+		t.Fatal("session kept after STR")
+	}
+	if rc := at.str(t, "pcscf;1;call"); rc != diam.UnknownSessionID {
+		t.Fatalf("second STA Result-Code %d, want %d", rc, diam.UnknownSessionID)
 	}
 }

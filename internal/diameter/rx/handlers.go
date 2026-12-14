@@ -98,3 +98,24 @@ func NewHandlers(cfg *config.Config, store repository.Repository, log *zap.Logge
 func (h *Handlers) applyTFTHandling(tft string) (string, bool) {
 	return gx.ApplyTFTHandling(tft, h.tftHandling)
 }
+
+// unableToComply answers a request that cannot be read with Result-Code
+// DIAMETER_UNABLE_TO_COMPLY (5012): a base code, "returned when a request is
+// rejected for unspecified reasons" (RFC 6733 §7.1.5), so in Result-Code; TS
+// 29.214 §5.5 puts only Rx values in Experimental-Result. The answer keeps
+// the AAA/STA grammar (TS 29.214 §5.6.2, §5.6.6) and echoes the request's
+// Session-Id (RFC 6733 §6.2: "If the Session-Id is present in the request,
+// it MUST be included in the answer").
+func unableToComply(req *diam.Message, originHost, originRealm string) *diam.Message {
+	return buildRxResultAnswer(req, requestSessionID(req), originHost, originRealm, diam.UnableToComply)
+}
+
+// requestSessionID returns the Session-Id of req, or "" when it has none.
+func requestSessionID(req *diam.Message) datatype.UTF8String {
+	if a, err := req.FindAVP(avp.SessionID, 0); err == nil && a != nil {
+		if v, ok := a.Data.(datatype.UTF8String); ok {
+			return v
+		}
+	}
+	return ""
+}

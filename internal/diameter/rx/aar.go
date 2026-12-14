@@ -23,7 +23,7 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	var aar AAR
 	if err := msg.Unmarshal(&aar); err != nil {
 		h.log.Error("rx: AAR unmarshal failed", zap.Error(err))
-		return avputil.ConstructFailureAnswer(msg, "", h.originHost, h.originRealm, diam.UnableToComply), err
+		return unableToComply(msg, h.originHost, h.originRealm), err
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -270,7 +270,7 @@ func (h *Handlers) STR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	var str STR
 	if err := msg.Unmarshal(&str); err != nil {
 		h.log.Error("rx: STR unmarshal failed", zap.Error(err))
-		return avputil.ConstructFailureAnswer(msg, "", h.originHost, h.originRealm, diam.UnableToComply), err
+		return unableToComply(msg, h.originHost, h.originRealm), err
 	}
 
 	sessionID := string(str.SessionID)
@@ -283,11 +283,23 @@ func (h *Handlers) STR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	}
 	h.mu.Unlock()
 
+	if !ok {
+		// No Rx session with this Session-Id. RFC 6733 §8.4.2: the STA's
+		// Result-Code "MAY contain an indication that an error occurred while
+		// servicing the STR"; §7.1.5 DIAMETER_UNKNOWN_SESSION_ID (5002), "The
+		// request contained an unknown Session-Id", a base code, so in
+		// Result-Code (TS 29.214 §5.5 puts only its own values in
+		// Experimental-Result). TS 29.214 §4.4.2 answers an AAR on an unknown
+		// Rx session the same way. There are no resources to free (§4.4.4).
+		h.log.Warn("rx: STR for an unknown Rx session", zap.String("session", sessionID))
+		return buildRxResultAnswer(msg, str.SessionID, h.originHost, h.originRealm, diam.UnknownSessionID), nil
+	}
+
 	// After an ASR the Gx session is gone (TS 29.213 §4.x IP-CAN session
 	// termination steps 11-12: STR/STA only); no rules to remove.
-	if ok && sess.aborted {
+	if sess.aborted {
 		h.log.Debug("rx: STR after ASR", zap.String("session", sessionID))
-	} else if ok && len(sess.ruleNames) > 0 {
+	} else if len(sess.ruleNames) > 0 {
 		if err := h.sendGxRARRemove(sess.pgwPeer, sess.pgwRealm, sess.gxSessionID, sess.ruleNames); err != nil {
 			h.log.Error("rx: STR Gx RAR remove failed",
 				zap.String("session", sessionID), zap.Error(err))
