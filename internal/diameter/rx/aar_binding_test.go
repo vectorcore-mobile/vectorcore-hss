@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/fiorix/go-diameter/v4/diam"
 	"github.com/fiorix/go-diameter/v4/diam/avp"
@@ -22,7 +23,9 @@ func (failingStore) GetServingAPNByUEIP(context.Context, string) (*models.Servin
 }
 
 func aarHandlers(store repository.Repository) *Handlers {
-	return &Handlers{store: store, log: zap.NewNop(), peers: &countingPeers{}, sessions: map[string]*rxSession{}}
+	return &Handlers{store: store, log: zap.NewNop(), peers: &countingPeers{}, sessions: map[string]*rxSession{},
+		pending: map[txKey]chan *diam.Message{}, async: func(f func()) { f() },
+		afterFunc: func(time.Duration, func()) {}, asaTimeout: 50 * time.Millisecond}
 }
 
 // answerCodes returns the AAA's Result-Code and Experimental-Result-Code.

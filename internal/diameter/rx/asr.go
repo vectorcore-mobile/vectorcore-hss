@@ -1,7 +1,6 @@
 package rx
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -105,35 +104,20 @@ func (h *Handlers) exchangeASR(sid, afHost, afRealm string) (uint32, error) {
 	// operator decision 2026-12-06.
 	msg.NewAVP(avpAbortCause, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Enumerated(AbortCauseBearerReleased))
 
-	key := txKey{msg.Header.HopByHopID, msg.Header.EndToEndID, sid}
-	ch := make(chan *diam.Message, 1)
-	h.pendingMu.Lock()
-	h.pending[key] = ch
-	h.pendingMu.Unlock()
-	defer func() {
-		h.pendingMu.Lock()
-		delete(h.pending, key)
-		h.pendingMu.Unlock()
-	}()
-	if _, err := msg.WriteTo(conn); err != nil {
-		return 0, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), h.asaTimeout)
-	defer cancel()
-	select {
-	case ans := <-ch:
-		if a, err := ans.FindAVP(avp.ResultCode, 0); err == nil && a != nil {
-			if v, ok := a.Data.(datatype.Unsigned32); ok {
-				return uint32(v), nil
-			}
-		}
-		return 0, fmt.Errorf("rx: ASA without Result-Code (RFC 6733 §8.5.2)")
-	case <-ctx.Done():
+	ans, err := h.exchange(conn, msg, sid)
+	if err != nil {
 		return 0, errNoASA
 	}
+	if a, err := ans.FindAVP(avp.ResultCode, 0); err == nil && a != nil {
+		if v, ok := a.Data.(datatype.Unsigned32); ok {
+			return uint32(v), nil
+		}
+	}
+	return 0, fmt.Errorf("rx: ASA without Result-Code (RFC 6733 §8.5.2)")
 }
 
-// HandleAnswer takes an Rx ASA and hands it to the ASR waiting for it.
+// HandleAnswer takes the answer to a PCRF-initiated request (an Rx ASA or
+// RAA, a Gx RAA) and hands it to the request waiting for it.
 func (h *Handlers) HandleAnswer(_ diam.Conn, msg *diam.Message) {
 	sid := ""
 	if a, err := msg.FindAVP(avp.SessionID, 0); err == nil && a != nil {
@@ -146,7 +130,9 @@ func (h *Handlers) HandleAnswer(_ diam.Conn, msg *diam.Message) {
 	ch, ok := h.pending[key]
 	h.pendingMu.Unlock()
 	if !ok {
-		h.log.Warn("rx: answer for no pending request", zap.Uint32("command_code", msg.Header.CommandCode), zap.String("session", sid))
+		// Gx RAAs to rule removals and P-CSCF restoration are not waited for.
+		h.log.Debug("rx: answer for no pending request", zap.Uint32("application", msg.Header.ApplicationID),
+			zap.Uint32("command_code", msg.Header.CommandCode), zap.String("session", sid), zap.Uint32("result", answerResult(msg)))
 		return
 	}
 	select {

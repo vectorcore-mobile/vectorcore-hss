@@ -185,7 +185,7 @@ func TestGxTerminationSendsASROnEveryBoundRxSession(t *testing.T) {
 func TestSTRAfterASRSendsNoGxRAR(t *testing.T) {
 	at := newASRTest(t, diam.Success)
 	at.aar(t, "pcscf;1;call", mediaComponent(1, uptr(MediaTypeAudio), mediaSub{fds: sipFlows}))
-	at.h.sessions["pcscf;1;call"].ruleNames = []string{"rx-1"} // as if the RAR had worked
+	at.h.sessions["pcscf;1;call"].components["rx-1"] = 1 // as if the RAR had worked
 	at.h.GxSessionTerminated(imsGx)
 	before := at.peers.pgwLookup
 	if rc := at.str(t, "pcscf;1;call"); rc != diam.Success {

@@ -201,8 +201,15 @@ func NewServer(cfg *config.Config, store repository.Repository, log *zap.Logger)
 	s.swxH = swxH
 	rxH := rx.NewHandlers(cfg, store, log, ct)
 	gxH.OnSessionTerminated(rxH.GxSessionTerminated)
+	// CCR-U Charging-Rule-Reports: Rx informs the AF (TS 29.214 §4.4.6.2).
+	gxH.OnRuleReport(rxH.GxRuleReport)
 	// Rx ASA: answer to a PCRF-initiated ASR (TS 29.214 §5.6.8).
 	machine.HandleIdx(diam.CommandIndex{AppID: rx.AppIDRx, Code: 274, Request: false}, diam.HandlerFunc(rxH.HandleAnswer))
+	// Rx RAA: answer to a PCRF-initiated RAR (TS 29.214 §5.6.4). Gx RAA:
+	// answer to the RAR that installs an AF session's rules, read for its
+	// Charging-Rule-Reports (TS 29.212 §4.5.12).
+	machine.HandleIdx(diam.CommandIndex{AppID: rx.AppIDRx, Code: 258, Request: false}, diam.HandlerFunc(rxH.HandleAnswer))
+	machine.HandleIdx(diam.CommandIndex{AppID: gx.AppIDGx, Code: 258, Request: false}, diam.HandlerFunc(rxH.HandleAnswer))
 	slhH := slh.NewHandlers(cfg, store, log)
 	zhH := zh.NewHandlers(cfg, store, log)
 	// Admission control: bounds how many S6a and Gx handler executions may
@@ -349,9 +356,8 @@ func NewServer(cfg *config.Config, store repository.Repository, log *zap.Logger)
 		}
 	})
 
-	// RAA — Re-Auth-Answer (cmd 258, answer flag clear) sent back by the PGW
-	// in response to our Gx RAR for dedicated bearer installation.
-	// We fire-and-forget the RAR so just log the result here.
+	// RAA — Re-Auth-Answer (cmd 258) of an application other than Rx and Gx
+	// (those are routed to the Rx handlers above): logged only.
 	machine.HandleFunc("RAA", func(conn diam.Conn, msg *diam.Message) {
 		log.Debug("diameter: RAA received", zap.String("peer", conn.RemoteAddr().String()))
 	})

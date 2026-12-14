@@ -1,6 +1,10 @@
 package rx
 
-import "github.com/fiorix/go-diameter/v4/diam/datatype"
+import (
+	"sort"
+
+	"github.com/fiorix/go-diameter/v4/diam/datatype"
+)
 
 const (
 	Vendor3GPP = uint32(10415)
@@ -87,6 +91,7 @@ type AAR struct {
 	CalledStationID datatype.UTF8String       `avp:"Called-Station-Id"`
 	MediaComponents []MediaComponentDescription `avp:"Media-Component-Description"`
 	RxRequestType   datatype.Enumerated       `avp:"Rx-Request-Type"`
+	SpecificActions []datatype.Enumerated     `avp:"Specific-Action"`
 }
 
 // STR is the parsed Session-Termination-Request from the P-CSCF.
@@ -133,7 +138,15 @@ type rxSession struct {
 	gxSessionID string // PCRFSessionID from serving_apn → used in Gx RAR
 	pgwPeer     string // ServingPGWPeer → connTracker key
 	pgwRealm    string // ServingPGWRealm
-	ruleNames   []string
+	// components maps each installed PCC rule to its Media-Component-Number
+	// (one rule per media component); allocated marks the rules whose
+	// resource allocation the PCEF confirmed (TS 29.212 §4.5.2).
+	components map[string]uint32
+	allocated  map[string]bool
+	// actions are the Specific-Actions of the initial AAR: "if the AF
+	// requested a notification of the corresponding event at the initial
+	// authorisation of the AF session" (TS 29.213 §4.3.1.x step 7).
+	actions map[uint32]bool
 	afHost      string // AAR Origin-Host: Destination-Host of an ASR
 	afRealm     string // AAR Origin-Realm: Destination-Realm of an ASR
 	aborted     bool   // the Gx session ended and an ASR was sent (TS 29.214 §4.4.6.1)
@@ -141,3 +154,13 @@ type rxSession struct {
 
 // Abort-Cause AVP code (TS 29.214 §5.3.1).
 const avpAbortCause = uint32(500)
+
+// ruleNames returns the PCC rules of the session, sorted.
+func (s *rxSession) ruleNames() []string {
+	out := make([]string, 0, len(s.components))
+	for n := range s.components {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
+}

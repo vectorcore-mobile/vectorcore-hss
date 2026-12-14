@@ -79,6 +79,18 @@ func (h *Handlers) CCR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		return ans, nil
 	}
 
+	// PCC rule reports: "the PCEF shall send the PCRF a new CCR command and
+	// include a Charging-Rule-Report AVP" for rules that failed or can no
+	// longer be enforced (TS 29.212 §4.5.12), and for a dedicated bearer that
+	// "could not be activated or has been terminated" with "CC-Request-Type
+	// AVP set to the value UPDATE_REQUEST" (§4.5.6); also successful resource
+	// allocation (§4.5.2). Rx informs the AF (TS 29.214 §4.4.6.2).
+	if reqType == CCRequestTypeUpdate && h.onRuleReport != nil {
+		if reports := RuleReports(msg); len(reports) > 0 {
+			h.onRuleReport(sessionID, reports)
+		}
+	}
+
 	// CCR-I or CCR-U: look up subscriber and APN, install policy.
 	imsi := extractIMSI(ccr.SubscriptionIDs)
 	apnName := stripAPNFQDN(string(ccr.CalledStationID))

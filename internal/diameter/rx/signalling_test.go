@@ -10,7 +10,6 @@ import (
 	"github.com/fiorix/go-diameter/v4/diam"
 	"github.com/fiorix/go-diameter/v4/diam/avp"
 	"github.com/fiorix/go-diameter/v4/diam/datatype"
-	"go.uber.org/zap"
 
 	"github.com/svinson1121/vectorcore-hss/internal/diameter/basedict"
 	"github.com/svinson1121/vectorcore-hss/internal/diameter/gx"
@@ -130,12 +129,8 @@ func buildAAR(t *testing.T, sessionID string, components ...*diam.AVP) *diam.Mes
 func runAAR(t *testing.T, m *diam.Message) (peers *countingPeers, resultCode uint32) {
 	t.Helper()
 	peers = &countingPeers{}
-	h := &Handlers{
-		store:    aarStore{b: newCaptureBindingStore()},
-		log:      zap.NewNop(),
-		peers:    peers,
-		sessions: map[string]*rxSession{},
-	}
+	h := aarHandlers(aarStore{b: newCaptureBindingStore()})
+	h.peers = peers
 	ans, err := h.AAR(nil, m)
 	if err != nil {
 		t.Fatalf("AAR: %v", err)
