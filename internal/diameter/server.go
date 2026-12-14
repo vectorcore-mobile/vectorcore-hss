@@ -2,6 +2,7 @@ package diameter
 
 import (
 	"context"
+	"errors"
 	"net"
 	"slices"
 	"strconv"
@@ -74,6 +75,18 @@ func tooBusyAnswer(msg *diam.Message, originHost, originRealm string) *diam.Mess
 	}
 	_ = msg.Unmarshal(&hdr)
 	return avputil.ConstructBaseFailureAnswer(msg, hdr.SessionID, originHost, originRealm, diam.TooBusy)
+}
+
+// writeAnswer sends ans; a panic while encoding it is returned as a
+// *avputil.PanicError.
+func writeAnswer(conn diam.Conn, ans *diam.Message) (err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			err = avputil.NewPanicError(v)
+		}
+	}()
+	_, err = ans.WriteTo(conn)
+	return err
 }
 
 // Peers returns the peer tracker so callers (e.g. the API layer) can list
@@ -233,17 +246,18 @@ func NewServer(cfg *config.Config, store repository.Repository, log *zap.Logger)
 
 	wrap := func(name string, fn func(diam.Conn, *diam.Message) (*diam.Message, error)) diam.HandlerFunc {
 		return func(conn diam.Conn, msg *diam.Message) {
-			// Track the peer by its OriginHost so CLR can find it later.
-			var hdr struct {
-				OriginHost datatype.DiameterIdentity `avp:"Origin-Host"`
-			}
-			if msg.Unmarshal(&hdr) == nil && hdr.OriginHost != "" {
-				ct.Set(string(hdr.OriginHost), conn)
-			}
-
 			start := time.Now()
-			log.Info("diameter: recv", zap.String("cmd", name), zap.String("transport", conn.RemoteAddr().Network()), zap.String("peer", conn.RemoteAddr().String()))
-			ans, err := fn(conn, msg)
+			ans, err := avputil.CallHandler(conn, msg, cfg.HSS.OriginHost, cfg.HSS.OriginRealm, func(conn diam.Conn, msg *diam.Message) (*diam.Message, error) {
+				// Track the peer by its OriginHost so CLR can find it later.
+				var hdr struct {
+					OriginHost datatype.DiameterIdentity `avp:"Origin-Host"`
+				}
+				if msg.Unmarshal(&hdr) == nil && hdr.OriginHost != "" {
+					ct.Set(string(hdr.OriginHost), conn)
+				}
+				log.Info("diameter: recv", zap.String("cmd", name), zap.String("transport", conn.RemoteAddr().Network()), zap.String("peer", conn.RemoteAddr().String()))
+				return fn(conn, msg)
+			})
 
 			result := "success"
 			if err != nil {
@@ -256,7 +270,14 @@ func NewServer(cfg *config.Config, store repository.Repository, log *zap.Logger)
 			if ans == nil {
 				return
 			}
-			if _, err := ans.WriteTo(conn); err != nil {
+			err = writeAnswer(conn, ans)
+			var pe *avputil.PanicError
+			if errors.As(err, &pe) {
+				// The answer could not be encoded, so nothing was sent yet.
+				log.Error("diameter: answer encoding failed", zap.String("cmd", name), zap.Error(err))
+				err = writeAnswer(conn, avputil.UnableToComplyAnswer(msg, cfg.HSS.OriginHost, cfg.HSS.OriginRealm))
+			}
+			if err != nil {
 				log.Error("diameter: write failed", zap.String("cmd", name), zap.Error(err))
 			}
 		}
@@ -536,7 +557,7 @@ func (s *Server) serveNetwork(network, addr string, dscp int) error {
 
 // handler returns the diam.Handler the listeners serve.
 func (s *Server) handler() diam.Handler {
-	return closeNotifyArmingHandler{s.sm}
+	return closeNotifyArmingHandler{StateMachine: s.sm, log: s.log}
 }
 
 // closeNotifyArmingHandler arms each connection's close notification from the
@@ -555,9 +576,22 @@ func (s *Server) handler() diam.Handler {
 // finds the ErrorReporter and read errors keep reaching the drain goroutine.
 type closeNotifyArmingHandler struct {
 	*sm.StateMachine
+	log *zap.Logger
 }
 
 func (h closeNotifyArmingHandler) ServeDIAM(conn diam.Conn, msg *diam.Message) {
+	// A panic while handling an answer (CLA, PNA, RAA, ...) costs only that
+	// answer, not the connection. Application requests are recovered in wrap,
+	// which answers them; a panic in the base protocol requests (CER, DWR,
+	// DPR) is left to go-diameter, which closes the connection.
+	if msg.Header.CommandFlags&diam.RequestFlag == 0 {
+		defer func() {
+			if v := recover(); v != nil {
+				h.log.Error("diameter: answer handler failed",
+					zap.Uint32("cmd", msg.Header.CommandCode), zap.Error(avputil.NewPanicError(v)))
+			}
+		}()
+	}
 	if cn, ok := conn.(diam.CloseNotifier); ok {
 		cn.CloseNotify()
 	}

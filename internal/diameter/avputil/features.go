@@ -151,7 +151,10 @@ func WithFeatures(conn diam.Conn, req *diam.Message, originHost, originRealm str
 	if UnsupportedFeatures(req, ours) {
 		return FeatureUnsupportedAnswer(req, originHost, originRealm, ours), nil
 	}
-	ans, err := f(conn, req)
+	// TS 29.229 §7.2: "An answer application message shall always indicate in
+	// the Supported-Features AVPs the complete set of features supported", so
+	// also the answer to a request whose handler panicked.
+	ans, err := CallHandler(conn, req, originHost, originRealm, f)
 	if ans != nil && !HasSupportedFeatures(ans) {
 		AddSupportedFeatures(ans, ours)
 	}
