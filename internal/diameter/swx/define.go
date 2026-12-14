@@ -43,9 +43,7 @@ const (
 	avpRATType                  = uint32(1032)
 
 	// Result codes
-	DiameterErrorUserUnknown              = uint32(5001)
-	DiameterErrorAuthSchemeNotSupported   = uint32(5421)
-	DiameterAuthenticationDataUnavailable = uint32(4181)
+	DiameterErrorUserUnknown = uint32(5001) // TS 29.273 §10.3.2
 )
 
 // SWx registration result codes (TS 29.229 §6.2.2, used per TS 29.273 §10.3).

@@ -250,7 +250,7 @@ func milenageResync(ki, opc, randB [16]byte, auts []byte, pc *profileConstants) 
 		return 0, err
 	}
 	if !hmac.Equal(macS[:], auts[6:14]) {
-		return 0, fmt.Errorf("milenage resync: MAC-S verification failed")
+		return 0, fmt.Errorf("milenage resync: %w", ErrResyncMACS)
 	}
 	return sqn, nil
 }

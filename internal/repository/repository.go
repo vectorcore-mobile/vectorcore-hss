@@ -205,9 +205,18 @@ type IMSSCSCFUpdate struct {
 	// RegState is the Cx registration state (models.IMSRegState*); nil
 	// leaves the stored state unchanged.
 	RegState *int
-	// PrivateID is the Private Identity of the SAR that stored the S-CSCF
-	// name; written with SCSCF (nil clears it).
+	// PrivateID is the Private Identity of the SAR or MAR that stored the
+	// S-CSCF name; written with SCSCF (nil clears it).
 	PrivateID *string
+	// AuthPending is the authentication pending flag (TS 29.228 §3); nil
+	// leaves the stored flag unchanged.
+	AuthPending *bool
+	// ReassignPending is the S-CSCF reassignment pending flag (TS 29.228
+	// §3); nil leaves it unchanged.
+	ReassignPending *bool
+	// RestorationInfo is the S-CSCF Restoration Information (encoded
+	// SCSCF-Restoration-Info AVP); nil leaves it unchanged, empty clears it.
+	RestorationInfo *[]byte
 }
 
 type IMSPCSCFUpdate struct {

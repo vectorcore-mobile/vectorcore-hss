@@ -29,6 +29,9 @@ type Handlers struct {
 	// onTerminated is told about every Gx session ended by CCR-T, so Rx
 	// can abort the AF sessions bound to it (TS 29.214 §4.4.6.1).
 	onTerminated func(gxSessionID string)
+	// onRuleReport is told about the Charging-Rule-Reports of each CCR-U,
+	// so Rx can inform the AF (TS 29.214 §4.4.6.2).
+	onRuleReport func(gxSessionID string, reports []RuleReport)
 }
 
 func NewHandlers(cfg *config.Config, store repository.Repository, log *zap.Logger, peers PeerLookup) *Handlers {
@@ -46,6 +49,13 @@ func NewHandlers(cfg *config.Config, store repository.Repository, log *zap.Logge
 		tftHandling: cfg.PCRF.TFTHandling,
 		timeout:     timeout,
 	}
+}
+
+// OnRuleReport registers f to be called with the Charging-Rule-Reports of
+// each CCR-U (TS 29.212 §4.5.6, §4.5.12). f must not block: the CCA waits.
+func (h *Handlers) OnRuleReport(f func(gxSessionID string, reports []RuleReport)) *Handlers {
+	h.onRuleReport = f
+	return h
 }
 
 // OnSessionTerminated registers f to be called with the Session-Id of each

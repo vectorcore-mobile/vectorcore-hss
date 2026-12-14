@@ -200,6 +200,13 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
       <data type="Grouped"/>
     </avp>
 
+    <!-- TS 29.214 §5.3.10, table 5.3.0.1: M,V -->
+    <avp name="Flows" code="510" must="M,V" may="-" must-not="-" may-encrypt="Y" vendor-id="10415">
+      <data type="Grouped">
+        <rule avp="Media-Component-Number" required="true" max="1"/>
+        <rule avp="Flow-Number" required="false"/>
+      </data>
+    </avp>
     <avp name="Media-Component-Number" code="518" must="M,V" may="-" must-not="-" may-encrypt="Y" vendor-id="10415">
       <data type="Unsigned32"/>
     </avp>

@@ -14,11 +14,11 @@ import (
 	"github.com/svinson1121/vectorcore-hss/internal/repository"
 )
 
-func (h *Handlers) AIR(conn diam.Conn, msg *diam.Message) (*diam.Message, error) {
+func (h *Handlers) air(conn diam.Conn, msg *diam.Message) (*diam.Message, error) {
 	var air AIR
 	if err := msg.Unmarshal(&air); err != nil {
 		h.log.Error("s6a: AIR unmarshal failed", zap.Error(err))
-		return avputil.ConstructFailureAnswer(msg, "", h.originHost, h.originRealm, diam.UnableToComply), err
+		return avputil.ConstructBaseFailureAnswer(msg, "", h.originHost, h.originRealm, diam.UnableToComply), err
 	}
 
 	imsi := air.UserName

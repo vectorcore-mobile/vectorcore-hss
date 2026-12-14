@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"time"
 
@@ -103,6 +104,7 @@ type EAPAKAVector struct {
 	AUTN []byte
 	CK   []byte // Confidentiality Key
 	IK   []byte // Integrity Key
+	SQN  int64  // the SQN the vector was generated with
 }
 
 // DeriveEAPAKAPrimeKeys derives CK' and IK' for EAP-AKA' per TS 33.402 Annex A.4.
@@ -190,8 +192,13 @@ func GenerateEAPAKAVector(auc *models.AUC, profile *models.AlgorithmProfile, sto
 	}
 
 	metrics.VectorGenerationDuration.WithLabelValues("eap_aka").Observe(time.Since(start).Seconds())
+	vec.SQN = before.SQN
 	return &vec, nil
 }
+
+// ErrResyncMACS is a re-synchronisation whose AUTS does not verify: MAC-S
+// differs (TS 33.102 §6.3.5 step 4).
+var ErrResyncMACS = errors.New("MAC-S verification failed")
 
 func ResyncSQNFull(auc *models.AUC, profile *models.AlgorithmProfile, resyncInfo []byte) (int64, error) {
 	if len(resyncInfo) != 30 {
@@ -226,7 +233,7 @@ func ResyncSQNFull(auc *models.AUC, profile *models.AlgorithmProfile, resyncInfo
 		return 0, err
 	}
 	if !hmac.Equal(macS[:], auts[6:14]) {
-		return 0, fmt.Errorf("milenage resync: MAC-S verification failed")
+		return 0, fmt.Errorf("milenage resync: %w", ErrResyncMACS)
 	}
 	return int64(sqn), nil
 }

@@ -132,13 +132,17 @@ func BuildSnapshot(ctx context.Context, store repository.Repository) (*Snapshot,
 			if s.SCSCF != nil {
 				ts := ptrTime(s.SCSCFTimestamp)
 				snap.IMSSCSCFs = append(snap.IMSSCSCFs, PayloadIMSSCSCF{
-					MSISDN:    s.MSISDN,
-					SCSCF:     s.SCSCF,
-					Realm:     s.SCSCFRealm,
-					Peer:      s.SCSCFPeer,
-					Timestamp: ts,
-					RegState:  s.SCSCFRegState,
-					PrivateID: s.SCSCFPrivateID,
+					MSISDN:      s.MSISDN,
+					SCSCF:       s.SCSCF,
+					Realm:       s.SCSCFRealm,
+					Peer:        s.SCSCFPeer,
+					Timestamp:   ts,
+					RegState:    s.SCSCFRegState,
+					PrivateID:   s.SCSCFPrivateID,
+					AuthPending: s.SCSCFAuthPending,
+
+					ReassignPending: s.SCSCFReassignPending,
+					RestorationInfo: restorationOf(s.SCSCFRestorationInfo),
 				})
 			}
 			if s.PCSCF != nil {
@@ -216,13 +220,26 @@ func applyServingMSC(ctx context.Context, store repository.Repository, p Payload
 
 func applyIMSSCSCF(ctx context.Context, store repository.Repository, p PayloadIMSSCSCF) {
 	_ = store.UpdateIMSSCSCF(ctx, p.MSISDN, &repository.IMSSCSCFUpdate{
-		SCSCF:     p.SCSCF,
-		Realm:     p.Realm,
-		Peer:      p.Peer,
-		Timestamp: p.Timestamp,
-		RegState:  p.RegState,
-		PrivateID: p.PrivateID,
+		SCSCF:       p.SCSCF,
+		Realm:       p.Realm,
+		Peer:        p.Peer,
+		Timestamp:   p.Timestamp,
+		RegState:    p.RegState,
+		PrivateID:   p.PrivateID,
+		AuthPending: p.AuthPending,
+
+		ReassignPending: p.ReassignPending,
+		RestorationInfo: p.RestorationInfo,
 	})
+}
+
+// restorationOf is the snapshot value of stored S-CSCF Restoration
+// Information: always set, so that a peer clears what this node does not hold.
+func restorationOf(b []byte) *[]byte {
+	if b == nil {
+		b = []byte{}
+	}
+	return &b
 }
 
 func applyGxSessionAdd(ctx context.Context, store repository.Repository, imsi, pcrfSessionID string, apnID *int, apnName *string, pgwIP *string, ueIP *string, pcefRestoration *bool) {

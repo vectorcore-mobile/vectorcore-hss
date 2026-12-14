@@ -29,6 +29,7 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
         <rule avp="Destination-Realm" required="true" max="1"/>
         <rule avp="User-Identity" required="true" max="1"/>
         <rule avp="Data-Reference" required="true"/>
+        <rule avp="Identity-Set" required="false"/>
       </request>
       <answer>
         <rule avp="Session-Id" required="true" max="1"/>
@@ -103,6 +104,16 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
         <item code="31" name="ExtendedPriority"/>
         <item code="32" name="CSRN"/>
         <item code="33" name="ReferenceLocationInformation"/>
+      </data>
+    </avp>
+    <!-- TS 29.329 §6.3.10 and table 6.3.1: Identity-Set, code 708,
+         Enumerated, V must, M must not. -->
+    <avp name="Identity-Set" code="708" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+      <data type="Enumerated">
+        <item code="0" name="ALL_IDENTITIES"/>
+        <item code="1" name="REGISTERED_IDENTITIES"/>
+        <item code="2" name="IMPLICIT_IDENTITIES"/>
+        <item code="3" name="ALIAS_IDENTITIES"/>
       </data>
     </avp>
   </application>

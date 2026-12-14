@@ -413,3 +413,39 @@ func TestN5FlowToPCC(t *testing.T) {
 		t.Error("sameDNN")
 	}
 }
+
+// TS 29.514 §5.6.2.3: medComponents is optional ("O"); the OpenAPI
+// AppSessionContextReqData requires notifUri, suppFeat and one of ueIpv4,
+// ueIpv6, ueMac. A session without media installs nothing.
+func TestN5CreateWithoutMediaComponents(t *testing.T) {
+	l := newN5Lab(t)
+	l.createSMPolicy(ueA, "ims", "/smf")
+	body := `{"ascReqData":{"notifUri":"` + l.afURL + `/af","suppFeat":"0","ueIpv4":"` + ueA + `","dnn":"ims"}}`
+	if code, _, raw := l.do(http.MethodPost, appSessionsPath, "application/json", body); code != http.StatusCreated {
+		t.Fatalf("got %d %s, want 201", code, raw)
+	}
+	expectNone(t, l.smf, "SMF")
+}
+
+// ueMac alone identifies the UE (OpenAPI oneOf). This PCF binds by IP only,
+// so media for such a UE fails session binding: TS 29.514 §4.2.2.2, 500
+// PDU_SESSION_NOT_AVAILABLE.
+func TestN5CreateWithUEMACOnly(t *testing.T) {
+	l := newN5Lab(t)
+	call := strings.Replace(l.fixture("mo_invite.json"), `"ueIpv4"`, `"ueMac":"02-00-00-00-00-01","x"`, 1)
+	code, _, raw := l.do(http.MethodPost, appSessionsPath, "application/json", call)
+	if code != http.StatusInternalServerError || !bytes.Contains(raw, []byte("PDU_SESSION_NOT_AVAILABLE")) {
+		t.Fatalf("got %d %s, want 500 PDU_SESSION_NOT_AVAILABLE", code, raw)
+	}
+}
+
+// TS 29.510 allowedNfTypes includes PCSCF, the consumer of TS 29.514
+// §4.2.2.27.
+func TestNRFProfileAllowsPCSCF(t *testing.T) {
+	for _, nf := range allowedNFTypes {
+		if nf == "PCSCF" {
+			return
+		}
+	}
+	t.Fatalf("allowedNfTypes %v without PCSCF", allowedNFTypes)
+}

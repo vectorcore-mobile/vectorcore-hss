@@ -29,7 +29,7 @@ func (h *Handlers) RDSMR(conn diam.Conn, msg *diam.Message) (*diam.Message, erro
 	var req RDR
 	if err := msg.Unmarshal(&req); err != nil {
 		h.log.Error("s6c: RSDS unmarshal failed", zap.Error(err))
-		return avputil.ConstructFailureAnswer(msg, "", h.originHost, h.originRealm, diam.UnableToComply), err
+		return avputil.ConstructBaseFailureAnswer(msg, "", h.originHost, h.originRealm, diam.UnableToComply), err
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -50,7 +50,7 @@ func (h *Handlers) RDSMR(conn diam.Conn, msg *diam.Message) (*diam.Message, erro
 		}
 		if err != nil {
 			h.log.Error("s6c: RSDS store error", zap.Error(err))
-			return avputil.ConstructFailureAnswer(msg, req.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
+			return avputil.ConstructBaseFailureAnswer(msg, req.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
 		}
 	} else if userIdentifierMSISDN != "" {
 		sub, err = h.store.GetSubscriberByMSISDN(ctx, userIdentifierMSISDN)
@@ -60,7 +60,7 @@ func (h *Handlers) RDSMR(conn diam.Conn, msg *diam.Message) (*diam.Message, erro
 		}
 		if err != nil {
 			h.log.Error("s6c: RSDS store error", zap.Error(err))
-			return avputil.ConstructFailureAnswer(msg, req.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
+			return avputil.ConstructBaseFailureAnswer(msg, req.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
 		}
 		imsi = sub.IMSI
 	} else if string(req.UserName) != "" {
@@ -72,7 +72,7 @@ func (h *Handlers) RDSMR(conn diam.Conn, msg *diam.Message) (*diam.Message, erro
 		}
 		if err != nil {
 			h.log.Error("s6c: RSDS store error", zap.Error(err))
-			return avputil.ConstructFailureAnswer(msg, req.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
+			return avputil.ConstructBaseFailureAnswer(msg, req.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
 		}
 	} else {
 		msisdn := decodeMSISDN(req.MSISDN)
@@ -83,7 +83,7 @@ func (h *Handlers) RDSMR(conn diam.Conn, msg *diam.Message) (*diam.Message, erro
 		}
 		if err != nil {
 			h.log.Error("s6c: RSDS store error", zap.Error(err))
-			return avputil.ConstructFailureAnswer(msg, req.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
+			return avputil.ConstructBaseFailureAnswer(msg, req.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
 		}
 		imsi = sub.IMSI
 	}
@@ -134,7 +134,7 @@ func (h *Handlers) RDSMR(conn diam.Conn, msg *diam.Message) (*diam.Message, erro
 	records, err := h.store.GetMWDForIMSI(ctx, imsi)
 	if err != nil {
 		h.log.Error("s6c: RSDS MWD lookup failed", zap.String("imsi", imsi), zap.Error(err))
-		return avputil.ConstructFailureAnswer(msg, req.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
+		return avputil.ConstructBaseFailureAnswer(msg, req.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
 	}
 	if shouldRejectMWDInsert(records, scAddr) {
 		h.log.Warn("s6c: RSDS MWD list full",
@@ -166,7 +166,7 @@ func (h *Handlers) RDSMR(conn diam.Conn, msg *diam.Message) (*diam.Message, erro
 	if err := h.store.StoreMWD(ctx, mwd); err != nil {
 		h.log.Error("s6c: RSDS store MWD failed",
 			zap.String("imsi", imsi), zap.String("sc_addr", scAddr), zap.Error(err))
-		return avputil.ConstructFailureAnswer(msg, req.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
+		return avputil.ConstructBaseFailureAnswer(msg, req.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
 	}
 
 	h.log.Info("s6c: RSDS MWD stored",

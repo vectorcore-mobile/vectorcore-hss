@@ -22,7 +22,7 @@ func (h *Handlers) SRISR(conn diam.Conn, msg *diam.Message) (*diam.Message, erro
 	var req SRISR
 	if err := msg.Unmarshal(&req); err != nil {
 		h.log.Error("s6c: SRI-SM unmarshal failed", zap.Error(err))
-		return avputil.ConstructFailureAnswer(msg, "", h.originHost, h.originRealm, diam.UnableToComply), err
+		return avputil.ConstructBaseFailureAnswer(msg, "", h.originHost, h.originRealm, diam.UnableToComply), err
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -45,7 +45,7 @@ func (h *Handlers) SRISR(conn diam.Conn, msg *diam.Message) (*diam.Message, erro
 	}
 	if err != nil {
 		h.log.Error("s6c: SRI-SM store error", zap.Error(err))
-		return avputil.ConstructFailureAnswer(msg, req.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
+		return avputil.ConstructBaseFailureAnswer(msg, req.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
 	}
 
 	ans := avputil.ConstructSuccessAnswer(msg, req.SessionID, h.originHost, h.originRealm, AppIDS6c)

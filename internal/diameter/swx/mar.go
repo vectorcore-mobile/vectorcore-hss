@@ -15,11 +15,21 @@ import (
 	"github.com/svinson1121/vectorcore-hss/internal/repository"
 )
 
+// unableToComply is the MAA for the cases TS 29.273 §8.1.2.1.2 does not
+// specify (an unusable authentication scheme, no authentication data):
+// "Exceptions to the cases specified here shall be treated by HSS as error
+// situations, the Result-Code shall be set to DIAMETER_UNABLE_TO_COMPLY. No
+// authentication information shall be returned." TS 29.273 §10.3 defines no
+// code for them.
+func (h *Handlers) unableToComply(msg *diam.Message, sessionID datatype.UTF8String) *diam.Message {
+	return avputil.ConstructBaseFailureAnswer(msg, sessionID, h.originHost, h.originRealm, diam.UnableToComply)
+}
+
 func (h *Handlers) MAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error) {
 	var mar MAR
 	if err := msg.Unmarshal(&mar); err != nil {
 		h.log.Error("swx: MAR unmarshal failed", zap.Error(err))
-		return avputil.ConstructFailureAnswer(msg, "", h.originHost, h.originRealm, diam.UnableToComply), err
+		return avputil.ConstructBaseFailureAnswer(msg, "", h.originHost, h.originRealm, diam.UnableToComply), err
 	}
 
 	imsi := string(mar.UserName)
@@ -56,15 +66,15 @@ func (h *Handlers) MAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	case schemeEAPAKAPrime:
 		if anid == "" {
 			h.log.Warn("swx: MAR rejected: ANID is required for EAP-AKA'", logFields...)
-			return avputil.ConstructFailureAnswer(msg, mar.SessionID, h.originHost, h.originRealm, diam.UnableToComply), nil
+			return avputil.ConstructBaseFailureAnswer(msg, mar.SessionID, h.originHost, h.originRealm, diam.UnableToComply), nil
 		}
 		h.log.Debug("swx: MAR selected EAP-AKA' vector generation", logFields...)
 	case schemeEAPSIM:
 		h.log.Warn("swx: MAR rejected: EAP-SIM is not allowed for EPS non-3GPP access", logFields...)
-		return avputil.ConstructFailureAnswer(msg, mar.SessionID, h.originHost, h.originRealm, DiameterErrorAuthSchemeNotSupported), nil
+		return h.unableToComply(msg, mar.SessionID), nil
 	default:
 		h.log.Warn("swx: MAR rejected: unsupported SIP-Authentication-Scheme", logFields...)
-		return avputil.ConstructFailureAnswer(msg, mar.SessionID, h.originHost, h.originRealm, DiameterErrorAuthSchemeNotSupported), nil
+		return h.unableToComply(msg, mar.SessionID), nil
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -76,7 +86,7 @@ func (h *Handlers) MAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		return avputil.ConstructFailureAnswer(msg, mar.SessionID, h.originHost, h.originRealm, DiameterErrorUserUnknown), err
 	}
 	if err != nil {
-		return avputil.ConstructFailureAnswer(msg, mar.SessionID, h.originHost, h.originRealm, avputil.DiameterAuthenticationDataUnavailable), err
+		return h.unableToComply(msg, mar.SessionID), err
 	}
 
 	// TS 29.273 §8.1.2.1.2 step 1 (user known) and step 5 (3GPP AAA Server
@@ -87,7 +97,7 @@ func (h *Handlers) MAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		return avputil.ConstructFailureAnswer(msg, mar.SessionID, h.originHost, h.originRealm, DiameterErrorUserUnknown), err
 	}
 	if err != nil {
-		return avputil.ConstructFailureAnswer(msg, mar.SessionID, h.originHost, h.originRealm, avputil.DiameterAuthenticationDataUnavailable), err
+		return h.unableToComply(msg, mar.SessionID), err
 	}
 	aaa := h.newMARServingAAA(sub, &mar)
 	if rej := aaa.check(msg, &mar); rej != nil {
@@ -97,13 +107,13 @@ func (h *Handlers) MAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	profile, err := crypto.LoadProfile(ctx, h.store, auc.AlgorithmProfileID)
 	if err != nil {
 		h.log.Error("swx: MAR profile load failed", zap.String("imsi", imsi), zap.Error(err))
-		return avputil.ConstructFailureAnswer(msg, mar.SessionID, h.originHost, h.originRealm, avputil.DiameterAuthenticationDataUnavailable), err
+		return h.unableToComply(msg, mar.SessionID), err
 	}
 
 	vec, err := crypto.GenerateEAPAKAVector(auc, profile, h.store, ctx)
 	if err != nil {
 		h.log.Error("swx: MAR vector generation failed", zap.String("imsi", imsi), zap.Error(err))
-		return avputil.ConstructFailureAnswer(msg, mar.SessionID, h.originHost, h.originRealm, avputil.DiameterAuthenticationDataUnavailable), err
+		return h.unableToComply(msg, mar.SessionID), err
 	}
 
 	ck := vec.CK
@@ -113,7 +123,7 @@ func (h *Handlers) MAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		ck, ik, err = crypto.DeriveEAPAKAPrimeKeys(vec.CK, vec.IK, anid, vec.AUTN[:6])
 		if err != nil {
 			h.log.Warn("swx: MAR rejected: EAP-AKA' key derivation failed", append(logFields, zap.Error(err))...)
-			return avputil.ConstructFailureAnswer(msg, mar.SessionID, h.originHost, h.originRealm, DiameterAuthenticationDataUnavailable), err
+			return h.unableToComply(msg, mar.SessionID), err
 		}
 	}
 

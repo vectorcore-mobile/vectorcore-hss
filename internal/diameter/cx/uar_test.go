@@ -37,6 +37,16 @@ func (s *multiStore) GetIMSSubscriberByIMSI(_ context.Context, imsi string) (*mo
 	return nil, repository.ErrNotFound
 }
 
+func (s *multiStore) UpdateIMSSCSCF(_ context.Context, msisdn string, u *repository.IMSSCSCFUpdate) error {
+	for _, sub := range s.subs {
+		if sub.MSISDN == msisdn {
+			applySCSCFUpdate(sub, u)
+			return nil
+		}
+	}
+	return repository.ErrNotFound
+}
+
 func twoSubscribers() *multiStore {
 	return &multiStore{subs: []*models.IMSSubscriber{
 		{IMSSubscriberID: 1, MSISDN: "16752012832", IMSI: strp("311435000070570")},
@@ -80,6 +90,48 @@ func TestUARIdentityChecks(t *testing.T) {
 				t.Fatalf("UAR failed: %v", err)
 			}
 			requireExperimentalResult(t, ans, tc.want)
+		})
+	}
+}
+
+// TS 29.228 §6.1.1.1 step 6, DE_REGISTRATION.
+func TestUARDeregistration(t *testing.T) {
+	loadCxTestDict(t)
+	set := true
+	for _, tc := range []struct {
+		name        string
+		scscf       *string
+		state       int
+		authPending *bool
+		wantName    string
+		wantExp     uint32 // 0: Result-Code DIAMETER_SUCCESS
+	}{
+		{"registered", strp(scscfA), models.IMSRegStateRegistered, nil, scscfA, 0},
+		{"unregistered", strp(scscfA), models.IMSRegStateUnregistered, nil, scscfA, 0},
+		{"not registered, authentication pending", strp(scscfA), models.IMSRegStateNotRegistered, &set, scscfA, 0},
+		{"not registered, no authentication pending", nil, models.IMSRegStateNotRegistered, nil, "", DiameterErrorIdentityNotRegistered},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sub := &models.IMSSubscriber{IMSSubscriberID: 1, MSISDN: "16752012832", IMSI: strp("311435000070570"),
+				SCSCF: tc.scscf, SCSCFRegState: intp(tc.state), SCSCFAuthPending: tc.authPending}
+			req := newUARRequest("311435000070570"+imsDomain, "sip:+16752012832"+imsDomain)
+			req.NewAVP(avpUserAuthorizationType, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Enumerated(UATDeRegistration))
+			ans, err := newCxTestHandlers(&multiStore{subs: []*models.IMSSubscriber{sub}}).UAR(nil, req)
+			if err != nil {
+				t.Fatalf("UAR failed: %v", err)
+			}
+			name := findCxAVP(ans, avpServerName, Vendor3GPP)
+			if tc.wantExp != 0 {
+				requireExperimentalResult(t, ans, tc.wantExp)
+				if name != nil {
+					t.Fatalf("Server-Name %v returned, want none", name.Data)
+				}
+				return
+			}
+			requireResultCodeSuccess(t, ans)
+			if name == nil || string(name.Data.(datatype.UTF8String)) != tc.wantName {
+				t.Fatalf("Server-Name = %v, want %s", name, tc.wantName)
+			}
 		})
 	}
 }

@@ -19,7 +19,7 @@ func (h *Handlers) ECR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	var ecr ECR
 	if err := msg.Unmarshal(&ecr); err != nil {
 		h.log.Error("s13: ECR unmarshal failed", zap.Error(err))
-		return avputil.ConstructFailureAnswer(msg, "", h.originHost, h.originRealm, diam.UnableToComply), err
+		return avputil.ConstructBaseFailureAnswer(msg, "", h.originHost, h.originRealm, diam.UnableToComply), err
 	}
 
 	imei := ""
@@ -34,7 +34,7 @@ func (h *Handlers) ECR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	status, err := h.checkEIR(ctx, imei, imsi)
 	if err != nil {
 		h.log.Error("s13: EIR check failed", zap.String("imei", imei), zap.Error(err))
-		return avputil.ConstructFailureAnswer(msg, ecr.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
+		return avputil.ConstructBaseFailureAnswer(msg, ecr.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
 	}
 
 	statusNames := []string{"WHITELISTED", "BLACKLISTED", "GREYLIST"}

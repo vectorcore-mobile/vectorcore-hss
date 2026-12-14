@@ -13,6 +13,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/svinson1121/vectorcore-hss/internal/diameter/avputil"
+	"github.com/svinson1121/vectorcore-hss/internal/diameter/gx"
 	"github.com/svinson1121/vectorcore-hss/internal/policy"
 	"github.com/svinson1121/vectorcore-hss/internal/repository"
 )
@@ -23,7 +24,7 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	var aar AAR
 	if err := msg.Unmarshal(&aar); err != nil {
 		h.log.Error("rx: AAR unmarshal failed", zap.Error(err))
-		return avputil.ConstructFailureAnswer(msg, "", h.originHost, h.originRealm, diam.UnableToComply), err
+		return unableToComply(msg, h.originHost, h.originRealm), err
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -36,6 +37,7 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 
 	sessionID := string(aar.SessionID)
 	identity := extractSubscriberID(aar.SubscriptionIDs)
+	offered := gx.OfferedFeatures(msg)
 
 	h.log.Debug("rx: AAR", zap.String("session", sessionID), zap.String("subscriber", identity),
 		zap.Int("media_components", len(aar.MediaComponents)))
@@ -67,13 +69,17 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 			// IP-CAN_SESSION_NOT_AVAILABLE."
 			h.log.Warn("rx: AAR session binding failed: no IP-CAN session for the UE address",
 				zap.String("subscriber", identity), zap.String("session", sessionID))
-			return buildRxExperimentalAnswer(msg, aar.SessionID, h.originHost, h.originRealm, DiameterIPCANSessionNotAvailable), nil
+			ans := buildRxExperimentalAnswer(msg, aar.SessionID, h.originHost, h.originRealm, DiameterIPCANSessionNotAvailable)
+			addNegotiatedFeatures(ans, offered)
+			return ans, nil
 		}
 		if err != nil {
 			// A lookup error is not a binding failure: RFC 6733 §7.1.5
 			// DIAMETER_UNABLE_TO_COMPLY in Result-Code.
 			h.log.Error("rx: AAR Gx session lookup failed", zap.String("subscriber", identity), zap.Error(err))
-			return buildRxResultAnswer(msg, aar.SessionID, h.originHost, h.originRealm, diam.UnableToComply), nil
+			ans := buildRxResultAnswer(msg, aar.SessionID, h.originHost, h.originRealm, diam.UnableToComply)
+			addNegotiatedFeatures(ans, offered)
+			return ans, nil
 		}
 		gxSessionID, pgwPeer = *gxRec.PCRFSessionID, *gxRec.ServingPGWPeer
 		if gxRec.ServingPGWRealm != nil {
@@ -97,6 +103,7 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		arpPriority   uint32
 		precedence    uint32
 		subComponents [][]string // per sub-component: list of Flow-Description strings
+		component     uint32     // Media-Component-Number
 	}
 	var rules []bearerRule
 	for _, mc := range aar.MediaComponents {
@@ -155,15 +162,18 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 			arpPriority:   q.ARPPriority,
 			precedence:    q.Precedence,
 			subComponents: subComponents,
+			component:     uint32(mc.MediaComponentNumber),
 		})
 	}
 
 	var ruleNames []string
+	ruleComponents := map[string]uint32{}
+	var wait func() (*diam.Message, error)
+	var ruleDefs []*diam.AVP
 	if len(rules) > 0 {
 		// Build the grouped Charging-Rule-Definition AVPs for a single RAR.
 		// AVP ordering follows 3GPP TS 29.212 and PyHSS reference:
 		//   Charging-Rule-Name → Flow-Information(s) → Flow-Status → QoS-Information → Precedence
-		var ruleDefs []*diam.AVP
 		for _, r := range rules {
 			// Flow-Information: one AVP per flow description.
 			var flowAVPs []*diam.AVP
@@ -208,32 +218,110 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 				&diam.GroupedAVP{AVP: ruleAVPs},
 			))
 			ruleNames = append(ruleNames, r.name)
+			ruleComponents[r.name] = r.component
 		}
 
-		if err := h.sendGxRAR(pgwPeer, pgwRealm, gxSessionID, ruleDefs); err != nil {
-			h.log.Error("rx: AAR Gx RAR failed", zap.String("subscriber", identity), zap.Error(err))
-			ruleNames = nil
-		} else {
-			h.log.Debug("rx: AAR dedicated bearers installed",
-				zap.String("subscriber", identity), zap.Strings("rules", ruleNames))
-		}
 	}
 
-	// Store Rx session for cleanup on STR.
-	h.mu.Lock()
-	h.sessions[sessionID] = &rxSession{
+	// Store the Rx session: its rules (those of earlier AARs too, until the
+	// PCEF reports them inactive or the STR removes them) and, from the
+	// initial AAR, the Specific-Actions the AF subscribed to.
+	sess := &rxSession{
 		imsi:        identity,
 		gxSessionID: gxSessionID,
 		pgwPeer:     pgwPeer,
 		pgwRealm:    pgwRealm,
-		ruleNames:   ruleNames,
+		components:  map[string]uint32{},
+		allocated:   map[string]bool{},
+		actions:     subscribedActions(aar.SpecificActions),
 		afHost:      string(aar.OriginHost),
 		afRealm:     string(aar.OriginRealm),
 	}
+	var newRules, existing []string
+	h.mu.Lock()
+	if modification {
+		if cur, ok := h.sessions[sessionID]; ok {
+			sess.actions = cur.actions
+			for n, mc := range cur.components {
+				sess.components[n] = mc
+			}
+			for n := range cur.allocated {
+				sess.allocated[n] = true
+			}
+		}
+	}
+	for _, n := range ruleNames {
+		if _, ok := sess.components[n]; ok {
+			existing = append(existing, n)
+		} else {
+			newRules = append(newRules, n)
+		}
+		sess.components[n] = ruleComponents[n]
+	}
+	h.sessions[sessionID] = sess
 	h.mu.Unlock()
 
+	// The RAR goes out once the session holds its rules, so that a report
+	// the PCEF sends right away finds them.
+	if len(ruleDefs) > 0 {
+		var err error
+		wait, err = h.sendGxRAR(pgwPeer, pgwRealm, gxSessionID, ruleDefs)
+		if err != nil {
+			h.log.Error("rx: AAR Gx RAR failed", zap.String("subscriber", identity), zap.Error(err))
+		} else {
+			h.log.Debug("rx: AAR dedicated bearers requested",
+				zap.String("subscriber", identity), zap.Strings("rules", ruleNames))
+		}
+	}
+
 	h.log.Debug("rx: AAR success", zap.String("subscriber", identity), zap.Int("rules", len(ruleNames)))
-	return buildRxAnswer(msg, aar.SessionID, h.originHost, h.originRealm), nil
+	ans := buildRxAnswer(msg, aar.SessionID, h.originHost, h.originRealm)
+	if !modification {
+		// The first answer of the Rx session (TS 29.214 §5.4.1).
+		addNegotiatedFeatures(ans, offered)
+	}
+	if len(ruleNames) == 0 {
+		return ans, nil
+	}
+
+	// The outcome of the rule installation (TS 29.214 §4.4.1: "The
+	// acknowledgement towards the AF should take place before or in parallel
+	// with any required PCC Rule provisioning towards the PCEF"). A RAR that
+	// could not be sent, the PGW not being connected, is a failure of every
+	// rule in it (operator decision 2026-12-14).
+	follow := func() {
+		if wait == nil {
+			h.installFailed(gxSessionID, newRules, existing)
+			return
+		}
+		raa, err := wait()
+		if err != nil {
+			// No RAA: the outcome is not known; nothing is reported.
+			h.log.Warn("rx: no Gx RAA for the AF session rules", zap.String("session", sessionID),
+				zap.String("gx_session", gxSessionID), zap.Error(err))
+			return
+		}
+		h.installOutcome(gxSessionID, raa, newRules, existing)
+	}
+	return h.answerThen(conn, ans, follow), nil
+}
+
+// answerThen sends the AAA, then runs f in the background. "If the PCRF needs
+// to terminate the Rx session before it has sent the AA Answer, the PCRF
+// shall send the AA Answer immediately and before the AS Request" (TS 29.214
+// §4.4.1): the AAA is written here, before f can send an ASR or RAR, and the
+// handler returns no answer for the server to write. Without a connection
+// (unit tests) the answer is returned after f.
+func (h *Handlers) answerThen(conn diam.Conn, ans *diam.Message, f func()) *diam.Message {
+	if conn == nil {
+		h.async(f)
+		return ans
+	}
+	if _, err := ans.WriteTo(conn); err != nil {
+		h.log.Error("rx: AAA write failed", zap.Error(err))
+	}
+	h.async(f)
+	return nil
 }
 
 func (h *Handlers) buildRxFlowInformation(fd string) *diam.AVP {
@@ -270,7 +358,7 @@ func (h *Handlers) STR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	var str STR
 	if err := msg.Unmarshal(&str); err != nil {
 		h.log.Error("rx: STR unmarshal failed", zap.Error(err))
-		return avputil.ConstructFailureAnswer(msg, "", h.originHost, h.originRealm, diam.UnableToComply), err
+		return unableToComply(msg, h.originHost, h.originRealm), err
 	}
 
 	sessionID := string(str.SessionID)
@@ -283,17 +371,29 @@ func (h *Handlers) STR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	}
 	h.mu.Unlock()
 
+	if !ok {
+		// No Rx session with this Session-Id. RFC 6733 §8.4.2: the STA's
+		// Result-Code "MAY contain an indication that an error occurred while
+		// servicing the STR"; §7.1.5 DIAMETER_UNKNOWN_SESSION_ID (5002), "The
+		// request contained an unknown Session-Id", a base code, so in
+		// Result-Code (TS 29.214 §5.5 puts only its own values in
+		// Experimental-Result). TS 29.214 §4.4.2 answers an AAR on an unknown
+		// Rx session the same way. There are no resources to free (§4.4.4).
+		h.log.Warn("rx: STR for an unknown Rx session", zap.String("session", sessionID))
+		return buildRxResultAnswer(msg, str.SessionID, h.originHost, h.originRealm, diam.UnknownSessionID), nil
+	}
+
 	// After an ASR the Gx session is gone (TS 29.213 §4.x IP-CAN session
 	// termination steps 11-12: STR/STA only); no rules to remove.
-	if ok && sess.aborted {
+	if sess.aborted {
 		h.log.Debug("rx: STR after ASR", zap.String("session", sessionID))
-	} else if ok && len(sess.ruleNames) > 0 {
-		if err := h.sendGxRARRemove(sess.pgwPeer, sess.pgwRealm, sess.gxSessionID, sess.ruleNames); err != nil {
+	} else if names := sess.ruleNames(); len(names) > 0 {
+		if err := h.sendGxRARRemove(sess.pgwPeer, sess.pgwRealm, sess.gxSessionID, names); err != nil {
 			h.log.Error("rx: STR Gx RAR remove failed",
 				zap.String("session", sessionID), zap.Error(err))
 		} else {
 			h.log.Debug("rx: STR dedicated bearers removed",
-				zap.String("imsi", sess.imsi), zap.Strings("rules", sess.ruleNames))
+				zap.String("imsi", sess.imsi), zap.Strings("rules", names))
 		}
 	}
 
@@ -305,10 +405,22 @@ func (h *Handlers) STR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 // Charging-Rule-Definition AVPs inside one Charging-Rule-Install group.
 // Callers must build all rule definitions before calling this so that every
 // bearer for a given AAR is installed in one Diameter transaction.
-func (h *Handlers) sendGxRAR(pgwPeer, pgwRealm, gxSessionID string, ruleDefs []*diam.AVP) error {
+//
+// The RAR asks the PCEF to confirm the resource allocation of the rules (TS
+// 29.212 §4.5.2): "the PCRF shall provide the Event-Trigger AVP with the
+// value SUCCESSFUL_RESOURCE_ALLOCATION (22) if the event trigger is not
+// previously set. In addition the PCRF shall install the rules that need
+// resource allocation confirmation by including the
+// Resource-Allocation-Notification AVP with the value ENABLE_NOTIFICATION
+// (0) within the corresponding Charging-Rule-Install AVP." The PCRF provides
+// no other event trigger, and "the PCRF shall provide the new complete list
+// of applicable event triggers" (§4.5.3), so the list is this one value.
+//
+// It returns a function that waits for the RAA.
+func (h *Handlers) sendGxRAR(pgwPeer, pgwRealm, gxSessionID string, ruleDefs []*diam.AVP) (func() (*diam.Message, error), error) {
 	conn, ok := h.peers.GetConn(pgwPeer)
 	if !ok {
-		return fmt.Errorf("PGW peer %q not connected", pgwPeer)
+		return nil, fmt.Errorf("PGW peer %q not connected", pgwPeer)
 	}
 
 	msg := diam.NewRequest(cmdRAR, appIDGx, nil)
@@ -322,10 +434,12 @@ func (h *Handlers) sendGxRAR(pgwPeer, pgwRealm, gxSessionID string, ruleDefs []*
 	if pgwRealm != "" {
 		msg.NewAVP(avp.DestinationRealm, avp.Mbit, 0, datatype.DiameterIdentity(pgwRealm))
 	}
-	msg.NewAVP(avpGxChargingRuleInstall, avp.Mbit|avp.Vbit, Vendor3GPP, &diam.GroupedAVP{AVP: ruleDefs})
+	msg.NewAVP(gx.AVPEventTrigger, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Enumerated(gx.EventTriggerSuccessfulResourceAllocation))
+	install := append(append([]*diam.AVP{}, ruleDefs...),
+		diam.NewAVP(gx.AVPResourceAllocationNotification, avp.Vbit, Vendor3GPP, datatype.Enumerated(gx.ResourceAllocationNotificationEnable)))
+	msg.NewAVP(avpGxChargingRuleInstall, avp.Mbit|avp.Vbit, Vendor3GPP, &diam.GroupedAVP{AVP: install})
 
-	_, err := msg.WriteTo(conn)
-	return err
+	return h.send(conn, msg, gxSessionID)
 }
 
 // sendGxRARRemove sends a Re-Auth-Request to the PGW to remove dedicated bearer rules.

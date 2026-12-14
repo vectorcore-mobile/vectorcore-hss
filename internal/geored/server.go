@@ -25,14 +25,14 @@ import (
 // It runs in a dedicated goroutine. Errors during startup are fatal (logged
 // then the goroutine exits), not returned, because the caller (main.go) has
 // already committed to the GeoRed config.
-func StartServer(cfg config.GeoredConfig, store repository.Repository, log *zap.Logger) error {
+func StartServer(cfg config.GeoredConfig, store repository.Repository, log *zap.Logger, hooks *Hooks) error {
 	port := cfg.ListenPort
 	if port <= 0 {
 		port = 9869
 	}
 
 	mux := http.NewServeMux()
-	mux.Handle("/geored/v1/events", eventsHandler(cfg.NodeID, store, log))
+	mux.Handle("/geored/v1/events", eventsHandler(cfg.NodeID, store, log, hooks))
 	mux.Handle("/geored/v1/snapshot", snapshotHandler(store, log))
 	mux.Handle("/geored/v1/health", healthHandler())
 

@@ -69,10 +69,72 @@ func BuildCxUserData(sub *models.IMSSubscriber, ifc *models.IFCProfile, mcc, mnc
 	)
 }
 
+// PublicIdentity is one PublicIdentity of the Cx user profile (TS 29.228
+// Annex B.2.1): the identity and whether it is barred.
+type PublicIdentity struct {
+	Identity string
+	// Barred is BarringIndication TRUE. "If it is absent, or if it is
+	// present and set to FALSE, the S-CSCF shall not restrict the use of
+	// that public user identity" (TS 29.228 Annex B.2.1); tBool is
+	// xs:boolean, so "1" and "true" are TRUE.
+	Barred bool
+}
+
+// CxPublicIdentities returns the public identities of the user profile that
+// BuildCxUserData sends the S-CSCF for sub and ifc, in their order there. Sh
+// reads them from the same rendered document so that an AS is told the
+// identities the S-CSCF has. None without an iFC profile (BuildCxUserData
+// then has no PublicIdentity either).
+func CxPublicIdentities(sub *models.IMSSubscriber, ifc *models.IFCProfile, mcc, mnc string) ([]PublicIdentity, error) {
+	if ifc == nil {
+		return nil, nil
+	}
+	var p struct {
+		ServiceProfiles []struct {
+			Publics []struct {
+				Barring  string `xml:"BarringIndication"`
+				Identity string `xml:"Identity"`
+			} `xml:"PublicIdentity"`
+		} `xml:"ServiceProfile"`
+	}
+	if err := xml.Unmarshal([]byte(BuildCxUserData(sub, ifc, mcc, mnc)), &p); err != nil {
+		return nil, fmt.Errorf("parse user profile: %w", err)
+	}
+	var out []PublicIdentity
+	for _, sp := range p.ServiceProfiles {
+		for _, pi := range sp.Publics {
+			id := strings.TrimSpace(pi.Identity)
+			if id == "" {
+				continue
+			}
+			b := strings.TrimSpace(pi.Barring)
+			out = append(out, PublicIdentity{Identity: id, Barred: b == "1" || b == "true"})
+		}
+	}
+	return out, nil
+}
+
+// NonBarred returns the identities that are not barred: TS 29.328 §7.6.2
+// returns "all non-barred IMS Public Identities" for every Identity-Set.
+func NonBarred(ids []PublicIdentity) []string {
+	var out []string
+	for _, id := range ids {
+		if !id.Barred {
+			out = append(out, id.Identity)
+		}
+	}
+	return out
+}
+
 // BuildShUserData generates the 3GPP Sh User-Data XML document (3GPP TS 29.328)
-// for an IMS subscriber. If ifc is non-nil its XMLData is embedded inside the
-// ServiceProfile element as the Initial Filter Criteria content.
-func BuildShUserData(sub *models.IMSSubscriber, ifc *models.IFCProfile, mcc, mnc string) string {
+// for an IMS subscriber. publics are the IMS Public Identities for
+// PublicIdentifiers (TS 29.328 §7.6.2). identities are the subscriber's
+// PublicIdentity elements for the ServiceProfile, used when ifc is nil. If
+// ifc is non-nil (Data-Reference 13) the rendered template is embedded in the
+// ServiceProfile element as it is, its PublicIdentity elements with it.
+//
+// OPEN (HSS-29): this layout does not follow ShDataType_Rel17.xsd.
+func BuildShUserData(sub *models.IMSSubscriber, ifc *models.IFCProfile, publics []string, identities []PublicIdentity, mcc, mnc string) string {
 	// TS 29.328 §7.6.3 / Annex tIMSUserState from the Cx registration state
 	// (TS 29.228 §6.1.2.1). Cx "unregistered" ("registered as a consequence
 	// of an originating or terminating request or there is an S-CSCF keeping
@@ -98,22 +160,25 @@ func BuildShUserData(sub *models.IMSSubscriber, ifc *models.IFCProfile, mcc, mnc
 	domain := imsDomain(mcc, mnc)
 	privateIdentity := fmt.Sprintf("%s@%s", imsi, domain)
 
-	// Public identities for the subscriber's MSISDN: TEL URI + SIP URI.
-	tel := fmt.Sprintf("tel:%s", sub.MSISDN)
-	sip := fmt.Sprintf("sip:%s@%s", sub.MSISDN, domain)
+	// TS 29.328 §7.6.2: the IMS Public Identities from the user profile the
+	// S-CSCF gets (CxPublicIdentities), not identities made up from the
+	// MSISDN; none when the profile has none.
+	var pubIDElems strings.Builder
+	for _, id := range publics {
+		fmt.Fprintf(&pubIDElems, "    <IMSPublicIdentity>%s</IMSPublicIdentity>\n", escapeXML(id))
+	}
 
-	pubIDElems := fmt.Sprintf("    <IMSPublicIdentity>%s</IMSPublicIdentity>\n    <IMSPublicIdentity>%s</IMSPublicIdentity>\n",
-		escapeXML(tel), escapeXML(sip))
-
-	pubIDBlocks := fmt.Sprintf(`      <PublicIdentity>
-        <BarringIndication>0</BarringIndication>
-        <Identity>%s</Identity>
-      </PublicIdentity>
-      <PublicIdentity>
-        <BarringIndication>0</BarringIndication>
-        <Identity>%s</Identity>
-      </PublicIdentity>
-`, escapeXML(tel), escapeXML(sip))
+	var pubIDBlocks strings.Builder
+	if ifc == nil {
+		for _, id := range identities {
+			barring := 0
+			if id.Barred {
+				barring = 1
+			}
+			fmt.Fprintf(&pubIDBlocks, "      <PublicIdentity>\n        <BarringIndication>%d</BarringIndication>\n        <Identity>%s</Identity>\n      </PublicIdentity>\n",
+				barring, escapeXML(id.Identity))
+		}
+	}
 
 	ifcContent := ""
 	if ifc != nil {
@@ -145,12 +210,12 @@ func BuildShUserData(sub *models.IMSSubscriber, ifc *models.IFCProfile, mcc, mnc
     </ServiceProfile>
   </ShIMSData>
 </Sh-Data>`,
-		pubIDElems,
+		pubIDElems.String(),
 		escapeXML(sub.MSISDN),
 		userState,
 		escapeXML(privateIdentity),
 		escapeXML(scscfName),
-		pubIDBlocks,
+		pubIDBlocks.String(),
 		ifcContent,
 	)
 }

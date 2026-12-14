@@ -262,12 +262,13 @@ func main() {
 
 	// GeoRed — start inter-node listener and manager if enabled.
 	var georedMgr *geored.Manager
+	georedHooks := &geored.Hooks{}
 	if cfg.Geored.Enabled {
 		if cfg.Geored.NodeID == "" {
 			log.Fatal("geored: node_id is required when geored is enabled")
 		}
 		georedMgr = geored.New(cfg.Geored, store, log)
-		if err := geored.StartServer(cfg.Geored, store, log); err != nil {
+		if err := geored.StartServer(cfg.Geored, store, log, georedHooks); err != nil {
 			log.Fatal("geored: inter-node listener failed", zap.Error(err))
 		}
 		// Perform an initial resync from all peers so we start with fresh state.
@@ -283,6 +284,9 @@ func main() {
 	}
 	if georedMgr != nil {
 		srv.WithGeored(georedMgr)
+		// PCRF-5: a CCR-T handled by a peer ends a Gx session whose Rx
+		// sessions this node may hold: abort them here (TS 29.214 §4.4.6.1).
+		georedHooks.OnGxSessionDeleted(srv.GxSessionTerminated)
 	}
 
 	errCh := make(chan error, 5)

@@ -84,6 +84,30 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
       <data type="Grouped">
         <rule avp="Charging-Rule-Definition" required="false"/>
         <rule avp="Charging-Rule-Name"       required="false"/>
+        <rule avp="Resource-Allocation-Notification" required="false" max="1"/>
+      </data>
+    </avp>
+    <!-- TS 29.212 §5.3.18, §5.3.19, §5.3.38, §5.3.50; flags from table 5.3.0.1 -->
+    <avp name="Charging-Rule-Report" code="1018" must="M,V" must-not="-" may-encrypt="Y" vendor-id="10415">
+      <data type="Grouped">
+        <rule avp="Charging-Rule-Name" required="false"/>
+        <rule avp="PCC-Rule-Status"    required="false" max="1"/>
+        <rule avp="Rule-Failure-Code"  required="false" max="1"/>
+      </data>
+    </avp>
+    <avp name="PCC-Rule-Status" code="1019" must="M,V" must-not="-" may-encrypt="Y" vendor-id="10415">
+      <data type="Enumerated">
+        <item code="0" name="ACTIVE"/>
+        <item code="1" name="INACTIVE"/>
+        <item code="2" name="TEMPORARILY_INACTIVE"/>
+      </data>
+    </avp>
+    <avp name="Rule-Failure-Code" code="1031" must="M,V" must-not="-" may-encrypt="Y" vendor-id="10415">
+      <data type="Enumerated"/>
+    </avp>
+    <avp name="Resource-Allocation-Notification" code="1063" must="V" must-not="M" may-encrypt="Y" vendor-id="10415">
+      <data type="Enumerated">
+        <item code="0" name="ENABLE_NOTIFICATION"/>
       </data>
     </avp>
     <avp name="Charging-Rule-Remove" code="1002" must="M,V" must-not="-" may-encrypt="N" vendor-id="10415">

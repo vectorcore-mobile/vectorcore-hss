@@ -18,7 +18,7 @@ import (
 )
 
 // eventsHandler handles POST /geored/v1/events.
-func eventsHandler(nodeID string, store repository.Repository, log *zap.Logger) http.HandlerFunc {
+func eventsHandler(nodeID string, store repository.Repository, log *zap.Logger, hooks *Hooks) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -44,7 +44,7 @@ func eventsHandler(nodeID string, store repository.Repository, log *zap.Logger) 
 
 		ctx := r.Context()
 		for _, e := range batch.Events {
-			applyEvent(ctx, store, e, log)
+			applyEvent(ctx, store, e, log, hooks)
 		}
 
 		w.WriteHeader(http.StatusOK)
@@ -83,7 +83,7 @@ func healthHandler() http.HandlerFunc {
 }
 
 // applyEvent dispatches a single received event to the appropriate store method.
-func applyEvent(ctx context.Context, store repository.Repository, e Event, log *zap.Logger) {
+func applyEvent(ctx context.Context, store repository.Repository, e Event, log *zap.Logger, hooks *Hooks) {
 	switch e.Type {
 
 	case EventSQNUpdate:
@@ -163,6 +163,11 @@ func applyEvent(ctx context.Context, store repository.Repository, e Event, log *
 			return
 		}
 		_ = store.DeleteServingAPNBySession(ctx, p.PCRFSessionID)
+		// PCRF-5: the CCR-T reached the peer; Rx sessions bound to this Gx
+		// session may be held here (TS 29.214 §4.4.6.1, see Hooks).
+		if f := hooks.gxSessionDeletedFunc(); f != nil {
+			f(p.PCRFSessionID)
+		}
 
 	case EventServingAAA:
 		var p PayloadServingAAA
