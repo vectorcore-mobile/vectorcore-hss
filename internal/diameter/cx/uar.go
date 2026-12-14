@@ -10,6 +10,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/svinson1121/vectorcore-hss/internal/diameter/avputil"
+	"github.com/svinson1121/vectorcore-hss/internal/models"
 	"github.com/svinson1121/vectorcore-hss/internal/repository"
 )
 
@@ -84,8 +85,28 @@ func (h *Handlers) UAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		return ans, nil
 	}
 
-	// De-registration: return current S-CSCF (if any) with base Result-Code.
+	// DE_REGISTRATION, TS 29.228 §6.1.1.1 step 6:
+	//   - Registered or Unregistered: "the HSS shall return the stored S-CSCF
+	//     name ... Result-Code shall be set to DIAMETER_SUCCESS".
+	//   - Not Registered: "If the value of User-Authorization-Type is
+	//     DE_REGISTRATION and the Authentication pending flag is set, the HSS
+	//     shall return the stored S-CSCF name and Experimental-Result-Code set
+	//     to DIAMETER_SUCCESS ... Otherwise, if Authentication pending flag is
+	//     not set, the HSS shall not return any S-CSCF name or S-CSCF
+	//     capabilities. The HSS shall set the Experimental-Result-Code to
+	//     DIAMETER_ERROR_IDENTITY_NOT_REGISTERED in the response."
+	// DIAMETER_SUCCESS is a base protocol code (RFC 6733 §7.1.2) and goes in
+	// Result-Code, as in the other cases of this step: as an
+	// Experimental-Result-Code, 2001 is DIAMETER_FIRST_REGISTRATION
+	// (TS 29.229 §6.2.1.1).
 	if uatType == UATDeRegistration {
+		if sub.RegState() == models.IMSRegStateNotRegistered && !authPending(sub) {
+			ans.NewAVP(avp.ExperimentalResult, avp.Mbit, 0, &diam.GroupedAVP{AVP: []*diam.AVP{
+				diam.NewAVP(avp.VendorID, avp.Mbit, 0, datatype.Unsigned32(Vendor3GPP)),
+				diam.NewAVP(avp.ExperimentalResultCode, avp.Mbit, 0, datatype.Unsigned32(DiameterErrorIdentityNotRegistered)),
+			}})
+			return ans, nil
+		}
 		if scscf != "" {
 			ans.NewAVP(avpServerName, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.UTF8String(scscf))
 		}

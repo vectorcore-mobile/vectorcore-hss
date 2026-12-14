@@ -411,6 +411,9 @@ func (s *Store) UpdateIMSSCSCF(ctx context.Context, msisdn string, update *repos
 	if update.RegState != nil {
 		updates["scscf_reg_state"] = *update.RegState
 	}
+	if update.AuthPending != nil {
+		updates["scscf_auth_pending"] = *update.AuthPending
+	}
 	return s.db.WithContext(ctx).Model(&models.IMSSubscriber{}).Where("msisdn = ?", msisdn).Updates(updates).Error
 }
 

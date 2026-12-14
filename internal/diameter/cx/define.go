@@ -103,6 +103,10 @@ type LIR struct {
 // MAR request struct
 type MARSIPAuthDataItem struct {
 	SIPAuthenticationScheme datatype.UTF8String `avp:"SIP-Authentication-Scheme,omitempty"`
+	// SIPAuthorization is RAND||AUTS (TS 29.229 §6.3.11), present only "for
+	// a request due to an IMS-AKA synchronization failure" (TS 29.228 table
+	// 6.3.1).
+	SIPAuthorization datatype.OctetString `avp:"SIP-Authorization,omitempty"`
 }
 
 type MAR struct {
@@ -113,5 +117,6 @@ type MAR struct {
 	PublicIdentity     datatype.UTF8String       `avp:"Public-Identity,omitempty"`
 	SIPNumberAuthItems datatype.Unsigned32       `avp:"SIP-Number-Auth-Items,omitempty"`
 	SIPAuthDataItem    *MARSIPAuthDataItem       `avp:"SIP-Auth-Data-Item,omitempty"`
+	ServerName         datatype.UTF8String       `avp:"Server-Name,omitempty"`
 	AuthSessionState   int32                     `avp:"Auth-Session-State,omitempty"`
 }

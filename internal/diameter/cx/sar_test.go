@@ -28,6 +28,10 @@ func (s *sarStore) UpdateIMSSCSCF(_ context.Context, _ string, u *repository.IMS
 		v := *u.RegState
 		s.sub.SCSCFRegState = &v
 	}
+	if u.AuthPending != nil {
+		v := *u.AuthPending
+		s.sub.SCSCFAuthPending = &v
+	}
 	return nil
 }
 
@@ -179,6 +183,111 @@ func TestSARStateTransitions(t *testing.T) {
 			}
 			requireResultCodeSuccess(t, ans)
 			requireState(t, store, tc.wantName, tc.wantState)
+		})
+	}
+}
+
+// TS 29.228 §8.1.2 (and §6.1.2.1 step 5): a SAR whose Server-Name differs
+// from the stored one, with no reassignment pending flag, does not overwrite
+// it. NO_ASSIGNMENT: Result-Code DIAMETER_UNABLE_TO_COMPLY. Every other type:
+// Experimental-Result-Code DIAMETER_ERROR_IDENTITY_ALREADY_REGISTERED.
+func TestSARFromOtherSCSCFIsRefused(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		sat   int
+		state int
+	}{
+		{"REGISTRATION", SATRegistration, models.IMSRegStateRegistered},
+		{"RE_REGISTRATION", SATReRegistration, models.IMSRegStateRegistered},
+		{"REGISTRATION while unregistered", SATRegistration, models.IMSRegStateUnregistered},
+		{"NO_ASSIGNMENT", SATNoAssignment, models.IMSRegStateRegistered},
+		{"USER_DEREGISTRATION", SATUserDeregistration, models.IMSRegStateRegistered},
+		{"TIMEOUT_DEREGISTRATION", SATTimeoutDeregistration, models.IMSRegStateRegistered},
+		{"ADMINISTRATIVE_DEREGISTRATION", SATAdministrativeDeregistration, models.IMSRegStateRegistered},
+		{"USER_DEREGISTRATION_STORE_SERVER_NAME", SATUserDeregistrationStoreServerName, models.IMSRegStateRegistered},
+		{"AUTHENTICATION_FAILURE", SATAuthenticationFailure, models.IMSRegStateNotRegistered},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, store, pub := newSARTest(t, strp(scscfA), intp(tc.state))
+			ans, err := h.SAR(nil, newSARRequest(scscfB, tc.sat))
+			if err != nil {
+				t.Fatalf("SAR failed: %v", err)
+			}
+			if tc.sat == SATNoAssignment {
+				rc := findCxAVP(ans, avp.ResultCode, 0)
+				if rc == nil || uint32(rc.Data.(datatype.Unsigned32)) != diam.UnableToComply {
+					t.Fatalf("Result-Code = %v, want DIAMETER_UNABLE_TO_COMPLY", rc)
+				}
+				if findCxAVP(ans, avp.ExperimentalResult, 0) != nil {
+					t.Fatal("Experimental-Result present: DIAMETER_UNABLE_TO_COMPLY is a base Result-Code")
+				}
+			} else {
+				requireExperimentalResult(t, ans, DiameterErrorIdentityAlreadyRegistered)
+				if a := findCxAVP(ans, avpServerName, Vendor3GPP); a == nil || string(a.Data.(datatype.UTF8String)) != scscfA {
+					t.Fatalf("Server-Name = %v, want the assigned %s", a, scscfA)
+				}
+			}
+			if findCxAVP(ans, avpUserData, Vendor3GPP) != nil {
+				t.Fatal("User-Data present in a refusal")
+			}
+			if store.updates != 0 || len(pub.got) != 0 {
+				t.Fatalf("state changed: %d updates, %d GeoRed events", store.updates, len(pub.got))
+			}
+			requireState(t, store, scscfA, tc.state)
+		})
+	}
+}
+
+// TS 29.228 §6.1.2.1, NO_ASSIGNMENT from the assigned S-CSCF: "the HSS shall
+// download the relevant user information and the Result-Code shall be set to
+// DIAMETER_SUCCESS"; nothing changes.
+func TestSARNoAssignmentFromAssignedSCSCF(t *testing.T) {
+	h, store, _ := newSARTest(t, strp(scscfA), intp(models.IMSRegStateRegistered))
+	ans, err := h.SAR(nil, newSARRequest(scscfA, SATNoAssignment))
+	if err != nil {
+		t.Fatalf("SAR failed: %v", err)
+	}
+	requireResultCodeSuccess(t, ans)
+	if findCxAVP(ans, avpUserData, Vendor3GPP) == nil {
+		t.Fatal("missing User-Data")
+	}
+	if store.updates != 0 {
+		t.Fatalf("%d updates for NO_ASSIGNMENT", store.updates)
+	}
+}
+
+// TS 29.228 §6.1.2.1: REGISTRATION, RE_REGISTRATION, AUTHENTICATION_FAILURE
+// and AUTHENTICATION_TIMEOUT clear the authentication pending flag that MAR
+// set (§6.3.1 step 5).
+func TestSARClearsAuthPendingFlag(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		state     int
+		sat       int
+		wantName  string
+		wantState int
+	}{
+		{"REGISTRATION", models.IMSRegStateNotRegistered, SATRegistration, scscfA, models.IMSRegStateRegistered},
+		{"RE_REGISTRATION", models.IMSRegStateRegistered, SATReRegistration, scscfA, models.IMSRegStateRegistered},
+		{"AUTHENTICATION_FAILURE, not registered", models.IMSRegStateNotRegistered, SATAuthenticationFailure, "", models.IMSRegStateNotRegistered},
+		{"AUTHENTICATION_TIMEOUT, registered", models.IMSRegStateRegistered, SATAuthenticationTimeout, scscfA, models.IMSRegStateRegistered},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, store, pub := newSARTest(t, strp(scscfA), intp(tc.state))
+			set := true
+			store.sub.SCSCFAuthPending = &set
+			ans, err := h.SAR(nil, newSARRequest(scscfA, tc.sat))
+			if err != nil {
+				t.Fatalf("SAR failed: %v", err)
+			}
+			requireResultCodeSuccess(t, ans)
+			requireState(t, store, tc.wantName, tc.wantState)
+			if authPending(store.sub) {
+				t.Fatal("authentication pending flag still set")
+			}
+			if n := len(pub.got); n == 0 || pub.got[n-1].AuthPending == nil || *pub.got[n-1].AuthPending {
+				t.Fatalf("GeoRed payload = %+v, want the flag cleared", pub.got)
+			}
 		})
 	}
 }

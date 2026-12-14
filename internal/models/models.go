@@ -442,6 +442,12 @@ type IMSSubscriber struct {
 	// is known to the S-CSCF based on an earlier SAR/SAA procedure" (TS 29.228
 	// tables 6.1.3.1, 6.2.2.1).
 	SCSCFPrivateID *string `gorm:"column:scscf_private_id;size:512" json:"scscf_private_id,omitempty"`
+	// SCSCFAuthPending is the authentication pending flag (TS 29.228 §3):
+	// "the authentication of a Public User Identity - Private User Identity
+	// pair is pending and waiting for confirmation". Set by MAR (§6.3.1 step
+	// 5), cleared by SAR (§6.1.2.1), read by UAR (§6.1.1.1 step 6). The flag
+	// is per pair; a row holds one pair. nil: not set.
+	SCSCFAuthPending *bool `gorm:"column:scscf_auth_pending" json:"scscf_auth_pending,omitempty"`
 }
 
 func (IMSSubscriber) TableName() string { return "ims_subscriber" }

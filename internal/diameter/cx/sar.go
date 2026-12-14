@@ -41,18 +41,44 @@ func storedAssignment(sub *models.IMSSubscriber) scscfAssignment {
 }
 
 // setSCSCF stores the S-CSCF assignment (a nil name clears it) and the Cx
-// registration state, and replicates both to GeoRed peers.
+// registration state, and replicates both to GeoRed peers. The
+// authentication pending flag is left as it is.
 func (h *Handlers) setSCSCF(ctx context.Context, msisdn string, a scscfAssignment, state int, now time.Time) error {
+	return h.storeSCSCF(ctx, msisdn, a, &state, nil, now)
+}
+
+// storeSCSCF stores the S-CSCF assignment (a nil name clears it), and the Cx
+// registration state and authentication pending flag when not nil, and
+// replicates them to GeoRed peers.
+func (h *Handlers) storeSCSCF(ctx context.Context, msisdn string, a scscfAssignment, state *int, authPending *bool, now time.Time) error {
 	if a.name == nil {
 		a = scscfAssignment{}
 	}
-	upd := &repository.IMSSCSCFUpdate{SCSCF: a.name, Realm: a.realm, Peer: a.peer, PrivateID: a.privateID, Timestamp: &now, RegState: &state}
+	upd := &repository.IMSSCSCFUpdate{SCSCF: a.name, Realm: a.realm, Peer: a.peer, PrivateID: a.privateID, Timestamp: &now,
+		RegState: state, AuthPending: authPending}
 	if err := h.store.UpdateIMSSCSCF(ctx, msisdn, upd); err != nil {
 		return err
 	}
 	h.pub.PublishIMSSCSCF(geored.PayloadIMSSCSCF{MSISDN: msisdn, SCSCF: upd.SCSCF, Realm: upd.Realm, Peer: upd.Peer,
-		PrivateID: upd.PrivateID, Timestamp: &now, RegState: &state})
+		PrivateID: upd.PrivateID, Timestamp: &now, RegState: state, AuthPending: authPending})
 	return nil
+}
+
+// clearAuthPending clears the authentication pending flag, keeping the
+// assignment and registration state, if it is set.
+func (h *Handlers) clearAuthPending(ctx context.Context, sub *models.IMSSubscriber, now time.Time) error {
+	if !authPending(sub) {
+		return nil
+	}
+	f := false
+	return h.storeSCSCF(ctx, sub.MSISDN, storedAssignment(sub), nil, &f, now)
+}
+
+// stateOf returns a pointer to the registration state s.
+func stateOf(s int) *int { return &s }
+
+func authPending(sub *models.IMSSubscriber) bool {
+	return sub.SCSCFAuthPending != nil && *sub.SCSCFAuthPending
 }
 
 func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error) {
@@ -89,7 +115,7 @@ func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	// subscriber record holds one Private Identity, so "registered with only
 	// one Private User Identity" always applies. IMS Restoration Procedures
 	// (S-CSCF reassignment pending flag, S-CSCF Restoration Information) are
-	// not supported.
+	// not supported yet, so the reassignment pending flag is never set.
 	stored := ""
 	if sub.SCSCF != nil {
 		stored = *sub.SCSCF
@@ -127,33 +153,53 @@ func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		}
 	}
 
-	switch satType {
-	case SATRegistration, SATReRegistration:
-		if err := h.setSCSCF(ctx, sub.MSISDN, assignmentFromSAR(&sar), models.IMSRegStateRegistered, now); err != nil {
-			return h.unableToComply(msg, sar.SessionID), err
-		}
-	case SATUnregisteredUser:
-		// "If there is already an S-CSCF assigned to the user and the
-		// requesting S-CSCF is not the same as the previously assigned
-		// S-CSCF, and IMS restoration procedures are not supported ... the
-		// HSS shall include the name of the previously assigned S-CSCF in
-		// the response message and the Experimental-Result-Code shall be set
-		// to DIAMETER_ERROR_IDENTITY_ALREADY_REGISTERED." That check applies
-		// only "If the P-CSCF-Restoration-Indication is not included in
-		// SAR-Flags AVP" (TS 29.228 §6.1.2.1); with it, processing goes on
-		// and the requesting S-CSCF's name is stored.
-		if stored != "" && stored != requesting && !restoration {
-			h.log.Warn("cx: SAR UNREGISTERED_USER from another S-CSCF",
-				zap.String("user", identity), zap.String("assigned", stored), zap.String("requesting", requesting))
-			ans := buildCxAnswer(msg, sar.SessionID, h.originHost, h.originRealm)
+	// Error in S-CSCF name, TS 29.228 §8.1.2 (§6.1.2.1 refers its "error
+	// situations: reception of an S-CSCF name different from the one stored
+	// in the HSS" there): "If the S-CSCF name sent in the
+	// Server-Assignment-Request command and the previously assigned S-CSCF
+	// name stored in the HSS are different and the S-CSCF reassignment
+	// pending flag is not set, then the HSS shall not overwrite the S-CSCF
+	// name. If the Server Assignment Type indicates NO_ASSIGNMENT, the HSS
+	// shall send a response to the S-CSCF with Result-Code value set to
+	// DIAMETER_UNABLE_TO_COMPLY. For all other Server Assignment Types, the
+	// HSS shall send a response to the S-CSCF with Experimental-Result-Code
+	// value set to DIAMETER_ERROR_IDENTITY_ALREADY_REGISTERED." §6.1.2.1
+	// step 5 adds, for REGISTRATION, RE_REGISTRATION and UNREGISTERED_USER,
+	// that "the HSS shall include the name of the previously assigned S-CSCF
+	// in the response message". The one exception: UNREGISTERED_USER with a
+	// P-CSCF-Restoration-Indication, where the check applies only "if ... a
+	// P-CSCF-Restoration-Indication is not included in SAR-Flags AVP"; there
+	// processing goes on and the requesting S-CSCF's name is stored.
+	if stored != "" && stored != requesting && !(satType == SATUnregisteredUser && restoration) {
+		h.log.Warn("cx: SAR from an S-CSCF other than the assigned one",
+			zap.String("user", identity), zap.String("assigned", stored), zap.String("requesting", requesting),
+			zap.Int("sat", satType))
+		ans := buildCxAnswer(msg, sar.SessionID, h.originHost, h.originRealm)
+		if satType == SATNoAssignment {
+			ans.NewAVP(avp.ResultCode, avp.Mbit, 0, datatype.Unsigned32(diam.UnableToComply))
+		} else {
 			ans.NewAVP(avpServerName, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.UTF8String(stored))
 			ans.NewAVP(avp.ExperimentalResult, avp.Mbit, 0, &diam.GroupedAVP{AVP: []*diam.AVP{
 				diam.NewAVP(avp.VendorID, avp.Mbit, 0, datatype.Unsigned32(Vendor3GPP)),
 				diam.NewAVP(avp.ExperimentalResultCode, avp.Mbit, 0, datatype.Unsigned32(DiameterErrorIdentityAlreadyRegistered)),
 			}})
-			addSupportedFeatures(ans)
-			return ans, nil
 		}
+		addSupportedFeatures(ans)
+		return ans, nil
+	}
+
+	switch satType {
+	case SATRegistration, SATReRegistration:
+		// "...the HSS shall set the registration state of the Public User
+		// Identity as registered (if not already registered) ... If the
+		// Public User Identity's authentication pending flag which is
+		// specific for the Private User Identity is set, the HSS shall clear
+		// it."
+		cleared := false
+		if err := h.storeSCSCF(ctx, sub.MSISDN, assignmentFromSAR(&sar), stateOf(models.IMSRegStateRegistered), &cleared, now); err != nil {
+			return h.unableToComply(msg, sar.SessionID), err
+		}
+	case SATUnregisteredUser:
 		// "...the HSS shall store the S-CSCF name." Not Registered or
 		// Unregistered: "set or keep the registration state ... as
 		// unregistered". Registered with IMS restoration procedures not
@@ -180,11 +226,16 @@ func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	case SATAuthenticationFailure, SATAuthenticationTimeout:
 		// "the HSS shall keep the registration state ... and only if the
 		// registration state ... is Not Registered, the HSS shall clear the
-		// S-CSCF name".
+		// S-CSCF name ... If the Public User Identity's authentication
+		// pending flag which is specific for the Private User Identity is
+		// set, the HSS shall clear it."
 		if state == models.IMSRegStateNotRegistered && stored != "" {
-			if err := h.setSCSCF(ctx, sub.MSISDN, scscfAssignment{}, models.IMSRegStateNotRegistered, now); err != nil {
+			cleared := false
+			if err := h.storeSCSCF(ctx, sub.MSISDN, scscfAssignment{}, stateOf(models.IMSRegStateNotRegistered), &cleared, now); err != nil {
 				return h.unableToComply(msg, sar.SessionID), err
 			}
+		} else if err := h.clearAuthPending(ctx, sub, now); err != nil {
+			return h.unableToComply(msg, sar.SessionID), err
 		}
 	}
 

@@ -12,6 +12,7 @@ import (
 
 	"github.com/svinson1121/vectorcore-hss/internal/crypto"
 	"github.com/svinson1121/vectorcore-hss/internal/diameter/avputil"
+	"github.com/svinson1121/vectorcore-hss/internal/models"
 	"github.com/svinson1121/vectorcore-hss/internal/repository"
 )
 
@@ -28,7 +29,7 @@ func (h *Handlers) MAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	imsi := normalizeIMSI(string(mar.UserName))
 
 	// Look up IMS subscriber by IMSI.
-	_, err := h.store.GetIMSSubscriberByIMSI(ctx, imsi)
+	sub, err := h.store.GetIMSSubscriberByIMSI(ctx, imsi)
 	if err == repository.ErrNotFound {
 		h.log.Warn("cx: MAR unknown IMSI", zap.String("imsi", imsi))
 		return avputil.ConstructFailureAnswer(msg, mar.SessionID, h.originHost, h.originRealm, DiameterErrorUserUnknown), err
@@ -80,6 +81,11 @@ func (h *Handlers) MAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		return h.unableToComply(msg, mar.SessionID), err
 	}
 
+	if err := h.marAssignSCSCF(ctx, &mar, sub); err != nil {
+		h.log.Error("cx: MAR S-CSCF name not stored", zap.String("imsi", imsi), zap.Error(err))
+		return h.unableToComply(msg, mar.SessionID), err
+	}
+
 	// SIP-Authenticate = RAND(16) || AUTN(16)
 	sipAuth := append(v.RAND, v.AUTN...)
 
@@ -101,4 +107,117 @@ func (h *Handlers) MAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	})
 	ans.NewAVP(avp.ResultCode, avp.Mbit, 0, datatype.Unsigned32(diam.Success))
 	return ans, nil
+}
+
+// marAssignSCSCF applies TS 29.228 §6.3.1 step 5 ("Check the registration
+// status of the Public User Identity received in the request") to the S-CSCF
+// name of the MAR. It runs once the authentication data can be returned, so
+// that a MAR that ends in an error changes nothing.
+//
+//   - Registered, name different: "the HSS shall overwrite the S-CSCF name
+//     ... [and] shall set the Public User Identity's authentication pending
+//     flag which is specific to the Private User Identity received in the
+//     request". Then §8.1.1 (cancellation of the old S-CSCF).
+//   - Registered, name identical: authentication data only.
+//   - Unregistered or Not Registered, name different or none stored: "the
+//     HSS shall store the S-CSCF name ... [and] shall set the ...
+//     authentication pending flag".
+//   - Unregistered or Not Registered, name identical: set the flag.
+//
+// The flag is set "If authentication scheme is neither NASS-Bundled nor
+// GIBA"; this HSS answers IMS-AKA only. The registration state is not
+// changed: SAR sets it (§6.1.2.1). It is written all the same, because a row
+// without a stored state reads as Registered once it has a name
+// (models.IMSSubscriber.RegState).
+//
+// A MAR for a synchronisation failure never changes the name, §8.1: "If the
+// new and previously assigned S-CSCF names sent in the
+// Multimedia-Auth-Request command are different and the
+// Multimedia-Auth-Request is not indicating synchronisation failure (i.e. the
+// request does not contain auts parameter), then the HSS shall overwrite the
+// S-CSCF name." Step 4 handles that MAR without reaching step 5.
+//
+// The RTR, PPR and §8.1.1 address is the S-CSCF "which originated the last
+// update of the name" (TS 29.228 tables 6.1.3.1, 6.2.2.1), so the MAR's
+// Origin-Host and Origin-Realm are stored with the name. The Private
+// Identity stored is the MAR's User-Name; a subscriber row has one.
+func (h *Handlers) marAssignSCSCF(ctx context.Context, mar *MAR, sub *models.IMSSubscriber) error {
+	if mar.SIPAuthDataItem != nil && len(mar.SIPAuthDataItem.SIPAuthorization) > 0 {
+		return nil
+	}
+	requesting := string(mar.ServerName)
+	if requesting == "" {
+		// Server-Name is mandatory in the MAR (TS 29.229 §6.1.7); there is
+		// no name to store.
+		h.log.Warn("cx: MAR without Server-Name; S-CSCF name not stored", zap.String("msisdn", sub.MSISDN))
+		return nil
+	}
+	stored := ""
+	if sub.SCSCF != nil {
+		stored = *sub.SCSCF
+	}
+	state := sub.RegState()
+	if state == models.IMSRegStateRegistered && stored == requesting {
+		return nil
+	}
+
+	now := time.Now()
+	pending := true
+	a := storedAssignment(sub)
+	if stored != requesting {
+		name, peer, realm, priv := requesting, string(mar.OriginHost), string(mar.OriginRealm), string(mar.UserName)
+		a = scscfAssignment{name: &name, peer: &peer, realm: &realm, privateID: &priv}
+	}
+	old := *sub
+	if err := h.storeSCSCF(ctx, sub.MSISDN, a, &state, &pending, now); err != nil {
+		return err
+	}
+	if state == models.IMSRegStateRegistered {
+		h.cancelOldSCSCF(&old, string(mar.OriginHost))
+	}
+	return nil
+}
+
+// cancelOldSCSCF is TS 29.228 §8.1.1, after a MAR has overwritten the S-CSCF
+// name of a registered user: "the HSS should de-register the registrations
+// in the old S-CSCF by using the Registration-Termination-Request command. In
+// this case, the HSS shall first check whether the deregistration is really
+// required by comparing the Diameter client address of the newly assigned
+// S-CSCF received in the MAR command to the Diameter client address stored
+// in the HSS. If the Diameter client addresses match, the deregistration
+// shall not be initiated."
+//
+// IMS Restoration Procedures are not supported yet, so the RTRs are, "in the
+// following order: 1. ... NEW_SERVER_ASSIGNED, for the Public User Identity
+// (with its associated Private User Identity), which is registered in the
+// new S-CSCF. 2. ... SERVER_CHANGE, for the user Public User Identities ...
+// which are not yet registered in the new S-CSCF." A subscriber row is one
+// implicit registration set (its tel and SIP URIs register together), so
+// every public identity is in the first group: one RTR, NEW_SERVER_ASSIGNED,
+// listing them all. It is sent in the background; the outcome is logged and
+// does not change the stored state, which now belongs to the new S-CSCF.
+func (h *Handlers) cancelOldSCSCF(old *models.IMSSubscriber, newPeer string) {
+	if old.SCSCFPeer != nil && *old.SCSCFPeer == newPeer {
+		return
+	}
+	h.background(func(ctx context.Context) {
+		ifc, err := h.profileOf(ctx, old)
+		if err != nil {
+			h.log.Warn("cx: RTR NEW_SERVER_ASSIGNED to the old S-CSCF not sent: iFC profile lookup failed",
+				zap.String("msisdn", old.MSISDN), zap.Error(err))
+			return
+		}
+		res, err := h.SendRTR(ctx, old, ifc, RTRReasonNewServerAssigned, "")
+		switch {
+		case err != nil:
+			h.log.Warn("cx: RTR NEW_SERVER_ASSIGNED to the old S-CSCF failed",
+				zap.String("msisdn", old.MSISDN), zap.String("scscf", scscfOf(old)), zap.Error(err))
+		case !res.Success():
+			h.log.Warn("cx: old S-CSCF refused RTR NEW_SERVER_ASSIGNED",
+				zap.String("msisdn", old.MSISDN), zap.String("scscf", scscfOf(old)), zap.Stringer("result", res))
+		default:
+			h.log.Info("cx: old S-CSCF de-registered the user (NEW_SERVER_ASSIGNED)",
+				zap.String("msisdn", old.MSISDN), zap.String("scscf", scscfOf(old)))
+		}
+	})
 }
