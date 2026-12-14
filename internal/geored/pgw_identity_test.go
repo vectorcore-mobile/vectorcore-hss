@@ -69,7 +69,7 @@ func TestGeoredPGWIdentityEvents(t *testing.T) {
 		MIPHomeAgentRealm: sp("epc.example.org"),
 		Source:            models.PGWIdentitySourceSWxPGWUpdate,
 		UpdatedAt:         origin,
-	}))), log)
+	}))), log, nil)
 
 	got, err := b.GetPGWIdentity(ctx, 77, "ims")
 	if err != nil {
@@ -80,13 +80,13 @@ func TestGeoredPGWIdentityEvents(t *testing.T) {
 		t.Fatalf("replicated = %+v", got)
 	}
 
-	applyEvent(ctx, b, wire(t, newEvent(EventPGWIdentityDel, PayloadPGWIdentityDel{IMSI: geoIMSI, APN: "IMS"})), log)
+	applyEvent(ctx, b, wire(t, newEvent(EventPGWIdentityDel, PayloadPGWIdentityDel{IMSI: geoIMSI, APN: "IMS"})), log, nil)
 	if _, err := b.GetPGWIdentity(ctx, 77, "ims"); err != repository.ErrNotFound {
 		t.Fatalf("after del: err=%v, want ErrNotFound", err)
 	}
 
 	// Unknown IMSI on this node: ignored.
-	applyEvent(ctx, b, wire(t, newEvent(EventPGWIdentityPut, PayloadPGWIdentity{IMSI: "001019999999999", APN: "ims", Source: "s6a_nor"})), log)
+	applyEvent(ctx, b, wire(t, newEvent(EventPGWIdentityPut, PayloadPGWIdentity{IMSI: "001019999999999", APN: "ims", Source: "s6a_nor"})), log, nil)
 	if ids, _ := b.ListAllPGWIdentities(ctx); len(ids) != 0 {
 		t.Fatalf("stored for unknown IMSI: %+v", ids)
 	}
@@ -100,13 +100,13 @@ func TestGeoredServingAAAEvents(t *testing.T) {
 
 	applyEvent(ctx, b, wire(t, newEvent(EventServingAAA, PayloadServingAAA{
 		IMSI: geoIMSI, ServingAAA: sp("aaa01.epc.example.org"), ServingAAARealm: sp("epc.example.org"), Timestamp: &now,
-	})), log)
+	})), log, nil)
 	sub, _ := b.GetSubscriberByIMSI(ctx, geoIMSI)
 	if sub.ServingAAA == nil || *sub.ServingAAA != "aaa01.epc.example.org" || *sub.ServingAAARealm != "epc.example.org" {
 		t.Fatalf("serving AAA = %v/%v", sub.ServingAAA, sub.ServingAAARealm)
 	}
 
-	applyEvent(ctx, b, wire(t, newEvent(EventServingAAA, PayloadServingAAA{IMSI: geoIMSI})), log)
+	applyEvent(ctx, b, wire(t, newEvent(EventServingAAA, PayloadServingAAA{IMSI: geoIMSI})), log, nil)
 	sub, _ = b.GetSubscriberByIMSI(ctx, geoIMSI)
 	if sub.ServingAAA != nil || sub.ServingAAARealm != nil {
 		t.Fatalf("serving AAA not cleared: %v", sub.ServingAAA)

@@ -58,6 +58,7 @@ type Server struct {
 	gxH   *gx.Handlers
 	s6cH  *s6c.Handlers
 	swxH  *swx.Handlers
+	rxH   *rx.Handlers
 	ct    *ConnTracker
 	pt    *PeerTracker
 }
@@ -80,6 +81,12 @@ func (s *Server) Peers() *PeerTracker { return s.pt }
 
 // CxHandlers returns the Cx handlers (HSS-initiated RTR/PPR).
 func (s *Server) CxHandlers() *cx.Handlers { return s.cxH }
+
+// GxSessionTerminated aborts the Rx sessions bound to a Gx session that
+// ended elsewhere: a CCR-T handled by a GeoRed peer (PCRF-5). TS 29.214
+// §4.4.6.1: "When an IP-CAN session is terminated, the PCRF shall inform the
+// AF about the IP-CAN session termination by sending an ASR".
+func (s *Server) GxSessionTerminated(gxSessionID string) { s.rxH.GxSessionTerminated(gxSessionID) }
 
 // S6aHandlers returns the S6a handler set, e.g. so the API layer can read
 // the recent auth failure ring buffer.
@@ -200,6 +207,7 @@ func NewServer(cfg *config.Config, store repository.Repository, log *zap.Logger)
 	s6aH.WithOnPGWIdentityChanged(swxH.SendPPRForIMSI)
 	s.swxH = swxH
 	rxH := rx.NewHandlers(cfg, store, log, ct)
+	s.rxH = rxH
 	gxH.OnSessionTerminated(rxH.GxSessionTerminated)
 	// CCR-U Charging-Rule-Reports: Rx informs the AF (TS 29.214 §4.4.6.2).
 	gxH.OnRuleReport(rxH.GxRuleReport)
