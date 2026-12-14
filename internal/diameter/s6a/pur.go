@@ -16,7 +16,7 @@ func (h *Handlers) pur(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	var pur PUR
 	if err := msg.Unmarshal(&pur); err != nil {
 		h.log.Error("s6a: PUR unmarshal failed", zap.Error(err))
-		return avputil.ConstructFailureAnswer(msg, "", h.originHost, h.originRealm, diam.UnableToComply), err
+		return avputil.ConstructBaseFailureAnswer(msg, "", h.originHost, h.originRealm, diam.UnableToComply), err
 	}
 
 	imsi := string(pur.UserName)
@@ -28,7 +28,7 @@ func (h *Handlers) pur(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		return avputil.ConstructFailureAnswer(msg, pur.SessionID, h.originHost, h.originRealm, avputil.DiameterErrorUserUnknown), err
 	}
 	if err != nil {
-		return avputil.ConstructFailureAnswer(msg, pur.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
+		return avputil.ConstructBaseFailureAnswer(msg, pur.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
 	}
 
 	smsRegistered := false

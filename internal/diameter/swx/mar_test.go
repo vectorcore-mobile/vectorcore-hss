@@ -200,13 +200,17 @@ func requireSuccess(t *testing.T, msg *diam.Message) {
 	}
 }
 
+// requireFailure checks the answer TS 29.273 §8.1.2.1.2 gives the cases it
+// does not specify: Result-Code DIAMETER_UNABLE_TO_COMPLY, no
+// Experimental-Result.
 func requireFailure(t *testing.T, msg *diam.Message) {
 	t.Helper()
-	if findAVPDirect(msg, avp.ExperimentalResult, 0) == nil {
-		t.Fatal("missing Experimental-Result")
+	if findAVPDirect(msg, avp.ExperimentalResult, 0) != nil {
+		t.Fatal("unexpected Experimental-Result")
 	}
-	if findAVPDirect(msg, avp.ResultCode, 0) != nil {
-		t.Fatal("failure answer unexpectedly included Result-Code")
+	rc := findAVPDirect(msg, avp.ResultCode, 0)
+	if rc == nil || uint32(rc.Data.(datatype.Unsigned32)) != diam.UnableToComply {
+		t.Fatalf("Result-Code = %v, want DIAMETER_UNABLE_TO_COMPLY", rc)
 	}
 }
 

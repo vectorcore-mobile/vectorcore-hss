@@ -12,8 +12,8 @@ const Vendor3GPP = uint32(10415)
 
 const (
 	DiameterErrorUserUnknown              = uint32(5001)
-	DiameterErrorUnknownEPSSubscription   = uint32(5004)
-	DiameterErrorRoamingNotAllowed        = uint32(5006) // 3GPP TS 29.272 — PLMN not allowed
+	DiameterErrorUnknownEPSSubscription   = uint32(5420) // TS 29.272 §7.4.3.2
+	DiameterErrorRoamingNotAllowed        = uint32(5004) // TS 29.272 §7.4.3.4
 	DiameterErrorMWDListFull              = uint32(5558) // 3GPP TS 29.338 — Message Waiting Data list full
 	DiameterAuthenticationDataUnavailable = uint32(4181)
 )

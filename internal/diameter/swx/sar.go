@@ -30,7 +30,7 @@ func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	var sar SAR
 	if err := msg.Unmarshal(&sar); err != nil {
 		h.log.Error("swx: SAR unmarshal failed", zap.Error(err))
-		return avputil.ConstructFailureAnswer(msg, "", h.originHost, h.originRealm, diam.UnableToComply), err
+		return avputil.ConstructBaseFailureAnswer(msg, "", h.originHost, h.originRealm, diam.UnableToComply), err
 	}
 
 	imsi := string(sar.UserName)
@@ -43,7 +43,7 @@ func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		return avputil.ConstructFailureAnswer(msg, sar.SessionID, h.originHost, h.originRealm, DiameterErrorUserUnknown), err
 	}
 	if err != nil {
-		return avputil.ConstructFailureAnswer(msg, sar.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
+		return avputil.ConstructBaseFailureAnswer(msg, sar.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
 	}
 
 	satType := int(sar.ServerAssignmentType)
