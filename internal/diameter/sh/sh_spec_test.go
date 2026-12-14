@@ -256,6 +256,7 @@ func parseWrittenMessage(t *testing.T, conn *captureConn) *diam.Message {
 }
 
 type shStore struct {
+	ifcs          map[int]*models.IFCProfile
 	byMSISDN      map[string]*models.IMSSubscriber
 	byIMSI        map[string]*models.IMSSubscriber
 	msisdnLookups []string
@@ -290,7 +291,10 @@ func (s *shStore) GetIMSSubscriberByIMSI(_ context.Context, imsi string) (*model
 	return nil, repository.ErrNotFound
 }
 
-func (s *shStore) GetIFCProfileByID(_ context.Context, _ int) (*models.IFCProfile, error) {
+func (s *shStore) GetIFCProfileByID(_ context.Context, id int) (*models.IFCProfile, error) {
+	if p, ok := s.ifcs[id]; ok {
+		return p, nil
+	}
 	return nil, repository.ErrNotFound
 }
 

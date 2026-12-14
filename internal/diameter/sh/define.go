@@ -11,21 +11,33 @@ const (
 	// DiameterErrorUserDataCannotBeRead: "The requested user data is not
 	// allowed to be read" (TS 29.329 §6.2.2.3).
 	DiameterErrorUserDataCannotBeRead = uint32(5102)
+	// DiameterErrorOperationNotAllowed (TS 29.329 §6.2.2.2, 5101).
+	DiameterErrorOperationNotAllowed = uint32(5101)
+	// DiameterErrorFeatureUnsupported (TS 29.329 §6.2.2.8, 5011, defined in
+	// TS 29.229 §6.2.2.11).
+	DiameterErrorFeatureUnsupported = uint32(5011)
+
+	// Identity-Set values (TS 29.329 §6.3.10).
+	IdentitySetAll        = int32(0)
+	IdentitySetRegistered = int32(1)
+	IdentitySetImplicit   = int32(2)
+	IdentitySetAlias      = int32(3)
 
 	// Data-Reference values (3GPP TS 29.328 §6.3.2)
-	DataReferenceRepositoryData       = int32(0)
-	DataReferenceIMSPublicIdentity    = int32(10)
-	DataReferenceIMSUserState         = int32(11)
-	DataReferenceSCSCFName            = int32(12)
+	DataReferenceRepositoryData        = int32(0)
+	DataReferenceIMSPublicIdentity     = int32(10)
+	DataReferenceIMSUserState          = int32(11)
+	DataReferenceSCSCFName             = int32(12)
 	DataReferenceInitialFilterCriteria = int32(13)
-	DataReferenceLocationInformation  = int32(14)
-	DataReferenceUserState            = int32(15)
-	DataReferenceMSISDN               = int32(17)
+	DataReferenceLocationInformation   = int32(14)
+	DataReferenceUserState             = int32(15)
+	DataReferenceMSISDN                = int32(17)
 
 	avpUserIdentity   = uint32(700)
 	avpMSISDN         = uint32(701)
 	avpUserData       = uint32(702) // Sh-User-Data (TS 29.329); NOT 606 which is Cx-User-Data (TS 29.229)
 	avpDataReference  = uint32(703)
+	avpIdentitySet    = uint32(708) // TS 29.329 §6.3.10
 	avpPublicIdentity = uint32(601)
 )
 
