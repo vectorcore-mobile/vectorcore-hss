@@ -14,7 +14,7 @@ import (
 	"github.com/svinson1121/vectorcore-hss/internal/repository"
 )
 
-func (h *Handlers) UAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error) {
+func (h *Handlers) uar(conn diam.Conn, msg *diam.Message) (*diam.Message, error) {
 	var uar UAR
 	if err := msg.Unmarshal(&uar); err != nil {
 		h.log.Error("cx: UAR unmarshal failed", zap.Error(err))

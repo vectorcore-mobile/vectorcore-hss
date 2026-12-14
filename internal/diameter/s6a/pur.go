@@ -12,7 +12,7 @@ import (
 	"github.com/svinson1121/vectorcore-hss/internal/repository"
 )
 
-func (h *Handlers) PUR(conn diam.Conn, msg *diam.Message) (*diam.Message, error) {
+func (h *Handlers) pur(conn diam.Conn, msg *diam.Message) (*diam.Message, error) {
 	var pur PUR
 	if err := msg.Unmarshal(&pur); err != nil {
 		h.log.Error("s6a: PUR unmarshal failed", zap.Error(err))

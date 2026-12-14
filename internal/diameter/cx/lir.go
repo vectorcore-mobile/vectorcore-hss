@@ -15,7 +15,7 @@ import (
 	"github.com/svinson1121/vectorcore-hss/internal/repository"
 )
 
-func (h *Handlers) LIR(conn diam.Conn, msg *diam.Message) (*diam.Message, error) {
+func (h *Handlers) lir(conn diam.Conn, msg *diam.Message) (*diam.Message, error) {
 	var lir LIR
 	if err := msg.Unmarshal(&lir); err != nil {
 		h.log.Error("cx: LIR unmarshal failed", zap.Error(err))

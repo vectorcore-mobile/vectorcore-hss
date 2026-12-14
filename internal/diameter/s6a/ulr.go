@@ -17,7 +17,7 @@ import (
 	"github.com/svinson1121/vectorcore-hss/internal/repository"
 )
 
-func (h *Handlers) ULR(conn diam.Conn, msg *diam.Message) (*diam.Message, error) {
+func (h *Handlers) ulr(conn diam.Conn, msg *diam.Message) (*diam.Message, error) {
 	var ulr ULR
 	if err := msg.Unmarshal(&ulr); err != nil {
 		h.log.Error("s6a: ULR unmarshal failed", zap.Error(err))

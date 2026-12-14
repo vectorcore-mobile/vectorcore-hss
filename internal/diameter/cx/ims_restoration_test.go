@@ -49,9 +49,26 @@ func restorationInfo(contact string) *diam.AVP {
 	}})
 }
 
-// sarWith is a SAR from serverName of type sat, through the wire, with
-// extra AVPs.
+// imsRestorationFeature is Supported-Features list 1 bit 2,
+// IMSRestorationInd (TS 29.229 table 7.1.1), 'M' bit set.
+func imsRestorationFeature() *diam.AVP {
+	return diam.NewAVP(avp.SupportedFeatures, avp.Mbit|avp.Vbit, Vendor3GPP, &diam.GroupedAVP{AVP: []*diam.AVP{
+		diam.NewAVP(avp.VendorID, avp.Mbit, 0, datatype.Unsigned32(Vendor3GPP)),
+		diam.NewAVP(avpFeatureListID, avp.Vbit, Vendor3GPP, datatype.Unsigned32(1)),
+		diam.NewAVP(avpFeatureList, avp.Vbit, Vendor3GPP, datatype.Unsigned32(1<<2)),
+	}})
+}
+
+// sarWith is a SAR of type sat from serverName, an S-CSCF supporting
+// IMSRestorationInd, through the wire, with extra AVPs.
 func sarWith(t *testing.T, serverName string, sat int, extra ...*diam.AVP) *diam.Message {
+	t.Helper()
+	return sarFrom(t, serverName, sat, append([]*diam.AVP{imsRestorationFeature()}, extra...)...)
+}
+
+// sarFrom is a SAR of type sat from serverName, through the wire, with
+// extra AVPs only.
+func sarFrom(t *testing.T, serverName string, sat int, extra ...*diam.AVP) *diam.Message {
 	t.Helper()
 	req := newSARRequest(serverName, sat)
 	for _, a := range extra {
@@ -335,5 +352,35 @@ func TestSARPCSCFRestorationClearsRestorationInformation(t *testing.T) {
 	requireState(t, store, scscfA, models.IMSRegStateUnregistered)
 	if len(store.sub.SCSCFRestorationInfo) != 0 || findCxAVP(ans, avpSCSCFRestorationInfo, Vendor3GPP) != nil {
 		t.Fatal("restoration information kept or returned")
+	}
+}
+
+// TS 29.229 table 7.1.1, IMSRestorationInd: "If the S-CSCF does not support
+// this feature, the HSS shall not send the IMS Restoration Information to the
+// S-CSCF." The stored information stays for an S-CSCF that supports it.
+func TestSARRestorationInformationNeedsFeature(t *testing.T) {
+	h, store, _ := newSARTest(t, nil, nil)
+	requireResultCodeSuccess(t, runSAR(t, h, sarWith(t, scscfA, SATRegistration, restorationInfo("<sip:ue1@192.0.2.1:5060>"))))
+
+	// NO_ASSIGNMENT: the profile, no information.
+	saa := runSAR(t, h, sarFrom(t, scscfA, SATNoAssignment))
+	requireResultCodeSuccess(t, saa)
+	if c := answerContact(t, saa); c != "" {
+		t.Fatalf("NO_ASSIGNMENT Contact = %q, want no information", c)
+	}
+	// UNREGISTERED_USER while registered: as if none were stored (TS 23.380
+	// §4.5.2): DIAMETER_SUCCESS, Unregistered.
+	saa = runSAR(t, h, sarFrom(t, scscfA, SATUnregisteredUser))
+	requireResultCodeSuccess(t, saa)
+	if c := answerContact(t, saa); c != "" {
+		t.Fatalf("UNREGISTERED_USER Contact = %q, want no information", c)
+	}
+	requireState(t, store, scscfA, models.IMSRegStateUnregistered)
+	if len(store.sub.SCSCFRestorationInfo) == 0 {
+		t.Fatal("stored information cleared")
+	}
+	saa = runSAR(t, h, sarWith(t, scscfA, SATNoAssignment))
+	if c := answerContact(t, saa); c != "<sip:ue1@192.0.2.1:5060>" {
+		t.Fatalf("NO_ASSIGNMENT with the feature: Contact = %q", c)
 	}
 }

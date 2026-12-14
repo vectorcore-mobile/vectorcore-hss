@@ -108,7 +108,7 @@ func reassignPending(sub *models.IMSSubscriber) bool {
 	return sub.SCSCFReassignPending != nil && *sub.SCSCFReassignPending
 }
 
-func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error) {
+func (h *Handlers) sar(conn diam.Conn, msg *diam.Message) (*diam.Message, error) {
 	var sar SAR
 	if err := msg.Unmarshal(&sar); err != nil {
 		h.log.Error("cx: SAR unmarshal failed", zap.Error(err))
@@ -176,7 +176,6 @@ func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 				diam.NewAVP(avp.VendorID, avp.Mbit, 0, datatype.Unsigned32(Vendor3GPP)),
 				diam.NewAVP(avp.ExperimentalResultCode, avp.Mbit, 0, datatype.Unsigned32(DiameterErrorServingNodeFeatureUnsupported)),
 			}})
-			addSupportedFeatures(ans)
 			return ans, nil
 		}
 	}
@@ -220,7 +219,6 @@ func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 				diam.NewAVP(avp.ExperimentalResultCode, avp.Mbit, 0, datatype.Unsigned32(DiameterErrorIdentityAlreadyRegistered)),
 			}})
 		}
-		addSupportedFeatures(ans)
 		return ans, nil
 	}
 
@@ -232,7 +230,15 @@ func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		h.log.Error("cx: SAR S-CSCF Restoration Information unusable", zap.String("user", identity), zap.Error(err))
 		return h.unableToComply(msg, sar.SessionID), err
 	}
-	answerInfo := sub.SCSCFRestorationInfo // sent back, where the SAA carries it
+	// The stored information, as far as this S-CSCF may see it: TS 29.229
+	// table 7.1.1, IMSRestorationInd: "If the S-CSCF does not support this
+	// feature, the HSS shall not send the IMS Restoration Information to the
+	// S-CSCF." For such an S-CSCF none is stored.
+	storedInfo := sub.SCSCFRestorationInfo
+	if avputil.OfferedFeatureList(msg, featureListID1)&featureIMSRestoration == 0 {
+		storedInfo = nil
+	}
+	answerInfo := storedInfo // sent back, where the SAA carries it
 	sendInfo := false
 	inAssignmentType := false // DIAMETER_ERROR_IN_ASSIGNMENT_TYPE with the profile and the information
 
@@ -261,7 +267,7 @@ func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		// of its one Private Identity. Nothing is stored: the S-CSCF follows
 		// with a RE_REGISTRATION (TS 23.380 §4.2.3).
 		if satType == SATRegistration && multipleRegistration(msg) && state == models.IMSRegStateRegistered &&
-			len(sub.SCSCFRestorationInfo) > 0 {
+			len(storedInfo) > 0 {
 			sendInfo, inAssignmentType = true, true
 			break
 		}
@@ -299,7 +305,7 @@ func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 			// Unregistered and clear any S-CSCF Restoration Information".
 			none := []byte{}
 			c.restorationInfo, answerInfo, sendInfo = &none, nil, false
-		case state == models.IMSRegStateRegistered && len(sub.SCSCFRestorationInfo) > 0:
+		case state == models.IMSRegStateRegistered && len(storedInfo) > 0:
 			// Registered, IMS Restoration Procedures supported, no P-CSCF
 			// restoration: "the HSS shall include in the response all S-CSCF
 			// Restoration Information related with the Public User Identity
@@ -406,7 +412,6 @@ func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		h.log.Debug("cx: SAR success", zap.String("user", identity), zap.Int("sat", satType))
 		ans.NewAVP(avp.ResultCode, avp.Mbit, 0, datatype.Unsigned32(diam.Success))
 	}
-	addSupportedFeatures(ans)
 	return ans, nil
 }
 

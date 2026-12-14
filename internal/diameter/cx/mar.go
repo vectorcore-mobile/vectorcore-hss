@@ -16,7 +16,7 @@ import (
 	"github.com/svinson1121/vectorcore-hss/internal/repository"
 )
 
-func (h *Handlers) MAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error) {
+func (h *Handlers) mar(conn diam.Conn, msg *diam.Message) (*diam.Message, error) {
 	var mar MAR
 	if err := msg.Unmarshal(&mar); err != nil {
 		h.log.Error("cx: MAR unmarshal failed", zap.Error(err))

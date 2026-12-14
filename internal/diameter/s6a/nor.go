@@ -33,7 +33,7 @@ type NOR struct {
 	MaximumUEAvailabilityTime datatype.Time             `avp:"Maximum-UE-Availability-Time,omitempty"`
 }
 
-func (h *Handlers) NOR(conn diam.Conn, msg *diam.Message) (*diam.Message, error) {
+func (h *Handlers) nor(conn diam.Conn, msg *diam.Message) (*diam.Message, error) {
 	var req NOR
 	if err := msg.Unmarshal(&req); err != nil {
 		h.log.Error("s6a: NOR unmarshal failed", zap.Error(err))

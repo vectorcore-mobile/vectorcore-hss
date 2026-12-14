@@ -59,8 +59,8 @@ func requireSupportedFeatures(t *testing.T, ans *diam.Message) {
 			list = uint32(c.Data.(datatype.Unsigned32))
 		}
 	}
-	if id != 1 || list != 1<<3 {
-		t.Fatalf("Supported-Features = list %d bits %#x, want list 1 bit 3", id, list)
+	if id != 1 || list != 1<<2|1<<3 {
+		t.Fatalf("Supported-Features = list %d bits %#x, want list 1 bits 2 and 3", id, list)
 	}
 }
 

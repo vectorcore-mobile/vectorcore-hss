@@ -4,8 +4,10 @@ import (
 	"context"
 
 	"github.com/fiorix/go-diameter/v4/diam"
-	"github.com/fiorix/go-diameter/v4/diam/avp"
 	"github.com/fiorix/go-diameter/v4/diam/datatype"
+	"go.uber.org/zap"
+
+	"github.com/svinson1121/vectorcore-hss/internal/diameter/avputil"
 )
 
 // HSS-based P-CSCF restoration (TS 23.380 §5.4.2.1; TS 29.228 §6.1.2.1).
@@ -18,12 +20,17 @@ const (
 	avpFeatureList     = uint32(630) // TS 29.229 §6.3.31
 	sarFlagRestoration = uint32(1 << 0)
 
-	// featureListID1 and featurePCSCFRestoration: Feature-List-ID 1, bit 3
-	// P-CSCF-Restoration-mechanism (TS 29.229 table 7.1.1), the only Cx
-	// feature this HSS implements.
+	// Feature-List-ID 1 (TS 29.229 table 7.1.1): bit 2 IMSRestorationInd and
+	// bit 3 P-CSCF-Restoration-mechanism are the Cx features this HSS
+	// implements. Bit 0 SiFC is not; nor is bit 1 AliasInd, which the table
+	// marks mandatory (HSS-24).
 	featureListID1          = uint32(1)
+	featureIMSRestoration   = uint32(1 << 2)
 	featurePCSCFRestoration = uint32(1 << 3)
 )
+
+// cxFeatures is the complete set of Cx features this HSS supports.
+var cxFeatures = avputil.Features{featureListID1: featureIMSRestoration | featurePCSCFRestoration}
 
 // PCSCFRestorer is the S6a side of HSS-based P-CSCF restoration.
 type PCSCFRestorer interface {
@@ -62,14 +69,34 @@ func (h *Handlers) restorationSupported(ctx context.Context, imsi string) (bool,
 	return h.restorer.PCSCFRestorationSupported(ctx, imsi)
 }
 
-// addSupportedFeatures adds the features this HSS supports to a Cx answer:
-// TS 29.229 §7.2.1, "the answer application message shall include
-// Supported-Features AVPs identifying the complete set of features that it
-// supports", with the 'M' bit never set in an answer.
-func addSupportedFeatures(ans *diam.Message) {
-	ans.NewAVP(avp.SupportedFeatures, avp.Vbit, Vendor3GPP, &diam.GroupedAVP{AVP: []*diam.AVP{
-		diam.NewAVP(avp.VendorID, avp.Mbit, 0, datatype.Unsigned32(Vendor3GPP)),
-		diam.NewAVP(avpFeatureListID, avp.Vbit, Vendor3GPP, datatype.Unsigned32(featureListID1)),
-		diam.NewAVP(avpFeatureList, avp.Vbit, Vendor3GPP, datatype.Unsigned32(featurePCSCFRestoration)),
-	}})
+// withFeatures runs a Cx request handler under TS 29.229 §7.2.1: a request
+// whose Supported-Features with the 'M' bit set names a feature this HSS
+// does not support gets DIAMETER_ERROR_FEATURE_UNSUPPORTED; every answer
+// carries the Supported-Features of cxFeatures.
+func (h *Handlers) withFeatures(conn diam.Conn, msg *diam.Message, f avputil.HandlerFunc) (*diam.Message, error) {
+	if avputil.UnsupportedFeatures(msg, cxFeatures) {
+		h.log.Warn("cx: request requires a feature this HSS does not support (DIAMETER_ERROR_FEATURE_UNSUPPORTED)",
+			zap.Uint32("command", msg.Header.CommandCode))
+	}
+	return avputil.WithFeatures(conn, msg, h.originHost, h.originRealm, cxFeatures, f)
+}
+
+// UAR handles a User-Authorization-Request (TS 29.228 §6.1.1).
+func (h *Handlers) UAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error) {
+	return h.withFeatures(conn, msg, h.uar)
+}
+
+// SAR handles a Server-Assignment-Request (TS 29.228 §6.1.2).
+func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error) {
+	return h.withFeatures(conn, msg, h.sar)
+}
+
+// LIR handles a Location-Info-Request (TS 29.228 §6.1.4).
+func (h *Handlers) LIR(conn diam.Conn, msg *diam.Message) (*diam.Message, error) {
+	return h.withFeatures(conn, msg, h.lir)
+}
+
+// MAR handles a Multimedia-Auth-Request (TS 29.228 §6.3).
+func (h *Handlers) MAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error) {
+	return h.withFeatures(conn, msg, h.mar)
 }
