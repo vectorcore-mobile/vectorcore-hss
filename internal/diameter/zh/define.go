@@ -26,4 +26,15 @@ type MAR struct {
 	OriginRealm datatype.DiameterIdentity `avp:"Origin-Realm"`
 	// User-Name carries the IMPI, typically in NAI format: IMSI@realm.
 	UserName datatype.UTF8String `avp:"User-Name"`
+	// SIPAuthDataItem: "If the Authentication Request is triggered by a
+	// synchronization failure ... the BSF shall include the
+	// SIP-Auth-Data-Item AVP within the MAR message according to 3GPP TS
+	// 29.228" (TS 29.109 §4.2 step 1): SIP-Authorization is then RAND||AUTS.
+	SIPAuthDataItem *MARSIPAuthDataItem `avp:"SIP-Auth-Data-Item,omitempty"`
+}
+
+// MARSIPAuthDataItem is the SIP-Auth-Data-Item of a Zh MAR.
+type MARSIPAuthDataItem struct {
+	SIPAuthenticationScheme datatype.UTF8String  `avp:"SIP-Authentication-Scheme,omitempty"`
+	SIPAuthorization        datatype.OctetString `avp:"SIP-Authorization,omitempty"`
 }

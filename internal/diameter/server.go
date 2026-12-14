@@ -59,6 +59,7 @@ type Server struct {
 	s6cH  *s6c.Handlers
 	swxH  *swx.Handlers
 	rxH   *rx.Handlers
+	zhH   *zh.Handlers
 	ct    *ConnTracker
 	pt    *PeerTracker
 }
@@ -106,6 +107,7 @@ func (s *Server) WithGeored(pub geored.TypedPublisher) *Server {
 	s.cxH.WithGeored(pub)
 	s.gxH.WithGeored(pub)
 	s.swxH.WithGeored(pub)
+	s.zhH.WithGeored(pub)
 	return s
 }
 
@@ -220,6 +222,7 @@ func NewServer(cfg *config.Config, store repository.Repository, log *zap.Logger)
 	machine.HandleIdx(diam.CommandIndex{AppID: gx.AppIDGx, Code: 258, Request: false}, diam.HandlerFunc(rxH.HandleAnswer))
 	slhH := slh.NewHandlers(cfg, store, log)
 	zhH := zh.NewHandlers(cfg, store, log)
+	s.zhH = zhH
 	// Admission control: bounds how many S6a and Gx handler executions may
 	// run concurrently, independent of each other. This is what prevents a
 	// burst of S6a AIR/ULR requests (e.g. from a mass eNB/MME reconnect)
