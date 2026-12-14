@@ -37,6 +37,16 @@ func (s *multiStore) GetIMSSubscriberByIMSI(_ context.Context, imsi string) (*mo
 	return nil, repository.ErrNotFound
 }
 
+func (s *multiStore) UpdateIMSSCSCF(_ context.Context, msisdn string, u *repository.IMSSCSCFUpdate) error {
+	for _, sub := range s.subs {
+		if sub.MSISDN == msisdn {
+			applySCSCFUpdate(sub, u)
+			return nil
+		}
+	}
+	return repository.ErrNotFound
+}
+
 func twoSubscribers() *multiStore {
 	return &multiStore{subs: []*models.IMSSubscriber{
 		{IMSSubscriberID: 1, MSISDN: "16752012832", IMSI: strp("311435000070570")},

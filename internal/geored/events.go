@@ -113,6 +113,11 @@ type PayloadIMSSCSCF struct {
 	// AuthPending is the authentication pending flag (TS 29.228 §3). Absent
 	// from older peers, or when unchanged: the receiver leaves it as it is.
 	AuthPending *bool `json:"auth_pending,omitempty"`
+	// ReassignPending is the S-CSCF reassignment pending flag and
+	// RestorationInfo the S-CSCF Restoration Information (TS 29.228 §3,
+	// §7.21). Absent: unchanged; RestorationInfo empty: cleared.
+	ReassignPending *bool   `json:"reassign_pending,omitempty"`
+	RestorationInfo *[]byte `json:"restoration_info,omitempty"`
 }
 
 type PayloadIMSPCSCF struct {

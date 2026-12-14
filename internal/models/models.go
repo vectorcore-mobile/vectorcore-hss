@@ -448,6 +448,17 @@ type IMSSubscriber struct {
 	// 5), cleared by SAR (§6.1.2.1), read by UAR (§6.1.1.1 step 6). The flag
 	// is per pair; a row holds one pair. nil: not set.
 	SCSCFAuthPending *bool `gorm:"column:scscf_auth_pending" json:"scscf_auth_pending,omitempty"`
+	// SCSCFReassignPending is the S-CSCF reassignment pending flag (TS 29.228
+	// §3): "the subscription may be reassigned to a new S-CSCF (i.e. the
+	// current S-CSCF is not responding)". Set by UAR and LIR with
+	// REGISTRATION_AND_CAPABILITIES, reset when a SAR or MAR from another
+	// S-CSCF overwrites the name, and cleared with the name. nil: not set.
+	SCSCFReassignPending *bool `gorm:"column:scscf_reassign_pending" json:"scscf_reassign_pending,omitempty"`
+	// SCSCFRestorationInfo is the S-CSCF Restoration Information (TS 29.228
+	// §7.21; the SCSCF-Restoration-Info AVP, TS 29.229 §6.3.46, as received),
+	// "associated with the Private User Identity and the Implicit
+	// Registration Set" of a SAR. A row holds one of each. Empty: none.
+	SCSCFRestorationInfo []byte `gorm:"column:scscf_restoration_info" json:"scscf_restoration_info,omitempty"`
 }
 
 func (IMSSubscriber) TableName() string { return "ims_subscriber" }

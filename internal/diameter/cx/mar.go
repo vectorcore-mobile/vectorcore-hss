@@ -169,7 +169,15 @@ func (h *Handlers) marAssignSCSCF(ctx context.Context, mar *MAR, sub *models.IMS
 		a = scscfAssignment{name: &name, peer: &peer, realm: &realm, privateID: &priv}
 	}
 	old := *sub
-	if err := h.storeSCSCF(ctx, sub.MSISDN, a, &state, &pending, now); err != nil {
+	c := scscfChange{state: &state, authPending: &pending}
+	if state == models.IMSRegStateRegistered && stored != requesting && reassignPending(sub) {
+		// "If IMS restoration procedures are supported and the S-CSCF
+		// reassignment pending flag is set, the HSS shall reset the flag and
+		// keep the S-CSCF restoration information associated with the Public
+		// User Identity."
+		c.reassignPending = boolp(false)
+	}
+	if err := h.storeSCSCF(ctx, sub.MSISDN, a, c, now); err != nil {
 		return err
 	}
 	if state == models.IMSRegStateRegistered {
@@ -187,14 +195,12 @@ func (h *Handlers) marAssignSCSCF(ctx context.Context, mar *MAR, sub *models.IMS
 // in the HSS. If the Diameter client addresses match, the deregistration
 // shall not be initiated."
 //
-// IMS Restoration Procedures are not supported yet, so the RTRs are, "in the
-// following order: 1. ... NEW_SERVER_ASSIGNED, for the Public User Identity
-// (with its associated Private User Identity), which is registered in the
-// new S-CSCF. 2. ... SERVER_CHANGE, for the user Public User Identities ...
-// which are not yet registered in the new S-CSCF." A subscriber row is one
-// implicit registration set (its tel and SIP URIs register together), so
-// every public identity is in the first group: one RTR, NEW_SERVER_ASSIGNED,
-// listing them all. It is sent in the background; the outcome is logged and
+// IMS Restoration Procedures are supported, so: "Registration-Termination-
+// Request shall be sent for all Public User Identities (with their
+// associated Private User Identities), with Deregistration-Reason AVP value
+// set to NEW_SERVER_ASSIGNED." A subscriber row is one implicit registration
+// set with one Private Identity: one RTR, NEW_SERVER_ASSIGNED, listing every
+// public identity. It is sent in the background; the outcome is logged and
 // does not change the stored state, which now belongs to the new S-CSCF.
 func (h *Handlers) cancelOldSCSCF(old *models.IMSSubscriber, newPeer string) {
 	if old.SCSCFPeer != nil && *old.SCSCFPeer == newPeer {

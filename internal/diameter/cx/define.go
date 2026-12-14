@@ -17,6 +17,7 @@ const (
 	DiameterErrorRoamingNotAllowed     = uint32(5004)
 	DiameterErrorIdentityNotRegistered = uint32(5003)
 	DiameterErrorIdentityAlreadyRegistered = uint32(5005) // TS 29.229 §6.2.2.5
+	DiameterErrorInAssignmentType          = uint32(5007) // TS 29.229 §6.2.2.7
 	DiameterErrorAuthSchemeNotSupported = uint32(5013)
 	// DiameterErrorServingNodeFeatureUnsupported: the HSS supports the
 	// P-CSCF-Restoration-mechanism feature, but none of the user serving
@@ -49,6 +50,10 @@ const (
 	avpServerCapabilities       = uint32(603)
 	avpOriginatingRequest       = uint32(633) // TS 29.229 §6.3.34
 	avpIdentityWithEmergencyRegistration = uint32(651) // TS 29.229 §6.3.57
+	// IMS Restoration Procedures (TS 29.229 §6.3.44, §6.3.46, §6.3.51).
+	avpUARFlags                       = uint32(637)
+	avpSCSCFRestorationInfo           = uint32(639)
+	avpMultipleRegistrationIndication = uint32(648)
 	avpMandatoryCapability      = uint32(604)
 	avpOptionalCapability       = uint32(605)
 	avpUserData                 = uint32(606)

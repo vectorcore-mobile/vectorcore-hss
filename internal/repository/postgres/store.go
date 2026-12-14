@@ -414,6 +414,16 @@ func (s *Store) UpdateIMSSCSCF(ctx context.Context, msisdn string, update *repos
 	if update.AuthPending != nil {
 		updates["scscf_auth_pending"] = *update.AuthPending
 	}
+	if update.ReassignPending != nil {
+		updates["scscf_reassign_pending"] = *update.ReassignPending
+	}
+	if update.RestorationInfo != nil {
+		if len(*update.RestorationInfo) == 0 {
+			updates["scscf_restoration_info"] = nil
+		} else {
+			updates["scscf_restoration_info"] = *update.RestorationInfo
+		}
+	}
 	return s.db.WithContext(ctx).Model(&models.IMSSubscriber{}).Where("msisdn = ?", msisdn).Updates(updates).Error
 }
 

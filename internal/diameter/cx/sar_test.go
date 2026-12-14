@@ -22,17 +22,33 @@ type sarStore struct {
 
 func (s *sarStore) UpdateIMSSCSCF(_ context.Context, _ string, u *repository.IMSSCSCFUpdate) error {
 	s.updates++
-	s.sub.SCSCF, s.sub.SCSCFRealm, s.sub.SCSCFPeer, s.sub.SCSCFTimestamp = u.SCSCF, u.Realm, u.Peer, u.Timestamp
-	s.sub.SCSCFPrivateID = u.PrivateID
+	applySCSCFUpdate(s.sub, u)
+	return nil
+}
+
+// applySCSCFUpdate applies u to sub as the database does
+// (postgres.Store.UpdateIMSSCSCF).
+func applySCSCFUpdate(sub *models.IMSSubscriber, u *repository.IMSSCSCFUpdate) {
+	sub.SCSCF, sub.SCSCFRealm, sub.SCSCFPeer, sub.SCSCFTimestamp = u.SCSCF, u.Realm, u.Peer, u.Timestamp
+	sub.SCSCFPrivateID = u.PrivateID
 	if u.RegState != nil {
 		v := *u.RegState
-		s.sub.SCSCFRegState = &v
+		sub.SCSCFRegState = &v
 	}
 	if u.AuthPending != nil {
 		v := *u.AuthPending
-		s.sub.SCSCFAuthPending = &v
+		sub.SCSCFAuthPending = &v
 	}
-	return nil
+	if u.ReassignPending != nil {
+		v := *u.ReassignPending
+		sub.SCSCFReassignPending = &v
+	}
+	if u.RestorationInfo != nil {
+		sub.SCSCFRestorationInfo = nil
+		if len(*u.RestorationInfo) > 0 {
+			sub.SCSCFRestorationInfo = append([]byte(nil), *u.RestorationInfo...)
+		}
+	}
 }
 
 type scscfPublisher struct {

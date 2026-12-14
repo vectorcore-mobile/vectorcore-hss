@@ -40,6 +40,31 @@ func (h *Handlers) LIR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		return h.unableToComply(msg, lir.SessionID), err
 	}
 
+	// Step 2 is for Public Service Identities, which this HSS does not hold.
+	// Step 2a: "If IMS Restoration procedures are supported, the HSS shall
+	// check if User-Authorization-Type was received in the request, and if
+	// the value is REGISTRATION_AND_CAPABILITIES: ... the HSS may return the
+	// Server-Capabilities AVP ... Also the HSS shall set the S-CSCF
+	// reassignment pending flag and allow overwriting of the S-CSCF name in
+	// the next SAR request, which enables the I-CSCF to select an S-CSCF. The
+	// Result-Code shall be set to DIAMETER_SUCCESS. The HSS shall not return
+	// any S-CSCF name. Stop processing." The flag is kept only while an
+	// S-CSCF name is stored (see storeSCSCF): with none there is nothing to
+	// overwrite.
+	if lirRegistrationAndCapabilities(msg) {
+		if sub.SCSCF != nil && *sub.SCSCF != "" && !reassignPending(sub) {
+			c := scscfChange{reassignPending: boolp(true)}
+			if err := h.storeSCSCF(ctx, sub.MSISDN, storedAssignment(sub), c, time.Now()); err != nil {
+				return h.unableToComply(msg, lir.SessionID), err
+			}
+		}
+		h.log.Info("cx: LIR REGISTRATION_AND_CAPABILITIES: S-CSCF may be reassigned", zap.String("identity", identity))
+		ans := buildCxAnswer(msg, lir.SessionID, h.originHost, h.originRealm)
+		ans.AddAVP(h.serverCapabilities())
+		ans.NewAVP(avp.ResultCode, avp.Mbit, 0, datatype.Unsigned32(diam.Success))
+		return ans, nil
+	}
+
 	// A blank stored name (a leftover from a failed SAR) is not an S-CSCF
 	// name: TS 29.228 §6.1.4.1 step 3 requires Server-Name to "contain the
 	// SIP URI of the server". Treat it as no S-CSCF assigned, as UAR does.
@@ -97,4 +122,17 @@ func (h *Handlers) LIR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	h.log.Debug("cx: LIR no S-CSCF assigned", zap.String("identity", identity),
 		zap.Bool("unregistered_service", unregService), zap.Uint32("experimental_result", code))
 	return ans, nil
+}
+
+// lirRegistrationAndCapabilities reports User-Authorization-Type
+// REGISTRATION_AND_CAPABILITIES in a LIR (TS 29.228 table 6.1.4.1: present
+// "if IMS Restoration Procedures are supported and the S-CSCF currently
+// assigned to the Public User Identity in the HSS cannot be contacted").
+func lirRegistrationAndCapabilities(msg *diam.Message) bool {
+	a, err := msg.FindAVP(avpUserAuthorizationType, Vendor3GPP)
+	if err != nil || a == nil {
+		return false
+	}
+	v, ok := a.Data.(datatype.Enumerated)
+	return ok && int(v) == UATRegistrationAndCapabilities
 }

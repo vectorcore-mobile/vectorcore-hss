@@ -211,6 +211,12 @@ type IMSSCSCFUpdate struct {
 	// AuthPending is the authentication pending flag (TS 29.228 §3); nil
 	// leaves the stored flag unchanged.
 	AuthPending *bool
+	// ReassignPending is the S-CSCF reassignment pending flag (TS 29.228
+	// §3); nil leaves it unchanged.
+	ReassignPending *bool
+	// RestorationInfo is the S-CSCF Restoration Information (encoded
+	// SCSCF-Restoration-Info AVP); nil leaves it unchanged, empty clears it.
+	RestorationInfo *[]byte
 }
 
 type IMSPCSCFUpdate struct {

@@ -75,11 +75,21 @@ func (h *Handlers) UAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 
 	// REGISTRATION_AND_CAPABILITIES: the I-CSCF could not reach the assigned
 	// S-CSCF and selects another. TS 29.228 §6.1.1.1 step 5: "The HSS may
-	// return the Server-Capabilities AVP ... Result-Code shall be set to
-	// DIAMETER_SUCCESS. The HSS shall not return any S-CSCF name. Stop
-	// processing." Same for an IMS Emergency Registration. IMS Restoration
-	// Procedures are not supported, so no S-CSCF reassignment pending flag.
+	// return the Server-Capabilities AVP ... If an S-CSCF is already assigned
+	// in the HSS and IMS Restoration Procedures are supported in the HSS, the
+	// HSS shall set the S-CSCF reassignment pending flag and shall allow
+	// overwriting of the S-CSCF name in the next SAR request. Result-Code
+	// shall be set to DIAMETER_SUCCESS. The HSS shall not return any S-CSCF
+	// name. Stop processing." For an IMS Emergency Registration (UAR-Flags
+	// bit 0, TS 29.229 §6.3.44) the step has no flag: "IMS Restoration
+	// procedures do not apply for IMS emergency sessions" (TS 29.228 Annex G).
 	if uatType == UATRegistrationAndCapabilities {
+		if scscf != "" && !emergencyRegistration(msg) && !reassignPending(sub) {
+			c := scscfChange{reassignPending: boolp(true)}
+			if err := h.storeSCSCF(ctx, sub.MSISDN, storedAssignment(sub), c, time.Now()); err != nil {
+				return h.unableToComply(msg, uar.SessionID), err
+			}
+		}
 		ans.AddAVP(h.serverCapabilities())
 		ans.NewAVP(avp.ResultCode, avp.Mbit, 0, datatype.Unsigned32(diam.Success))
 		return ans, nil
@@ -134,4 +144,15 @@ func (h *Handlers) UAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		diam.NewAVP(avp.ExperimentalResultCode, avp.Mbit, 0, datatype.Unsigned32(DiameterFirstRegistration)),
 	}})
 	return ans, nil
+}
+
+// emergencyRegistration reports UAR-Flags bit 0, IMS Emergency Registration
+// (TS 29.229 §6.3.44).
+func emergencyRegistration(msg *diam.Message) bool {
+	a, err := msg.FindAVP(avpUARFlags, Vendor3GPP)
+	if err != nil || a == nil {
+		return false
+	}
+	v, ok := a.Data.(datatype.Unsigned32)
+	return ok && v&1 != 0
 }

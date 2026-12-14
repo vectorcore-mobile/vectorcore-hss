@@ -140,6 +140,9 @@ func BuildSnapshot(ctx context.Context, store repository.Repository) (*Snapshot,
 					RegState:    s.SCSCFRegState,
 					PrivateID:   s.SCSCFPrivateID,
 					AuthPending: s.SCSCFAuthPending,
+
+					ReassignPending: s.SCSCFReassignPending,
+					RestorationInfo: restorationOf(s.SCSCFRestorationInfo),
 				})
 			}
 			if s.PCSCF != nil {
@@ -224,7 +227,19 @@ func applyIMSSCSCF(ctx context.Context, store repository.Repository, p PayloadIM
 		RegState:    p.RegState,
 		PrivateID:   p.PrivateID,
 		AuthPending: p.AuthPending,
+
+		ReassignPending: p.ReassignPending,
+		RestorationInfo: p.RestorationInfo,
 	})
+}
+
+// restorationOf is the snapshot value of stored S-CSCF Restoration
+// Information: always set, so that a peer clears what this node does not hold.
+func restorationOf(b []byte) *[]byte {
+	if b == nil {
+		b = []byte{}
+	}
+	return &b
 }
 
 func applyGxSessionAdd(ctx context.Context, store repository.Repository, imsi, pcrfSessionID string, apnID *int, apnName *string, pgwIP *string, ueIP *string, pcefRestoration *bool) {

@@ -219,6 +219,7 @@ func keepNetworkState(body, stored *models.IMSSubscriber) {
 	body.SCSCF, body.SCSCFRealm, body.SCSCFPeer, body.SCSCFTimestamp = stored.SCSCF, stored.SCSCFRealm, stored.SCSCFPeer, stored.SCSCFTimestamp
 	body.SCSCFRegState, body.SCSCFPrivateID = stored.SCSCFRegState, stored.SCSCFPrivateID
 	body.SCSCFAuthPending = stored.SCSCFAuthPending
+	body.SCSCFReassignPending, body.SCSCFRestorationInfo = stored.SCSCFReassignPending, stored.SCSCFRestorationInfo
 	body.PCSCF, body.PCSCFRealm, body.PCSCFPeer, body.PCSCFTimestamp = stored.PCSCF, stored.PCSCFRealm, stored.PCSCFPeer, stored.PCSCFTimestamp
 	body.PCSCFActiveSession = stored.PCSCFActiveSession
 }

@@ -274,6 +274,81 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
     <avp name="SAR-Flags" code="655" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
       <data type="Unsigned32"/>
     </avp>
+    <!-- IMS Restoration Procedures, TS 29.229 §6.3.44-6.3.52, §6.3.62,
+         §6.3.70, §6.3.71; table 6.3.1: V set, M not set. -->
+    <avp name="UAR-Flags" code="637" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+      <data type="Unsigned32"/>
+    </avp>
+    <avp name="SCSCF-Restoration-Info" code="639" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+      <data type="Grouped">
+        <rule avp="User-Name" required="true" max="1"/>
+        <rule avp="Restoration-Info" required="true" min="1"/>
+        <rule avp="Registration-Time-Out" required="false" max="1"/>
+        <rule avp="SIP-Authentication-Scheme" required="false" max="1"/>
+      </data>
+    </avp>
+    <avp name="Path" code="640" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+      <data type="OctetString"/>
+    </avp>
+    <avp name="Contact" code="641" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+      <data type="OctetString"/>
+    </avp>
+    <avp name="Subscription-Info" code="642" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+      <data type="Grouped">
+        <rule avp="Call-ID-SIP-Header" required="true" max="1"/>
+        <rule avp="From-SIP-Header" required="true" max="1"/>
+        <rule avp="To-SIP-Header" required="true" max="1"/>
+        <rule avp="Record-Route" required="true" max="1"/>
+        <rule avp="Contact" required="true" max="1"/>
+      </data>
+    </avp>
+    <avp name="Call-ID-SIP-Header" code="643" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+      <data type="OctetString"/>
+    </avp>
+    <avp name="From-SIP-Header" code="644" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+      <data type="OctetString"/>
+    </avp>
+    <avp name="To-SIP-Header" code="645" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+      <data type="OctetString"/>
+    </avp>
+    <avp name="Record-Route" code="646" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+      <data type="OctetString"/>
+    </avp>
+    <avp name="Associated-Registered-Identities" code="647" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+      <data type="Grouped">
+        <rule avp="User-Name" required="false"/>
+      </data>
+    </avp>
+    <avp name="Multiple-Registration-Indication" code="648" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+      <data type="Enumerated">
+        <item code="0" name="NOT_MULTIPLE_REGISTRATION"/>
+        <item code="1" name="MULTIPLE_REGISTRATION"/>
+      </data>
+    </avp>
+    <avp name="Restoration-Info" code="649" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+      <data type="Grouped">
+        <rule avp="Path" required="true" max="1"/>
+        <rule avp="Contact" required="true" max="1"/>
+        <rule avp="Initial-CSeq-Sequence-Number" required="false" max="1"/>
+        <rule avp="Call-ID-SIP-Header" required="false" max="1"/>
+        <rule avp="Subscription-Info" required="false" max="1"/>
+        <rule avp="P-CSCF-Subscription-Info" required="false" max="1"/>
+      </data>
+    </avp>
+    <avp name="Initial-CSeq-Sequence-Number" code="654" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+      <data type="Unsigned32"/>
+    </avp>
+    <avp name="P-CSCF-Subscription-Info" code="660" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+      <data type="Grouped">
+        <rule avp="Call-ID-SIP-Header" required="true" max="1"/>
+        <rule avp="From-SIP-Header" required="true" max="1"/>
+        <rule avp="To-SIP-Header" required="true" max="1"/>
+        <rule avp="Contact" required="true" max="1"/>
+      </data>
+    </avp>
+    <avp name="Registration-Time-Out" code="661" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+      <data type="Time"/>
+    </avp>
     <!-- TS 29.229 §6.3.29-6.3.31 -->
     <avp name="Supported-Features" code="628" must="V" may="M" must-not="-" may-encrypt="N" vendor-id="10415">
       <data type="Grouped">

@@ -44,23 +44,44 @@ func storedAssignment(sub *models.IMSSubscriber) scscfAssignment {
 // registration state, and replicates both to GeoRed peers. The
 // authentication pending flag is left as it is.
 func (h *Handlers) setSCSCF(ctx context.Context, msisdn string, a scscfAssignment, state int, now time.Time) error {
-	return h.storeSCSCF(ctx, msisdn, a, &state, nil, now)
+	return h.storeSCSCF(ctx, msisdn, a, scscfChange{state: &state}, now)
 }
 
-// storeSCSCF stores the S-CSCF assignment (a nil name clears it), and the Cx
-// registration state and authentication pending flag when not nil, and
+// scscfChange is what a store writes besides the assignment; a nil field is
+// left unchanged.
+type scscfChange struct {
+	state           *int    // Cx registration state (models.IMSRegState*)
+	authPending     *bool   // authentication pending flag (TS 29.228 §3)
+	reassignPending *bool   // S-CSCF reassignment pending flag (TS 29.228 §3)
+	restorationInfo *[]byte // S-CSCF Restoration Information; empty clears it
+}
+
+// storeSCSCF stores the S-CSCF assignment (a nil name clears it) and c, and
 // replicates them to GeoRed peers.
-func (h *Handlers) storeSCSCF(ctx context.Context, msisdn string, a scscfAssignment, state *int, authPending *bool, now time.Time) error {
+//
+// Clearing the name also clears the S-CSCF reassignment pending flag and the
+// S-CSCF Restoration Information. The flag says "the subscription may be
+// reassigned to a new S-CSCF (i.e. the current S-CSCF is not responding)"
+// (TS 29.228 §3): with no S-CSCF assigned there is none to reassign, and a
+// flag left set would let an S-CSCF take over a later assignment that no
+// I-CSCF asked to move (operator decision 2026-12-14). Restoration
+// Information is "information for the S-CSCF to handle traffic for a
+// registered user" (§7.21), and every clause that clears the name of a
+// registered identity clears it too (§6.1.2.1, de-registration).
+func (h *Handlers) storeSCSCF(ctx context.Context, msisdn string, a scscfAssignment, c scscfChange, now time.Time) error {
 	if a.name == nil {
 		a = scscfAssignment{}
+		f, none := false, []byte{}
+		c.reassignPending, c.restorationInfo = &f, &none
 	}
 	upd := &repository.IMSSCSCFUpdate{SCSCF: a.name, Realm: a.realm, Peer: a.peer, PrivateID: a.privateID, Timestamp: &now,
-		RegState: state, AuthPending: authPending}
+		RegState: c.state, AuthPending: c.authPending, ReassignPending: c.reassignPending, RestorationInfo: c.restorationInfo}
 	if err := h.store.UpdateIMSSCSCF(ctx, msisdn, upd); err != nil {
 		return err
 	}
 	h.pub.PublishIMSSCSCF(geored.PayloadIMSSCSCF{MSISDN: msisdn, SCSCF: upd.SCSCF, Realm: upd.Realm, Peer: upd.Peer,
-		PrivateID: upd.PrivateID, Timestamp: &now, RegState: state, AuthPending: authPending})
+		PrivateID: upd.PrivateID, Timestamp: &now, RegState: c.state, AuthPending: c.authPending,
+		ReassignPending: c.reassignPending, RestorationInfo: c.restorationInfo})
 	return nil
 }
 
@@ -71,14 +92,20 @@ func (h *Handlers) clearAuthPending(ctx context.Context, sub *models.IMSSubscrib
 		return nil
 	}
 	f := false
-	return h.storeSCSCF(ctx, sub.MSISDN, storedAssignment(sub), nil, &f, now)
+	return h.storeSCSCF(ctx, sub.MSISDN, storedAssignment(sub), scscfChange{authPending: &f}, now)
 }
 
 // stateOf returns a pointer to the registration state s.
 func stateOf(s int) *int { return &s }
 
+func boolp(b bool) *bool { return &b }
+
 func authPending(sub *models.IMSSubscriber) bool {
 	return sub.SCSCFAuthPending != nil && *sub.SCSCFAuthPending
+}
+
+func reassignPending(sub *models.IMSSubscriber) bool {
+	return sub.SCSCFReassignPending != nil && *sub.SCSCFReassignPending
 }
 
 func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error) {
@@ -113,9 +140,10 @@ func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 
 	// Registration state handling: TS 29.228 §6.1.2.1 step 5. Each
 	// subscriber record holds one Private Identity, so "registered with only
-	// one Private User Identity" always applies. IMS Restoration Procedures
-	// (S-CSCF reassignment pending flag, S-CSCF Restoration Information) are
-	// not supported yet, so the reassignment pending flag is never set.
+	// one Private User Identity" always applies, and Associated-Registered-
+	// Identities ("other Private Identities ... being registered") is never
+	// sent. IMS Restoration Procedures are supported (TS 23.380 §4): the
+	// S-CSCF reassignment pending flag and S-CSCF Restoration Information.
 	stored := ""
 	if sub.SCSCF != nil {
 		stored = *sub.SCSCF
@@ -170,7 +198,15 @@ func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	// P-CSCF-Restoration-Indication, where the check applies only "if ... a
 	// P-CSCF-Restoration-Indication is not included in SAR-Flags AVP"; there
 	// processing goes on and the requesting S-CSCF's name is stored.
-	if stored != "" && stored != requesting && !(satType == SATUnregisteredUser && restoration) {
+	//
+	// With the flag set (TS 29.228 §8.1.2): "the HSS shall allow overwriting
+	// of the S-CSCF name and proceed with the processing of the SAR command
+	// as defined in clause 6.1.2", where REGISTRATION, RE_REGISTRATION and
+	// UNREGISTERED_USER "overwrite the S-CSCF name and ... reset the S-CSCF
+	// reassignment pending flag".
+	mismatch := stored != "" && stored != requesting
+	overwrite := mismatch && reassignPending(sub)
+	if mismatch && !overwrite && !(satType == SATUnregisteredUser && restoration) {
 		h.log.Warn("cx: SAR from an S-CSCF other than the assigned one",
 			zap.String("user", identity), zap.String("assigned", stored), zap.String("requesting", requesting),
 			zap.Int("sat", satType))
@@ -188,28 +224,111 @@ func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		return ans, nil
 	}
 
+	// S-CSCF Restoration Information received (TS 29.228 table 6.1.2.1:
+	// sent with REGISTRATION or RE_REGISTRATION "if ... any of the related
+	// restoration information changed"), and the stored one.
+	received, err := restorationInfoOf(msg)
+	if err != nil {
+		h.log.Error("cx: SAR S-CSCF Restoration Information unusable", zap.String("user", identity), zap.Error(err))
+		return h.unableToComply(msg, sar.SessionID), err
+	}
+	answerInfo := sub.SCSCFRestorationInfo // sent back, where the SAA carries it
+	sendInfo := false
+	inAssignmentType := false // DIAMETER_ERROR_IN_ASSIGNMENT_TYPE with the profile and the information
+
+	// assignment is the SAR's assignment, and reset the flag when it
+	// overwrites another S-CSCF's name.
+	assignment := assignmentFromSAR(&sar)
+	change := func(state int) scscfChange {
+		c := scscfChange{state: &state}
+		if overwrite {
+			c.reassignPending = boolp(false)
+		}
+		return c
+	}
+
 	switch satType {
 	case SATRegistration, SATReRegistration:
+		// "If it is REGISTRATION and the HSS implements IMS Restoration
+		// procedures, if multiple registration indication is included in the
+		// request and the Public User Identity is stored as registered in the
+		// HSS, and there is restoration information related to the Private
+		// User Identity, the HSS shall not overwrite the stored S-CSCF
+		// Restoration Information, instead, it shall send the stored S-CSCF
+		// restoration information together with the user profile in the SAA
+		// ... The Experimental-Result-Code shall be set to
+		// DIAMETER_ERROR_IN_ASSIGNMENT_TYPE." The row's information is that
+		// of its one Private Identity. Nothing is stored: the S-CSCF follows
+		// with a RE_REGISTRATION (TS 23.380 §4.2.3).
+		if satType == SATRegistration && multipleRegistration(msg) && state == models.IMSRegStateRegistered &&
+			len(sub.SCSCFRestorationInfo) > 0 {
+			sendInfo, inAssignmentType = true, true
+			break
+		}
 		// "...the HSS shall set the registration state of the Public User
 		// Identity as registered (if not already registered) ... If the
 		// Public User Identity's authentication pending flag which is
 		// specific for the Private User Identity is set, the HSS shall clear
-		// it."
-		cleared := false
-		if err := h.storeSCSCF(ctx, sub.MSISDN, assignmentFromSAR(&sar), stateOf(models.IMSRegStateRegistered), &cleared, now); err != nil {
+		// it." Restoration Information: "Otherwise, the HSS shall store the
+		// received S-CSCF restoration information" (REGISTRATION), "if it is
+		// RE_REGISTRATION, the HSS shall store this information"; each time
+		// it overwrites the previous one (TS 23.380 §4.6.3). Not sent:
+		// unchanged.
+		c := change(models.IMSRegStateRegistered)
+		c.authPending = boolp(false)
+		if received != nil {
+			c.restorationInfo = &received
+		}
+		if err := h.storeSCSCF(ctx, sub.MSISDN, assignment, c, now); err != nil {
 			return h.unableToComply(msg, sar.SessionID), err
 		}
 	case SATUnregisteredUser:
-		// "...the HSS shall store the S-CSCF name." Not Registered or
-		// Unregistered: "set or keep the registration state ... as
-		// unregistered". Registered with IMS restoration procedures not
-		// supported: "set the registration state ... as unregistered".
-		if err := h.setSCSCF(ctx, sub.MSISDN, assignmentFromSAR(&sar), models.IMSRegStateUnregistered, now); err != nil {
+		// "...the HSS shall store the S-CSCF name", then by registration
+		// state. The information, where stored, goes in the SAA (table
+		// 6.1.2.2: "shall be present if it was stored by the S-CSCF in the
+		// HSS and Server-Assignment-Type is either UNREGISTERED_USER or
+		// NO_ASSIGNMENT").
+		c := change(models.IMSRegStateUnregistered)
+		sendInfo = true
+		switch {
+		case state == models.IMSRegStateRegistered && restoration:
+			// "If the registration state of the Public Identity is Registered
+			// and IMS Restoration Procedures are supported and a
+			// P-CSCF-Restoration-Indication is included in SAR-Flags AVP, the
+			// HSS shall set the registration state of the Public identity as
+			// Unregistered and clear any S-CSCF Restoration Information".
+			none := []byte{}
+			c.restorationInfo, answerInfo, sendInfo = &none, nil, false
+		case state == models.IMSRegStateRegistered && len(sub.SCSCFRestorationInfo) > 0:
+			// Registered, IMS Restoration Procedures supported, no P-CSCF
+			// restoration: "the HSS shall include in the response all S-CSCF
+			// Restoration Information related with the Public User Identity
+			// ... The Experimental-Result-Code shall be set to
+			// DIAMETER_ERROR_IN_ASSIGNMENT_TYPE." The state stays Registered.
+			c = change(models.IMSRegStateRegistered)
+			inAssignmentType = true
+		case state == models.IMSRegStateRegistered:
+			// Registered with no S-CSCF Restoration Information stored. TS
+			// 29.228 §6.1.2.1 asks for DIAMETER_ERROR_IN_ASSIGNMENT_TYPE here
+			// too; TS 23.380 §4.5.2 (and §4.3.2) gives the case its own
+			// answer: "if the Public User Identity is stored as registered in
+			// the HSS, and there is no S-CSCF restoration information related
+			// to the Public User Identity stored in the HSS, the HSS shall
+			// send the user profile in the SAA and set the registration state
+			// for the Public Identity to unregistered. The result code shall
+			// be set to DIAMETER_SUCCESS." TS 23.380 is followed (operator
+			// decision 2026-12-14): S-CSCFs that store no restoration
+			// information (Kamailio IMS, vectorcore-IMS) treat any
+			// Experimental-Result as a failed SAR.
+		}
+		if err := h.storeSCSCF(ctx, sub.MSISDN, assignment, c, now); err != nil {
 			return h.unableToComply(msg, sar.SessionID), err
 		}
 	case SATTimeoutDeregistration, SATUserDeregistration, SATDeregistrationTooMuchData, SATAdministrativeDeregistration:
 		// Registered (one Private Identity) or Unregistered: "set the
-		// registration state ... to Not Registered and clear the S-CSCF name".
+		// registration state ... to Not Registered and clear the S-CSCF name
+		// and any S-CSCF Restoration Information" (storeSCSCF clears it with
+		// the name).
 		if err := h.setSCSCF(ctx, sub.MSISDN, scscfAssignment{}, models.IMSRegStateNotRegistered, now); err != nil {
 			return h.unableToComply(msg, sar.SessionID), err
 		}
@@ -217,12 +336,19 @@ func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		// "the HSS decides whether to keep the S-CSCF name ... stored or
 		// not". This HSS keeps it: DIAMETER_SUCCESS, and with one Private
 		// Identity registered "set the registration state ... to
-		// Unregistered".
+		// Unregistered and clear any S-CSCF Restoration Information".
 		if stored != "" {
-			if err := h.setSCSCF(ctx, sub.MSISDN, storedAssignment(sub), models.IMSRegStateUnregistered, now); err != nil {
+			none := []byte{}
+			c := scscfChange{state: stateOf(models.IMSRegStateUnregistered), restorationInfo: &none}
+			if err := h.storeSCSCF(ctx, sub.MSISDN, storedAssignment(sub), c, now); err != nil {
 				return h.unableToComply(msg, sar.SessionID), err
 			}
 		}
+	case SATNoAssignment:
+		// "...download the relevant user information ... If relevant S-CSCF
+		// Restoration Information is stored in the HSS and IMS Restoration
+		// Procedures are supported, it shall be added to the answer message."
+		sendInfo = true
 	case SATAuthenticationFailure, SATAuthenticationTimeout:
 		// "the HSS shall keep the registration state ... and only if the
 		// registration state ... is Not Registered, the HSS shall clear the
@@ -230,8 +356,8 @@ func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		// pending flag which is specific for the Private User Identity is
 		// set, the HSS shall clear it."
 		if state == models.IMSRegStateNotRegistered && stored != "" {
-			cleared := false
-			if err := h.storeSCSCF(ctx, sub.MSISDN, scscfAssignment{}, stateOf(models.IMSRegStateNotRegistered), &cleared, now); err != nil {
+			c := scscfChange{state: stateOf(models.IMSRegStateNotRegistered), authPending: boolp(false)}
+			if err := h.storeSCSCF(ctx, sub.MSISDN, scscfAssignment{}, c, now); err != nil {
 				return h.unableToComply(msg, sar.SessionID), err
 			}
 		} else if err := h.clearAuthPending(ctx, sub, now); err != nil {
@@ -256,13 +382,51 @@ func (h *Handlers) SAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	}
 	profile := ims.BuildCxUserData(sub, ifc, h.mcc, h.mnc)
 
-	h.log.Debug("cx: SAR success", zap.String("user", identity), zap.Int("sat", satType))
 	ans := buildCxAnswer(msg, sar.SessionID, h.originHost, h.originRealm)
 	if string(sar.UserName) != "" {
 		ans.NewAVP(avp.UserName, avp.Mbit, 0, datatype.UTF8String(sar.UserName))
 	}
 	ans.NewAVP(avpUserData, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.OctetString(profile))
-	ans.NewAVP(avp.ResultCode, avp.Mbit, 0, datatype.Unsigned32(diam.Success))
+	if sendInfo && len(answerInfo) > 0 {
+		info, err := diam.DecodeAVP(answerInfo, AppIDCx, msg.Dictionary())
+		if err != nil {
+			h.log.Error("cx: stored S-CSCF Restoration Information unusable", zap.String("user", identity), zap.Error(err))
+			return h.unableToComply(msg, sar.SessionID), err
+		}
+		ans.AddAVP(info)
+	}
+	if inAssignmentType {
+		h.log.Info("cx: SAR answered with S-CSCF Restoration Information (DIAMETER_ERROR_IN_ASSIGNMENT_TYPE)",
+			zap.String("user", identity), zap.Int("sat", satType))
+		ans.NewAVP(avp.ExperimentalResult, avp.Mbit, 0, &diam.GroupedAVP{AVP: []*diam.AVP{
+			diam.NewAVP(avp.VendorID, avp.Mbit, 0, datatype.Unsigned32(Vendor3GPP)),
+			diam.NewAVP(avp.ExperimentalResultCode, avp.Mbit, 0, datatype.Unsigned32(DiameterErrorInAssignmentType)),
+		}})
+	} else {
+		h.log.Debug("cx: SAR success", zap.String("user", identity), zap.Int("sat", satType))
+		ans.NewAVP(avp.ResultCode, avp.Mbit, 0, datatype.Unsigned32(diam.Success))
+	}
 	addSupportedFeatures(ans)
 	return ans, nil
+}
+
+// restorationInfoOf returns the SCSCF-Restoration-Info AVP of a SAR, encoded
+// as received, or nil.
+func restorationInfoOf(msg *diam.Message) ([]byte, error) {
+	a, err := msg.FindAVP(avpSCSCFRestorationInfo, Vendor3GPP)
+	if err != nil || a == nil {
+		return nil, nil
+	}
+	return a.Serialize()
+}
+
+// multipleRegistration reports Multiple-Registration-Indication
+// MULTIPLE_REGISTRATION (TS 29.229 §6.3.51).
+func multipleRegistration(msg *diam.Message) bool {
+	a, err := msg.FindAVP(avpMultipleRegistrationIndication, Vendor3GPP)
+	if err != nil || a == nil {
+		return false
+	}
+	v, ok := a.Data.(datatype.Enumerated)
+	return ok && v == 1
 }
