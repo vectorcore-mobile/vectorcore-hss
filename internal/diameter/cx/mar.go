@@ -2,6 +2,7 @@ package cx
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -75,11 +76,22 @@ func (h *Handlers) mar(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		return h.unableToComply(msg, mar.SessionID), err
 	}
 
+	if mar.SIPAuthDataItem != nil && len(mar.SIPAuthDataItem.SIPAuthorization) > 0 {
+		var ans *diam.Message
+		auc, ans, err = h.marResync(ctx, msg, &mar, sub, auc, profile)
+		if ans != nil || err != nil {
+			return ans, err
+		}
+	}
+
 	v, err := crypto.GenerateEAPAKAVector(auc, profile, h.store, ctx)
 	if err != nil {
 		h.log.Error("cx: MAR vector generation failed", zap.String("imsi", imsi), zap.Error(err))
 		return h.unableToComply(msg, mar.SessionID), err
 	}
+	// The vector used SQN v.SQN and moved it on by one SEQ (32); the other
+	// GeoRed nodes take the new value, as for the S6a AIR.
+	h.pub.PublishSQNUpdate(auc.AUCID, v.SQN+32)
 
 	if err := h.marAssignSCSCF(ctx, &mar, sub); err != nil {
 		h.log.Error("cx: MAR S-CSCF name not stored", zap.String("imsi", imsi), zap.Error(err))
@@ -107,6 +119,81 @@ func (h *Handlers) mar(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	})
 	ans.NewAVP(avp.ResultCode, avp.Mbit, 0, datatype.Unsigned32(diam.Success))
 	return ans, nil
+}
+
+// marResync is TS 29.228 §6.3.1 step 4, a MAR for an IMS-AKA
+// synchronisation failure: "the HSS shall compare the S-CSCF name received
+// in the request to the S-CSCF name stored in the HSS: If they are identical
+// the HSS shall process AUTS as described in TS 33.203 and return the
+// requested authentication information. The Result-Code shall be set to
+// DIAMETER_SUCCESS." TS 33.203 §6.1.3: "The HSS checks the AUTS as in clause
+// 6.3.5 of TS 33.102". It returns the AUC to generate the vector from, or
+// the answer that ends the MAR.
+func (h *Handlers) marResync(ctx context.Context, msg *diam.Message, mar *MAR, sub *models.IMSSubscriber,
+	auc *models.AUC, profile *models.AlgorithmProfile) (*models.AUC, *diam.Message, error) {
+	imsi := normalizeIMSI(string(mar.UserName))
+	info := []byte(mar.SIPAuthDataItem.SIPAuthorization)
+
+	// TS 29.229 §6.3.11: "The Authorization Information has a fixed length
+	// of 30 octets; the 16 most significant octets shall contain the RAND,
+	// the 14 least significant octets shall contain the AUTS." Any other
+	// length: RFC 6733 §7.1.5 DIAMETER_INVALID_AVP_VALUE, which "MUST
+	// include the offending AVPs within a Failed-AVP AVP" (operator
+	// decision 2026-12-14).
+	if len(info) != 30 {
+		h.log.Warn("cx: MAR SIP-Authorization is not RAND||AUTS", zap.String("imsi", imsi), zap.Int("octets", len(info)))
+		ans := buildCxAnswer(msg, mar.SessionID, h.originHost, h.originRealm)
+		ans.NewAVP(avp.ResultCode, avp.Mbit, 0, datatype.Unsigned32(diam.InvalidAVPValue))
+		ans.NewAVP(avp.FailedAVP, avp.Mbit, 0, &diam.GroupedAVP{AVP: []*diam.AVP{
+			diam.NewAVP(avpSIPAuthorization, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.OctetString(info)),
+		}})
+		return nil, ans, nil
+	}
+
+	// Only identical names are covered by step 4; §6.3.1: "Exceptions to the
+	// cases specified here shall be treated by HSS as error situations, the
+	// Result-Code shall be set to DIAMETER_UNABLE_TO_COMPLY. No
+	// authentication information shall be returned." Nothing is stored
+	// (§8.1: a MAR with AUTS never overwrites the name).
+	stored := ""
+	if sub.SCSCF != nil {
+		stored = *sub.SCSCF
+	}
+	if stored == "" || stored != string(mar.ServerName) {
+		h.log.Warn("cx: MAR synchronisation failure from an S-CSCF other than the assigned one",
+			zap.String("imsi", imsi), zap.String("assigned", stored), zap.String("requesting", string(mar.ServerName)))
+		return nil, h.unableToComply(msg, mar.SessionID), nil
+	}
+
+	// TS 33.102 §6.3.5: the HSS cannot tell whether SQN_HE "would be
+	// accepted by the USIM" (steps 2, 3; the USIM's parameters, Annex C), so
+	// it always verifies AUTS (step 4) and, if it verifies, resets SQN_HE
+	// (step 5) as the S6a AIR does: to SQN_MS + 100 (operator decision
+	// 2026-12-14).
+	sqnMS, err := crypto.ResyncSQNFull(auc, profile, info)
+	if errors.Is(err, crypto.ErrResyncMACS) {
+		// "6. The HE/AuC sends an authentication data response with a new
+		// batch of authentication vectors": also when AUTS does not verify,
+		// from the unchanged SQN (operator decision 2026-12-14).
+		h.log.Warn("cx: MAR AUTS does not verify; SQN not reset", zap.String("imsi", imsi))
+		return auc, nil, nil
+	}
+	if err != nil {
+		h.log.Error("cx: MAR AUTS not processed", zap.String("imsi", imsi), zap.Error(err))
+		return nil, h.unableToComply(msg, mar.SessionID), err
+	}
+	newSQN := sqnMS + 100
+	if err := h.store.ResyncSQN(ctx, auc.AUCID, newSQN); err != nil {
+		h.log.Error("cx: MAR SQN reset failed", zap.String("imsi", imsi), zap.Error(err))
+		return nil, h.unableToComply(msg, mar.SessionID), err
+	}
+	h.pub.PublishSQNUpdate(auc.AUCID, newSQN)
+	reloaded, err := h.store.GetAUCByIMSI(ctx, imsi)
+	if err != nil {
+		return nil, h.unableToComply(msg, mar.SessionID), err
+	}
+	h.log.Info("cx: MAR SQN re-synchronised", zap.String("imsi", imsi))
+	return reloaded, nil, nil
 }
 
 // marAssignSCSCF applies TS 29.228 §6.3.1 step 5 ("Check the registration
