@@ -528,6 +528,7 @@ func (s *Server) serveNetwork(network, addr string, dscp int) error {
 			)
 		}
 	}
+	ln = connAddrListener{Listener: ln, log: s.log}
 	ln = maybeWrapDSCPListener(ln, dscp, s.log)
 	srv := &diam.Server{Network: network, Addr: addr, Handler: s.handler(), Dict: dict.Default}
 	return srv.Serve(ln)
