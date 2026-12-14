@@ -20,7 +20,8 @@ const (
 	RxRequestTypePCSCFRestoration = 2
 
 	// Rx features this PCRF supports (TS 29.214 §5.4.1).
-	rxFeatureList1 = uint32(1) // as announced in every AAA (buildRxAnswer)
+	// Feature-List-ID 1 bit 0: Rel8 (table 5.4.1.1), as announced before.
+	rxFeatureList1 = uint32(1)
 	// Feature-List-ID 2 bit 0: PCSCF-Restoration-Enhancement (table 5.4.1.2).
 	rxFeatureList2Restoration = uint32(1) << 0
 
@@ -143,15 +144,7 @@ func (h *Handlers) restorationAnswer(req *diam.Message, sessionID datatype.UTF8S
 		}})
 	}
 	ans.NewAVP(avp.AuthSessionState, avp.Mbit, 0, datatype.Enumerated(authSessionStateNoStateMaintained))
-	for _, l := range []struct{ id, ours uint32 }{{1, rxFeatureList1}, {2, rxFeatureList2Restoration}} {
-		if common := offered[l.id] & l.ours; common != 0 {
-			ans.NewAVP(avp.SupportedFeatures, avp.Vbit, Vendor3GPP, &diam.GroupedAVP{AVP: []*diam.AVP{
-				diam.NewAVP(avp.VendorID, avp.Mbit, 0, datatype.Unsigned32(Vendor3GPP)),
-				diam.NewAVP(avp.FeatureListID, avp.Vbit, Vendor3GPP, datatype.Unsigned32(l.id)),
-				diam.NewAVP(avp.FeatureList, avp.Vbit, Vendor3GPP, datatype.Unsigned32(common)),
-			}})
-		}
-	}
+	addNegotiatedFeatures(ans, offered)
 	return ans
 }
 

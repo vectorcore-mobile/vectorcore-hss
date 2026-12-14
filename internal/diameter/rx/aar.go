@@ -13,6 +13,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/svinson1121/vectorcore-hss/internal/diameter/avputil"
+	"github.com/svinson1121/vectorcore-hss/internal/diameter/gx"
 	"github.com/svinson1121/vectorcore-hss/internal/policy"
 	"github.com/svinson1121/vectorcore-hss/internal/repository"
 )
@@ -36,6 +37,7 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 
 	sessionID := string(aar.SessionID)
 	identity := extractSubscriberID(aar.SubscriptionIDs)
+	offered := gx.OfferedFeatures(msg)
 
 	h.log.Debug("rx: AAR", zap.String("session", sessionID), zap.String("subscriber", identity),
 		zap.Int("media_components", len(aar.MediaComponents)))
@@ -67,13 +69,17 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 			// IP-CAN_SESSION_NOT_AVAILABLE."
 			h.log.Warn("rx: AAR session binding failed: no IP-CAN session for the UE address",
 				zap.String("subscriber", identity), zap.String("session", sessionID))
-			return buildRxExperimentalAnswer(msg, aar.SessionID, h.originHost, h.originRealm, DiameterIPCANSessionNotAvailable), nil
+			ans := buildRxExperimentalAnswer(msg, aar.SessionID, h.originHost, h.originRealm, DiameterIPCANSessionNotAvailable)
+			addNegotiatedFeatures(ans, offered)
+			return ans, nil
 		}
 		if err != nil {
 			// A lookup error is not a binding failure: RFC 6733 §7.1.5
 			// DIAMETER_UNABLE_TO_COMPLY in Result-Code.
 			h.log.Error("rx: AAR Gx session lookup failed", zap.String("subscriber", identity), zap.Error(err))
-			return buildRxResultAnswer(msg, aar.SessionID, h.originHost, h.originRealm, diam.UnableToComply), nil
+			ans := buildRxResultAnswer(msg, aar.SessionID, h.originHost, h.originRealm, diam.UnableToComply)
+			addNegotiatedFeatures(ans, offered)
+			return ans, nil
 		}
 		gxSessionID, pgwPeer = *gxRec.PCRFSessionID, *gxRec.ServingPGWPeer
 		if gxRec.ServingPGWRealm != nil {
@@ -233,7 +239,12 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	h.mu.Unlock()
 
 	h.log.Debug("rx: AAR success", zap.String("subscriber", identity), zap.Int("rules", len(ruleNames)))
-	return buildRxAnswer(msg, aar.SessionID, h.originHost, h.originRealm), nil
+	ans := buildRxAnswer(msg, aar.SessionID, h.originHost, h.originRealm)
+	if !modification {
+		// The first answer of the Rx session (TS 29.214 §5.4.1).
+		addNegotiatedFeatures(ans, offered)
+	}
+	return ans, nil
 }
 
 func (h *Handlers) buildRxFlowInformation(fd string) *diam.AVP {

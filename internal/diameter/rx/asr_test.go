@@ -106,6 +106,11 @@ func (at *asrTest) str(t *testing.T, sid string) uint32 {
 
 func (at *asrTest) strCodes(t *testing.T, sid string) (uint32, uint32) {
 	t.Helper()
+	return answerCodes(t, at.strMessage(t, sid))
+}
+
+func (at *asrTest) strMessage(t *testing.T, sid string) *diam.Message {
+	t.Helper()
 	m := diam.NewRequest(diam.SessionTermination, AppIDRx, dict.Default)
 	m.NewAVP(avp.SessionID, avp.Mbit, 0, datatype.UTF8String(sid))
 	m.NewAVP(avp.OriginHost, avp.Mbit, 0, datatype.DiameterIdentity(afHost))
@@ -117,7 +122,7 @@ func (at *asrTest) strCodes(t *testing.T, sid string) (uint32, uint32) {
 	if err != nil {
 		t.Fatalf("STR: %v", err)
 	}
-	return answerCodes(t, ans)
+	return ans
 }
 
 func (at *asrTest) has(sid string) bool {

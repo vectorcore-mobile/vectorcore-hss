@@ -1,6 +1,7 @@
 package rx
 
 import (
+	"sort"
 	"sync"
 	"time"
 
@@ -70,12 +71,41 @@ func rxAnswerHeader(req *diam.Message, sessionID datatype.UTF8String, originHost
 	ans.NewAVP(avp.AuthApplicationID, avp.Mbit, 0, datatype.Unsigned32(AppIDRx))
 	ans.NewAVP(avp.OriginHost, avp.Mbit, 0, datatype.DiameterIdentity(originHost))
 	ans.NewAVP(avp.OriginRealm, avp.Mbit, 0, datatype.DiameterIdentity(originRealm))
-	ans.NewAVP(avp.SupportedFeatures, avp.Vbit, Vendor3GPP, &diam.GroupedAVP{AVP: []*diam.AVP{
-		diam.NewAVP(avp.VendorID, avp.Mbit, 0, datatype.Unsigned32(Vendor3GPP)),
-		diam.NewAVP(avp.FeatureListID, avp.Vbit, Vendor3GPP, datatype.Unsigned32(1)),
-		diam.NewAVP(avp.FeatureList, avp.Vbit, Vendor3GPP, datatype.Unsigned32(1)),
-	}})
 	return ans
+}
+
+// rxFeatures is what this PCRF supports, by Feature-List-ID (TS 29.214
+// tables 5.4.1.1 and 5.4.1.2).
+var rxFeatures = map[uint32]uint32{1: rxFeatureList1, 2: rxFeatureList2Restoration}
+
+// addNegotiatedFeatures adds Supported-Features to the AAA of an initial or
+// stateless AAR, by TS 29.214 §5.4.1: "If the AAR command does not contain
+// any Supported-Features AVP(s) and the PCRF supports Rel-7 Rx
+// functionality, the AAA command shall not include the Supported-Features
+// AVP." "If the AAR command contains the Supported-Features AVP(s), the
+// PCRF shall include the Supported-Features AVP(s) in the AAA command, with
+// the 'M' bit cleared, indicating only the features that both the PCRF and
+// AF support", one instance per Feature-List-ID (NOTE 1): one for each list
+// the AAR offered, with the common features (none: Feature-List 0). "the
+// PCRF should not use the 'M' bit setting ... to determine if the AAR is
+// accepted or rejected": the AAR is never refused for its features.
+//
+// Only "the first answer within the Diameter session" indicates them
+// (§5.4.1); later AAAs and the STA (whose grammar, §5.6.6, has no
+// Supported-Features) carry none.
+func addNegotiatedFeatures(ans *diam.Message, offered map[uint32]uint32) {
+	ids := make([]uint32, 0, len(offered))
+	for id := range offered {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	for _, id := range ids {
+		ans.NewAVP(avp.SupportedFeatures, avp.Vbit, Vendor3GPP, &diam.GroupedAVP{AVP: []*diam.AVP{
+			diam.NewAVP(avp.VendorID, avp.Mbit, 0, datatype.Unsigned32(Vendor3GPP)),
+			diam.NewAVP(avp.FeatureListID, avp.Vbit, Vendor3GPP, datatype.Unsigned32(id)),
+			diam.NewAVP(avp.FeatureList, avp.Vbit, Vendor3GPP, datatype.Unsigned32(offered[id]&rxFeatures[id])),
+		}})
+	}
 }
 
 func NewHandlers(cfg *config.Config, store repository.Repository, log *zap.Logger, peers PeerLookup) *Handlers {
