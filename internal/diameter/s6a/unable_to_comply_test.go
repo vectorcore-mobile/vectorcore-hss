@@ -60,6 +60,14 @@ func TestS6aDatabaseErrorIsUnableToComplyInResultCode(t *testing.T) {
 	requireBaseUnableToComply(t, decodeMessageForTest(t, ans))
 }
 
+// HSS-28: a failed subscriber lookup is not "not any type of subscription
+// for the IMSI" (TS 29.272 §5.2.1.1.3), so not DIAMETER_ERROR_USER_UNKNOWN.
+func TestS6aULRLookupErrorIsUnableToComply(t *testing.T) {
+	h := newS6aTestHandlers(dbDownStore{})
+	ans, _ := h.ULR(nil, decodeMessageForTest(t, buildSMSAwareULR(t, restorationIMSI, "", false)))
+	requireBaseUnableToComply(t, decodeMessageForTest(t, ans))
+}
+
 // mmeWriteFails cannot store the serving MME.
 type mmeWriteFails struct{ *s6aTestStore }
 

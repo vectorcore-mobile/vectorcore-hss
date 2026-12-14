@@ -34,7 +34,13 @@ func (h *Handlers) ulr(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		return avputil.ConstructFailureAnswer(msg, ulr.SessionID, h.originHost, h.originRealm, avputil.DiameterErrorUserUnknown), err
 	}
 	if err != nil {
-		return avputil.ConstructFailureAnswer(msg, ulr.SessionID, h.originHost, h.originRealm, avputil.DiameterErrorUserUnknown), err
+		// TS 29.272 §5.2.1.1.3: DIAMETER_ERROR_USER_UNKNOWN only when "there is
+		// not any type of subscription for the IMSI". A failed lookup is not
+		// that: RFC 6733 §7.1.5 DIAMETER_UNABLE_TO_COMPLY, "rejected for
+		// unspecified reasons", in Result-Code (tables 5.2.1.1.1/2: base codes
+		// "as defined in the Diameter base protocol").
+		h.log.Error("s6a: ULR subscriber lookup failed", zap.String("imsi", imsi), zap.Error(err))
+		return avputil.ConstructBaseFailureAnswer(msg, ulr.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
 	}
 	if sub.Enabled != nil && !*sub.Enabled {
 		h.log.Warn("s6a: ULR subscriber disabled", zap.String("imsi", imsi))
