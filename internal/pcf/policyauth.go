@@ -83,6 +83,9 @@ type appSessionContextUpdateDataPatch struct {
 		NotifURI      *string                    `json:"notifUri,omitempty"`
 		AfAppID       *string                    `json:"afAppId,omitempty"`
 		SponStatus    *string                    `json:"sponStatus,omitempty"`
+		// SipForkInd is SipForkingIndication (TS 29.514 §5.6.3.17); null
+		// ends forking (Annex B.3.2).
+		SipForkInd json.RawMessage `json:"sipForkInd,omitempty"`
 	} `json:"ascReqData,omitempty"`
 }
 
@@ -92,6 +95,12 @@ type appSession struct {
 	SMPolicyID  string // "" when no SM policy matched (signalling only)
 	Req         appSessionContextReqData
 	Rules       map[string]appRule // pccRuleId → rule
+	// SuppFeat are the features negotiated at creation (TS 29.514 §5.8),
+	// applying to every later operation on the session (TS 29.500 §6.6.2).
+	SuppFeat string
+	// SeveralDialogues: the last "sipForkInd" was SEVERAL_DIALOGUES
+	// (TS 29.514 §4.2.3.16), until SINGLE_DIALOGUE or null.
+	SeveralDialogues bool
 }
 
 type appRule struct {
@@ -174,6 +183,7 @@ func (s *Server) handleAppSessionCreate(w http.ResponseWriter, r *http.Request) 
 		ResourceURI: requestBaseURL(r) + appSessionsPath + "/" + id,
 		Req:         req,
 		Rules:       rules,
+		SuppFeat:    negotiateFeatures(req.SuppFeat),
 	}
 	if assoc != nil {
 		sess.SMPolicyID = assoc.ID
@@ -243,12 +253,32 @@ func (s *Server) handleAppSessionPatch(w http.ResponseWriter, r *http.Request) {
 		if u.SponStatus != nil {
 			next.Req.SponStatus = *u.SponStatus
 		}
+		// TS 29.514 §4.2.3.16, only "When the "IMS_SBI" feature is
+		// supported" (TS 29.500 §6.6.2: such procedures "shall only be
+		// applied if the corresponding feature is supported").
+		if len(u.SipForkInd) > 0 && featureSupported(next.SuppFeat, featIMSSBI) {
+			var ind *string
+			if err := json.Unmarshal(u.SipForkInd, &ind); err != nil {
+				writeProblem(w, http.StatusBadRequest, "INVALID_MSG_FORMAT", "sipForkInd: "+err.Error())
+				return
+			}
+			next.SeveralDialogues = ind != nil && *ind == "SEVERAL_DIALOGUES"
+		}
 	}
 	rules, err := buildAppRules(id, next.Req.MedComponents)
 	if err != nil {
 		writeProblem(w, http.StatusBadRequest, "INVALID_MSG_FORMAT", err.Error())
 		return
 	}
+	if next.SeveralDialogues {
+		// Annex B.3.1: the rules of every early dialogue together.
+		rules = mergeForkedRules(cur.Rules, rules)
+	}
+	// Otherwise Annex B.3.2 ("SINGLE_DIALOGUE", or null at the final
+	// answer): "update installed PCC Rules information and Authorized-QoS
+	// information to match only the requirements of the service information
+	// within this Npcf_PolicyAuthorization_Update", removing the rest at
+	// once (notifyAppRules sends them as null).
 	next.Rules = rules
 
 	assoc, bound := s.getAssociation(next.SMPolicyID)
@@ -607,9 +637,17 @@ func writeAppSession(w http.ResponseWriter, status int, sess *appSession) {
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(appSessionContext{
 		AscReqData: &req,
-		// No optional features supported yet.
-		AscRespData: &appSessionContextRespData{SuppFeat: "0"},
+		// TS 29.514 §5.8: "The PCF shall indicate the supported features
+		// in the HTTP response confirming the creation".
+		AscRespData: &appSessionContextRespData{SuppFeat: sessionFeatures(sess)},
 	})
+}
+
+func sessionFeatures(sess *appSession) string {
+	if sess.SuppFeat == "" {
+		return "0"
+	}
+	return sess.SuppFeat
 }
 
 func writeProblem(w http.ResponseWriter, status int, cause, detail string) {
