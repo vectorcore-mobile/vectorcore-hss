@@ -270,6 +270,7 @@ func NewServer(cfg *config.Config, store repository.Repository, log *zap.Logger)
 			if ans == nil {
 				return
 			}
+			avputil.AddProxyInfo(msg, ans) // RFC 6733 §6.2
 			err = writeAnswer(conn, ans)
 			var pe *avputil.PanicError
 			if errors.As(err, &pe) {
