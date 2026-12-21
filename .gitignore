@@ -1,5 +1,9 @@
 # Go build/test artifacts
 *.test
+bin/
+
+# npm packages (rebuilt by `make ui` / npm install from web/package-lock.json)
+web/node_modules/
 
 # HSS/operator data exports — may contain SIM keys (Ki/OPc)
 hss-backup-*.json
