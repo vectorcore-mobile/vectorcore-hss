@@ -17,10 +17,10 @@ build: ui deps
 	go build -ldflags "$(GO_LDFLAGS)" -o bin/$(BINARY) ./cmd/hss
 
 ui: ## Build the React UI (requires Node.js / npm)
-	cd web && npm install && npm run build
+	cd web && npm ci && npm run build
 
 dev-ui: ## Start Vite dev server (proxies API to localhost:8080)
-	cd web && npm install && npm run dev
+	cd web && npm ci && npm run dev
 
 diamtest: ## Build the Diameter test/load client (air/ulr/pur/suite/load/storm)
 	mkdir -p bin
