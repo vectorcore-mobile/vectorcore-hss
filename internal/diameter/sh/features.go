@@ -19,15 +19,14 @@ const shFeatureListID1 = uint32(1)
 // pairs. It requires support in both the HSS and the AS."
 const featureNotifEff = uint32(1 << 0)
 
-// What this HSS supports on Sh, per command pair. TS 29.229 §7.2:
-// "Different commands within an application may support a different set of
-// features." UDR and SNR: Notif-Eff. PUR: none of table 7.1.1 (Update-Eff
-// and Update-Eff-Enhance are "O" and not supported; Notif-Eff does not apply
-// to PUR/PUA), so the PUA keeps Feature-List 0 (operator, Q128).
-var (
-	shFeaturesNotifEff = avputil.Features{shFeatureListID1: featureNotifEff}
-	shFeaturesNone     = avputil.Features{shFeatureListID1: 0}
-)
+// shFeatures is what this HSS supports on Sh: Notif-Eff, for UDR, SNR and
+// PUR alike. Notif-Eff has no effect on a PUR, and TS 29.229 §7.2: "If a
+// feature does not have an effect on constructing an application message,
+// the message is by definition compliant with the feature." A PUR that
+// requires it is served, and the PUA lists it like the UDA and SNA (operator,
+// Q133, revising Q128). Update-Eff, Update-Eff-Enhance and Additional-MSISDN
+// ("O") are not supported: 5011 when required.
+var shFeatures = avputil.Features{shFeatureListID1: featureNotifEff}
 
 // notifEffInUse reports whether Notif-Eff is in use for a request: this HSS
 // supports it for UDR and SNR, so it is in use when the AS indicates it in
@@ -52,7 +51,7 @@ func addShSupportedFeatures(ans *diam.Message, list uint32) {
 	}})
 }
 
-// withFeatures runs an Sh request handler that supports the features ours
+// withFeatures runs an Sh request handler, supporting the features ours,
 // under TS 29.229 §7.2.1, which TS 29.329 §7.1 applies to Sh:
 //
 //   - "If it does not support all the features indicated in the
@@ -71,8 +70,8 @@ func addShSupportedFeatures(ans *diam.Message, list uint32) {
 //     Supported-Features AVPs, the answer application message shall include
 //     either Supported-Features AVPs identifying the complete set of features
 //     that it supports or, if it does not support any features, no
-//     Supported-Features AVPs shall be present": the list when the command
-//     supports a feature (UDR, SNR: Notif-Eff), none otherwise (PUR).
+//     Supported-Features AVPs shall be present": the list (Notif-Eff), since
+//     a feature is supported.
 func (h *Handlers) withFeatures(conn diam.Conn, msg *diam.Message, ours avputil.Features, f avputil.HandlerFunc) (*diam.Message, error) {
 	list := ours[shFeatureListID1]
 	offered := avputil.HasSupportedFeatures(msg)

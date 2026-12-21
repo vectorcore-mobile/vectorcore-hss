@@ -131,7 +131,7 @@ func (h *Handlers) lookupIMSSubscriber(ctx context.Context, identity string) (*m
 // UDR handles a User-Data-Request (Sh-Pull, TS 29.328 §6.1.1), under the Sh
 // feature negotiation of TS 29.229 §7.2.1 (withFeatures).
 func (h *Handlers) UDR(conn diam.Conn, msg *diam.Message) (*diam.Message, error) {
-	return h.withFeatures(conn, msg, shFeaturesNotifEff, h.udr)
+	return h.withFeatures(conn, msg, shFeatures, h.udr)
 }
 
 func (h *Handlers) udr(_ diam.Conn, msg *diam.Message) (*diam.Message, error) {

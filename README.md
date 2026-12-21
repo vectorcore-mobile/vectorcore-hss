@@ -136,13 +136,12 @@ DeletedIdentities when the restore drops the subscriber's MSISDN); data a
 restore keeps but changes gets an Sh-Notif with the restored content and
 sequence number.
 
-Sh features (TS 29.329 table 7.1.1): Notif-Eff (bit 0) is supported for UDR
-and SNR, so every UDA and SNA carries Supported-Features Feature-List-ID 1,
-Feature-List 1. PUR supports no feature: its answer carries Feature-List 0, and
-only when the request has Supported-Features. A request that requires a
-feature its command does not support (Update-Eff, Update-Eff-Enhance,
-Additional-MSISDN, or Notif-Eff in a PUR) with the M bit gets
-`DIAMETER_ERROR_FEATURE_UNSUPPORTED` (5011) with that list.
+Sh features (TS 29.329 table 7.1.1): Notif-Eff (bit 0) is supported, so every
+UDA, PUA and SNA carries Supported-Features Feature-List-ID 1, Feature-List 1.
+A PUR that requires Notif-Eff is processed: the feature has no effect on a PUR
+(TS 29.229 §7.2). A request that requires Update-Eff, Update-Eff-Enhance or
+Additional-MSISDN with the M bit gets `DIAMETER_ERROR_FEATURE_UNSUPPORTED`
+(5011) with that list.
 
 Notif-Eff is in use when the AS sets bit 0 in its Supported-Features (with or
 without the M bit). Then:

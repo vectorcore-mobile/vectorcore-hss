@@ -34,7 +34,7 @@ const CmdSubscribeNotifications = uint32(308)
 // SNR handles a Subscribe-Notifications-Request (Sh-Subs-Notif), under the Sh
 // feature negotiation of TS 29.229 §7.2.1 (Notif-Eff supported, SH-3b).
 func (h *Handlers) SNR(conn diam.Conn, msg *diam.Message) (*diam.Message, error) {
-	return h.withFeatures(conn, msg, shFeaturesNotifEff, h.snr)
+	return h.withFeatures(conn, msg, shFeatures, h.snr)
 }
 
 func (h *Handlers) snr(_ diam.Conn, msg *diam.Message) (*diam.Message, error) {

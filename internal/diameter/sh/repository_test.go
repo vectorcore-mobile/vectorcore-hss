@@ -485,21 +485,27 @@ func TestUDR_SupportedFeaturesAlwaysInAnswer(t *testing.T) {
 	}
 }
 
-// TS 29.229 §7.2: "Different commands within an application may support a
-// different set of features." PUR/PUA supports none (operator, Q128): no
-// Supported-Features without them in the request, Feature-List 0 with them,
-// and Notif-Eff required with the M bit gets 5011.
+// TS 29.229 §7.2: "If a feature does not have an effect on constructing an
+// application message, the message is by definition compliant with the
+// feature." A PUR requiring Notif-Eff (M bit) is processed and the PUA lists
+// Notif-Eff, as the UDA and SNA do, with or without Supported-Features in
+// the request (operator, Q133). Update-Eff required still gets 5011.
 func TestPUR_SupportedFeatures(t *testing.T) {
-	h := newShTestHandlers(newRepoStore())
-	ans := pur(t, h, buildPUR(testIMPUIMSI, shData("SF-1", "0", "<b/>")))
+	store := newRepoStore()
+	h := newShTestHandlers(store)
+	ans := pur(t, h, withSupportedFeatures(buildPUR(testIMPUIMSI, shData("SF-1", "0", "<b/>")), true, featureNotifEff))
 	requireResultCode(t, ans, diam.Success)
-	if findAVPDirect(ans, avp.SupportedFeatures, Vendor3GPP) != nil {
-		t.Fatal("Supported-Features in a PUA to a request without them (TS 29.229 §7.2.1)")
+	requireShFeatureList(t, ans, featureNotifEff)
+	if store.rows["SF-1"] == nil {
+		t.Fatal("PUR with Notif-Eff not processed")
 	}
-	ans = pur(t, h, withSupportedFeatures(buildPUR(testIMPUIMSI, shData("SF-2", "0", "<b/>")), false, featureNotifEff))
+	ans = pur(t, h, buildPUR(testIMPUIMSI, shData("SF-2", "0", "<b/>")))
 	requireResultCode(t, ans, diam.Success)
-	requireShFeatureList(t, ans, 0)
-	ans = pur(t, h, withSupportedFeatures(buildPUR(testIMPUIMSI, shData("SF-3", "0", "<b/>")), true, featureNotifEff))
+	requireShFeatureList(t, ans, featureNotifEff)
+	ans = pur(t, h, withSupportedFeatures(buildPUR(testIMPUIMSI, shData("SF-3", "0", "<b/>")), true, featureNotifEff|1<<1))
 	requireExperimentalResultCode(t, ans, DiameterErrorFeatureUnsupported)
-	requireShFeatureList(t, ans, 0)
+	requireShFeatureList(t, ans, featureNotifEff)
+	if store.rows["SF-3"] != nil {
+		t.Fatal("PUR processed despite Update-Eff required")
+	}
 }
