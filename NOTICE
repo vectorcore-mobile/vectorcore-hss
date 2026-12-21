@@ -11,6 +11,11 @@ Modifications in this fork (itskimffs, 2026-11); each modified file carries a no
   permission list hss.ShRepositoryDataAS and the table sh_repository_data
   (internal/diameter/sh, internal/repository, internal/models, internal/config,
   internal/diameter/server.go, config/hss.yaml)
+- Sh: subscriptions to repository data (SNR/SNA) and notifications of its
+  changes (PNR) to the subscribed Application Servers, from PUR and from the
+  API (internal/diameter/sh, internal/diameter/server.go, internal/api,
+  cmd/hss/main.go)
 
-Here the AS permission list is hss.ShAuthorizedRealms instead; the files of
+Here the AS permission list is hss.ShAuthorizedRealms instead, and the
+subscriptions are kept in the database (table sh_subscription); the files of
 this repository that contain code from the fork say so at the top.

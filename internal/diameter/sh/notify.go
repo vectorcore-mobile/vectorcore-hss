@@ -1,0 +1,127 @@
+// Contains code added by itskimffs (2026-11) in itskimffs/vectorcore-hss,
+// see NOTICE: Sh subscriptions to repository data.
+// This file is part of vectorcore-hss, licensed under the Apache License,
+// Version 2.0 (see LICENSE).
+
+package sh
+
+// Sh-Notif (TS 29.328 §6.1.4) of repository data changes. Based on
+// itskimffs/vectorcore-hss commit 8de10a2, with D3, D4, D13 fixed and the
+// subscriptions read from the database (D14).
+
+import (
+	"bytes"
+	"context"
+
+	"go.uber.org/zap"
+)
+
+// notifyRepositoryData sends the Sh-Notif for a change of one IMS
+// subscriber's repository data to the subscribed ASs. serviceData nil is a
+// removal. exceptHost is the AS that made the change (a PUR), "" for a
+// change made in the HSS itself.
+//
+// Run on the node where the change happens, never for a change replicated
+// in (operator, Q111).
+func (h *Handlers) notifyRepositoryData(ctx context.Context, imsSubscriberID int, serviceIndication string,
+	sequenceNumber int, serviceData *string, exceptHost string) {
+	if h.repoData == nil {
+		return
+	}
+	subs, err := h.repoData.ListShSubscriptions(ctx, imsSubscriberID, int(DataReferenceRepositoryData), serviceIndication)
+	if err != nil {
+		h.log.Error("sh: no Sh-Notif, the subscriptions cannot be read", zap.Int("ims_subscriber_id", imsSubscriberID),
+			zap.String("service_indication", serviceIndication), zap.Error(err))
+		return
+	}
+
+	// §6.1.4.1: "The keys to the updated data are part of the information
+	// element User-Data AVP. When data repository is updated
+	// Service-Indication and Sequence Number shall also be part of the
+	// information element User-Data." "Removed repository data shall be
+	// indicated with RepositoryData element that does not contain
+	// ServiceData element"; §6.1.2.1 step 6: "with that Service Indication
+	// and Sequence Number to be deleted" - the removing PUR's (D3).
+	var b bytes.Buffer
+	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?><Sh-Data>`)
+	writeRepositoryData(&b, serviceIndication, sequenceNumber, serviceData)
+	b.WriteString(`</Sh-Data>`)
+	data := b.String()
+
+	now := h.now()
+	// Stored Origin-Hosts are lower case without a trailing dot
+	// (postgres.NormalizeDiameterIdentity); normalizeRealm is the same form.
+	except := normalizeRealm(exceptHost)
+	var expired []int
+	for _, s := range subs {
+		// §6.1.3.1 step 4: "no notification shall be sent to the AS after
+		// the expiration time". An expired subscription is deleted here
+		// (our choice: it can never be notified again).
+		if s.ExpiryTime != nil && !s.ExpiryTime.After(now) {
+			expired = append(expired, s.ShSubscriptionID)
+			continue
+		}
+		// §6.1.2.1 step 6: "to any other ASs that are subscribed" - not to
+		// the AS whose Sh-Update made the change.
+		if except != "" && s.OriginHost == except {
+			continue
+		}
+		// §6.1.4.1 / table 6.1.4.1: the User Identity subscribed with (so an
+		// alias of the updated identity gets its own, §6.1.2.1 step 6), and
+		// the Private Identity only if the Sh-Subs-Notif had it (D13).
+		h.sendPNR(pnrRequest{
+			publicIdentity: s.UserIdentity,
+			userName:       s.UserName,
+			destHost:       s.OriginHost,
+			destRealm:      s.OriginRealm,
+			userData:       data,
+		})
+	}
+	if len(expired) > 0 {
+		if err := h.repoData.DeleteShSubscriptionsByID(ctx, expired); err != nil {
+			h.log.Warn("sh: expired subscriptions not deleted", zap.Error(err))
+		}
+	}
+	// §6.1.2.1 step 6: "After sending Sh-Notif messages, the subscriptions to
+	// Notifications for the removed Repository Data shall be deleted" (D4),
+	// those of the AS that removed it included.
+	if serviceData == nil {
+		if err := h.repoData.DeleteShSubscriptionsForData(ctx, imsSubscriberID, int(DataReferenceRepositoryData), serviceIndication); err != nil {
+			h.log.Error("sh: subscriptions to removed repository data not deleted", zap.Int("ims_subscriber_id", imsSubscriberID),
+				zap.String("service_indication", serviceIndication), zap.Error(err))
+		}
+	}
+}
+
+// RemoveUnauthorizedSubscriptions deletes the subscriptions of ASs whose
+// Origin-Realm is no longer authorized (a realm taken out of
+// hss.ShAuthorizedRealms, or a changed OriginRealm). TS 29.328 §6.2: "If the
+// AS permissions change in a later stage, i.e. the AS does not longer have
+// the required permission, the HSS shall remove all the subscription to
+// notifications for the AS for which required permissions have been
+// prohibited." The list is read at start, so this runs at start (operator,
+// Q74 revised).
+func (h *Handlers) RemoveUnauthorizedSubscriptions(ctx context.Context) {
+	if h.repoData == nil {
+		return
+	}
+	all, err := h.repoData.ListAllShSubscriptions(ctx)
+	if err != nil {
+		h.log.Error("sh: subscriptions not checked against ShAuthorizedRealms", zap.Error(err))
+		return
+	}
+	var drop []int
+	for _, s := range all {
+		if !h.realmAuthorized(s.OriginRealm) {
+			drop = append(drop, s.ShSubscriptionID)
+		}
+	}
+	if len(drop) == 0 {
+		return
+	}
+	if err := h.repoData.DeleteShSubscriptionsByID(ctx, drop); err != nil {
+		h.log.Error("sh: subscriptions of unauthorized realms not removed", zap.Error(err))
+		return
+	}
+	h.log.Info("sh: subscriptions of realms no longer authorized removed", zap.Int("removed", len(drop)))
+}

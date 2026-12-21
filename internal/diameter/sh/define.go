@@ -54,6 +54,18 @@ const (
 	// Service-Indication: TS 29.329 §6.3.5 and table 6.3.1, code 704,
 	// OctetString.
 	avpServiceIndication = uint32(704)
+
+	// Sh-Subs-Notif AVPs (TS 29.329 table 6.3.1).
+	avpSubsReqType         = uint32(705) // §6.3.6, Enumerated
+	avpExpiryTime          = uint32(709) // §6.3.16, Time
+	avpSendDataIndication  = uint32(710) // §6.3.17, Enumerated
+	avpOneTimeNotification = uint32(712) // §6.3.22, Enumerated
+
+	// Subs-Req-Type values (§6.3.6).
+	SubsReqTypeSubscribe   = int32(0)
+	SubsReqTypeUnsubscribe = int32(1)
+	// Send-Data-Indication USER_DATA_REQUESTED (§6.3.17).
+	SendDataIndicationUserDataRequested = int32(1)
 )
 
 type UserIdentity struct {

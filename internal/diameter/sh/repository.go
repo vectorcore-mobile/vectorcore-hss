@@ -35,7 +35,12 @@ import (
 // Origin-Realm, and trust rests on which peers can reach the HSS. Realms are
 // compared case-insensitively, a trailing dot ignored (as SLh).
 func (h *Handlers) asAuthorized(msg *diam.Message) bool {
-	realm := normalizeRealm(originRealmOf(msg))
+	return h.realmAuthorized(originRealmOf(msg))
+}
+
+// realmAuthorized is the realm check of asAuthorized.
+func (h *Handlers) realmAuthorized(originRealm string) bool {
+	realm := normalizeRealm(originRealm)
 	if realm == "" {
 		return false
 	}
@@ -96,7 +101,8 @@ func (h *Handlers) pullRepositoryData(ctx context.Context, msg *diam.Message, se
 		zap.String("identity", identity), zap.String("service_indication", serviceIndication),
 		zap.Int("sequence_number", row.SequenceNumber))
 	ans := avputil.ConstructSuccessAnswer(msg, sessionID, h.originHost, h.originRealm, AppIDSh)
-	ans.NewAVP(avpUserData, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.OctetString(repositoryDataXML(row)))
+	ans.NewAVP(avpUserData, avp.Mbit|avp.Vbit, Vendor3GPP,
+		datatype.OctetString(repositoryDataXML(row.ServiceIndication, row.SequenceNumber, &row.ServiceData)))
 	return ans, nil
 }
 
@@ -104,15 +110,29 @@ func (h *Handlers) pullRepositoryData(ctx context.Context, msg *diam.Message, se
 // per ShDataType_Rel17.xsd (TS 29.328 Annex D): element Sh-Data (tSh-Data,
 // no target namespace) with one RepositoryData (tTransparentData):
 // ServiceIndication, SequenceNumber, ServiceData. ServiceData (tServiceData,
-// xs:any) holds the stored content as the AS sent it.
-func repositoryDataXML(row *models.ShRepositoryData) string {
+// xs:any) holds the stored content as the AS sent it; serviceData nil leaves
+// it out, the form of removed or empty repository data (§6.1.4.1 "Removed
+// repository data shall be indicated with RepositoryData element that does
+// not contain ServiceData element"; §6.1.1.1 step 5).
+func repositoryDataXML(serviceIndication string, sequenceNumber int, serviceData *string) string {
 	var b bytes.Buffer
-	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?><Sh-Data><RepositoryData><ServiceIndication>`)
-	_ = xml.EscapeText(&b, []byte(row.ServiceIndication))
-	b.WriteString(`</ServiceIndication><SequenceNumber>`)
-	b.WriteString(strconv.Itoa(row.SequenceNumber))
-	b.WriteString(`</SequenceNumber><ServiceData>`)
-	b.WriteString(row.ServiceData)
-	b.WriteString(`</ServiceData></RepositoryData></Sh-Data>`)
+	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?><Sh-Data>`)
+	writeRepositoryData(&b, serviceIndication, sequenceNumber, serviceData)
+	b.WriteString(`</Sh-Data>`)
 	return b.String()
+}
+
+// writeRepositoryData writes one RepositoryData element.
+func writeRepositoryData(b *bytes.Buffer, serviceIndication string, sequenceNumber int, serviceData *string) {
+	b.WriteString(`<RepositoryData><ServiceIndication>`)
+	_ = xml.EscapeText(b, []byte(serviceIndication))
+	b.WriteString(`</ServiceIndication><SequenceNumber>`)
+	b.WriteString(strconv.Itoa(sequenceNumber))
+	b.WriteString(`</SequenceNumber>`)
+	if serviceData != nil {
+		b.WriteString(`<ServiceData>`)
+		b.WriteString(*serviceData)
+		b.WriteString(`</ServiceData>`)
+	}
+	b.WriteString(`</RepositoryData>`)
 }

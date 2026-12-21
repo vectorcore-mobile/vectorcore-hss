@@ -213,6 +213,13 @@ func NewServer(cfg *config.Config, store repository.Repository, log *zap.Logger)
 
 	h := s6aH
 	shH := sh.NewHandlers(cfg, store, log, ct)
+	{
+		// TS 29.328 §6.2: a realm no longer in ShAuthorizedRealms loses its
+		// subscriptions (operator, Q74 revised).
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		shH.RemoveUnauthorizedSubscriptions(ctx)
+		cancel()
+	}
 	swxH := swx.NewHandlers(cfg, store, log, ct)
 	// A PGW learned on non-3GPP access (SWx PGW_UPDATE) is pushed to the
 	// serving MME by IDR so an LTE handover attach finds it.
@@ -338,6 +345,8 @@ func NewServer(cfg *config.Config, store repository.Repository, log *zap.Logger)
 	// Sh Profile-Update (TS 29.329 §6.1.3) by command index: go-diameter's
 	// "PUR" is S6a Purge-UE (321).
 	machine.HandleIdx(diam.CommandIndex{AppID: sh.AppIDSh, Code: sh.CmdProfileUpdate, Request: true}, diam.HandlerFunc(wrap("Sh-PUR", shH.PUR)))
+	// Sh Subscribe-Notifications (TS 29.329 §6.1.5), by command index as PUR.
+	machine.HandleIdx(diam.CommandIndex{AppID: sh.AppIDSh, Code: sh.CmdSubscribeNotifications, Request: true}, diam.HandlerFunc(wrap("Sh-SNR", shH.SNR)))
 	machine.HandleFunc("PNA", func(conn diam.Conn, msg *diam.Message) {
 		shH.PNA(conn, msg)
 	})

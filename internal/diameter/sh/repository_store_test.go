@@ -41,6 +41,7 @@ func TestUDR_RepositoryDataFromSQLiteStore(t *testing.T) {
 	if h.repoData == nil {
 		t.Fatal("postgres.Store does not implement RepositoryDataStore")
 	}
+	sent := capturePNR(h)
 	ans, err := h.UDR(nil, wire(t, withServiceIndications(buildUDRByPublicIdentity(testIMPUPlus, DataReferenceRepositoryData), testSI)))
 	if err != nil {
 		t.Fatal(err)
@@ -51,5 +52,21 @@ func TestUDR_RepositoryDataFromSQLiteStore(t *testing.T) {
 		`<SequenceNumber>12</SequenceNumber><ServiceData>` + testServiceData + `</ServiceData></RepositoryData></Sh-Data>`
 	if ud == nil || string(ud.Data.(datatype.OctetString)) != want {
 		t.Fatalf("User-Data = %v\nwant %s", ud, want)
+	}
+
+	// Sh-Subs-Notif and Sh-Notif on the same store (models.ShSubscription):
+	// as1 subscribes, a PUR from as.test.net updates, as1 gets the Sh-Notif
+	// (TS 29.328 §6.1.2.1 step 6); a removal deletes the subscription after
+	// its Sh-Notif.
+	requireResultCode(t, snr(t, h, buildSNR(testIMPUPlus, SubsReqTypeSubscribe, testSI)), diam.Success)
+	requireResultCode(t, pur(t, h, buildPUR(testTelPlus, shData(testSI, "13", "<v13/>"))), diam.Success)
+	requireResultCode(t, pur(t, h, buildPUR(testTelPlus, shData(testSI, "14", ""))), diam.Success)
+	if len(*sent) != 2 || (*sent)[0].publicIdentity != testIMPUPlus || (*sent)[0].destHost != "as1.test.net" {
+		t.Fatalf("Sh-Notifs %+v", *sent)
+	}
+	var n int64
+	db.Model(&models.ShSubscription{}).Count(&n)
+	if n != 0 {
+		t.Fatalf("%d subscriptions left after the removal", n)
 	}
 }

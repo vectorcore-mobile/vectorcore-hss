@@ -42,10 +42,14 @@ func (s *Store) GetShRepositoryData(ctx context.Context, imsSubscriberID int, se
 	return &row, nil
 }
 
-// DeleteIMSSubscriberTx deletes an IMS subscriber and the Sh repository data
-// stored for it in one transaction: the data has no other owner.
+// DeleteIMSSubscriberTx deletes an IMS subscriber with the Sh repository
+// data and subscriptions stored for it, in one transaction: they have no
+// other owner.
 func DeleteIMSSubscriberTx(tx *gorm.DB, sub *models.IMSSubscriber) error {
 	if err := tx.Where("ims_subscriber_id = ?", sub.IMSSubscriberID).Delete(&models.ShRepositoryData{}).Error; err != nil {
+		return err
+	}
+	if err := tx.Where("ims_subscriber_id = ?", sub.IMSSubscriberID).Delete(&models.ShSubscription{}).Error; err != nil {
 		return err
 	}
 	return tx.Delete(sub).Error

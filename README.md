@@ -75,13 +75,16 @@ The ULR handler on S6a detects SMS-in-MME capability from ULR-Flags and the MME-
 |---------|-----------|-------------|
 | UDR / UDA | AS -> HSS | User-Data - returns Sh-Data XML (AVP 702) for a subscriber. Dynamically renders IMPU, IMPI, S-CSCF name, IMS user state, and IFC (IFC only returned for Data-Reference=13). Data-Reference 0 (RepositoryData) returns the repository data stored for the Service-Indication; values 10-17 are built from the subscriber. A User-Identity MSISDN must be bare TBCD (TS 29.329); set `sh.msisdn_encoding: legacy_prefixed` to also accept the `len \| NOA \| TBCD` form of older vectorcore-smsc releases. |
 | PUR / PUA | AS -> HSS | Profile-Update (Sh-Update) of repository data (Data-Reference 0): User-Data is an Sh-Data document with one RepositoryData. Sequence number 0 creates, n+1 changes or (without ServiceData) removes, 65535 is followed by 1 (TS 29.328 §6.1.2.1). At most 64 KiB of ServiceData per Service-Indication. |
-| PNR / PNA | HSS -> AS | Push-Notification - pushes updated subscriber data to the Application Server. |
+| SNR / SNA | AS -> HSS | Subscribe-Notifications (Sh-Subs-Notif) to repository data (Data-Reference 0, one Service-Indication). Subscribe needs the data to exist (5106 otherwise); without Expiry-Time the subscription is unlimited, a requested Expiry-Time is kept and echoed. Send-Data-Indication returns the current data. Other Data-References: 5104. Subscriptions are kept in the database (table `sh_subscription`). |
+| PNR / PNA | HSS -> AS | Push-Notification (Sh-Notif) - when repository data is changed or removed, sends it to every other subscribed AS (removed data: RepositoryData without ServiceData, then the subscriptions to it are deleted). A PNA with `DIAMETER_ERROR_USER_UNKNOWN` removes that AS's subscriptions for the identity. |
 
 Sh authorizes the Application Server by `Origin-Realm` (compared case
 insensitively, a trailing dot ignored). The HSS's own `OriginRealm` is always
 authorized; `hss.ShAuthorizedRealms` adds others, such as the IMS realm of the
 TAS and the SMS-SC. An authorized realm may use every Data-Reference; any other
-realm gets `DIAMETER_ERROR_USER_DATA_CANNOT_BE_READ` (5102). **When upgrading,
+realm gets `DIAMETER_ERROR_USER_DATA_CANNOT_BE_READ` (5102),
+`..._CANNOT_BE_MODIFIED` (5103) or `..._CANNOT_BE_NOTIFIED` (5104). At start,
+subscriptions of realms no longer authorized are removed. **When upgrading,
 list the realm of every Sh client that is not in the HSS's own realm**, or its
 requests are refused.
 
@@ -435,7 +438,7 @@ MME / CSCF / PGW / AAA / AS / BSF / GMLC (Diameter peers)
         +-- internal/diameter/s6c/       SRI-SM, RSDS; HSS-originated ALSC (SMS routing + MWD)
         +-- internal/diameter/s13/       ECR (EIR check)
         +-- internal/diameter/cx/        UAR, SAR, LIR, MAR; HSS-originated RTR, PPR
-        +-- internal/diameter/sh/        UDR; HSS-originated PNR
+        +-- internal/diameter/sh/        UDR, PUR, SNR; HSS-originated PNR
         +-- internal/diameter/gx/        CCR; HSS-originated RAR
         +-- internal/diameter/rx/        AAR, STR; triggers Gx RAR to PGW for VoLTE bearers
         +-- internal/diameter/swx/       MAR, SAR; HSS-originated RTR, PPR

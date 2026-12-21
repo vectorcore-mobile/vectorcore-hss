@@ -3,6 +3,7 @@ package sh
 import (
 	"context"
 	"sync"
+	"time"
 
 	"github.com/fiorix/go-diameter/v4/diam"
 	"go.uber.org/zap"
@@ -37,6 +38,10 @@ type Handlers struct {
 	// repoData is the Sh repository data store (TS 29.328 §7.6.1); nil when
 	// the store does not implement it.
 	repoData RepositoryDataStore
+	// sendPNR sends one Sh-Notif; sendPNRNow except in tests.
+	sendPNR func(pnrRequest)
+	// now is time.Now except in tests.
+	now func() time.Time
 }
 
 // RepositoryDataStore holds Sh repository data, implemented by the
@@ -51,10 +56,19 @@ type RepositoryDataStore interface {
 	// repository.ErrUpdateInProgress (TS 29.328 §6.1.2.1 step 5).
 	UpdateShRepositoryData(ctx context.Context, imsSubscriberID int, serviceIndication string,
 		decide func(current *models.ShRepositoryData) (repository.ShRepositoryDataDecision, error)) error
+
+	// Subscriptions to notifications (TS 29.328 §6.1.3), models.ShSubscription.
+	UpsertShSubscription(ctx context.Context, sub *models.ShSubscription) error
+	DeleteShSubscription(ctx context.Context, imsSubscriberID, dataReference int, serviceIndication, originHost, userIdentity string) error
+	ListShSubscriptions(ctx context.Context, imsSubscriberID, dataReference int, serviceIndication string) ([]models.ShSubscription, error)
+	DeleteShSubscriptionsForData(ctx context.Context, imsSubscriberID, dataReference int, serviceIndication string) error
+	DeleteShSubscriptionsOfAS(ctx context.Context, originHost, userIdentity string) (int64, error)
+	DeleteShSubscriptionsByID(ctx context.Context, ids []int) error
+	ListAllShSubscriptions(ctx context.Context) ([]models.ShSubscription, error)
 }
 
 func NewHandlers(cfg *config.Config, store repository.Repository, log *zap.Logger, peers PeerLookup) *Handlers {
-	return &Handlers{
+	h := &Handlers{
 		store:       store,
 		log:         log,
 		originHost:  cfg.HSS.OriginHost,
@@ -66,7 +80,10 @@ func NewHandlers(cfg *config.Config, store repository.Repository, log *zap.Logge
 		legacyPrefixedMSISDN: cfg.Sh.MSISDNEncoding == config.MSISDNEncodingLegacyPrefixed,
 		authorizedRealms:     cfg.HSS.ShAuthorizedRealms,
 		repoData:             repoDataOf(store),
+		now:                  time.Now,
 	}
+	h.sendPNR = h.sendPNRNow
+	return h
 }
 
 func repoDataOf(store repository.Repository) RepositoryDataStore {

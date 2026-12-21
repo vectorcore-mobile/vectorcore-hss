@@ -166,6 +166,13 @@ func (h *Handlers) pur(_ diam.Conn, msg *diam.Message) (*diam.Message, error) {
 	h.log.Info("sh: repository data updated", zap.String("identity", identity),
 		zap.String("service_indication", up.ServiceIndication), zap.Int("sequence_number", up.SequenceNumber),
 		zap.Bool("removed", removed))
+	// §6.1.2.1 step 6: the update or removal "triggers the sending of
+	// Sh-Notif messages ... to any other ASs that are subscribed".
+	var serviceData *string
+	if !removed {
+		serviceData = up.ServiceData
+	}
+	h.notifyRepositoryData(ctx, sub.IMSSubscriberID, up.ServiceIndication, up.SequenceNumber, serviceData, originHostOf(msg))
 	// "Otherwise, the requested operation shall take place and the HSS shall
 	// return the Result-Code AVP set to DIAMETER_SUCCESS." No
 	// Repository-Data-ID: table 6.1.2.2 has it only for a failed update with

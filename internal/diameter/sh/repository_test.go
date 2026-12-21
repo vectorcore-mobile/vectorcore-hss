@@ -30,6 +30,98 @@ type repoStore struct {
 	err     error
 	busy    bool
 	lookups []string
+	// subs are the Sh subscriptions (models.ShSubscription), subErr fails
+	// their calls.
+	subs   []models.ShSubscription
+	nextID int
+	subErr error
+}
+
+func (s *repoStore) UpsertShSubscription(_ context.Context, sub *models.ShSubscription) error {
+	if s.subErr != nil {
+		return s.subErr
+	}
+	host := normalizeRealm(sub.OriginHost)
+	for i, o := range s.subs {
+		if o.IMSSubscriberID == sub.IMSSubscriberID && o.DataReference == sub.DataReference &&
+			o.ServiceIndication == sub.ServiceIndication && o.OriginHost == host && o.UserIdentity == sub.UserIdentity {
+			o.OriginRealm, o.UserName, o.ExpiryTime = sub.OriginRealm, sub.UserName, sub.ExpiryTime
+			s.subs[i] = o
+			return nil
+		}
+	}
+	s.nextID++
+	n := *sub
+	n.ShSubscriptionID, n.OriginHost = s.nextID, host
+	s.subs = append(s.subs, n)
+	return nil
+}
+
+func (s *repoStore) keep(drop func(models.ShSubscription) bool) int64 {
+	var out []models.ShSubscription
+	var n int64
+	for _, o := range s.subs {
+		if drop(o) {
+			n++
+			continue
+		}
+		out = append(out, o)
+	}
+	s.subs = out
+	return n
+}
+
+func (s *repoStore) DeleteShSubscription(_ context.Context, id, ref int, si, host, identity string) error {
+	if s.subErr != nil {
+		return s.subErr
+	}
+	host = normalizeRealm(host)
+	s.keep(func(o models.ShSubscription) bool {
+		return o.IMSSubscriberID == id && o.DataReference == ref && o.ServiceIndication == si && o.OriginHost == host &&
+			o.UserIdentity == identity
+	})
+	return nil
+}
+
+func (s *repoStore) ListShSubscriptions(_ context.Context, id, ref int, si string) ([]models.ShSubscription, error) {
+	if s.subErr != nil {
+		return nil, s.subErr
+	}
+	var out []models.ShSubscription
+	for _, o := range s.subs {
+		if o.IMSSubscriberID == id && o.DataReference == ref && o.ServiceIndication == si {
+			out = append(out, o)
+		}
+	}
+	return out, nil
+}
+
+func (s *repoStore) DeleteShSubscriptionsForData(_ context.Context, id, ref int, si string) error {
+	s.keep(func(o models.ShSubscription) bool {
+		return o.IMSSubscriberID == id && o.DataReference == ref && o.ServiceIndication == si
+	})
+	return nil
+}
+
+func (s *repoStore) DeleteShSubscriptionsOfAS(_ context.Context, host, identity string) (int64, error) {
+	host = normalizeRealm(host)
+	return s.keep(func(o models.ShSubscription) bool { return o.OriginHost == host && o.UserIdentity == identity }), nil
+}
+
+func (s *repoStore) DeleteShSubscriptionsByID(_ context.Context, ids []int) error {
+	s.keep(func(o models.ShSubscription) bool {
+		for _, id := range ids {
+			if o.ShSubscriptionID == id {
+				return true
+			}
+		}
+		return false
+	})
+	return nil
+}
+
+func (s *repoStore) ListAllShSubscriptions(context.Context) ([]models.ShSubscription, error) {
+	return append([]models.ShSubscription(nil), s.subs...), nil
 }
 
 func (s *repoStore) GetShRepositoryData(_ context.Context, id int, si string) (*models.ShRepositoryData, error) {
