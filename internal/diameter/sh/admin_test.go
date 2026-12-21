@@ -134,3 +134,23 @@ func TestChangeRepositoryData_Notifies(t *testing.T) {
 		t.Fatalf("after removal: rows %v, subscriptions %+v", store.rows, store.subs)
 	}
 }
+
+// Data removed with its IMS subscriber or by a restore (Q118 c): the removal
+// Sh-Notif with the stored number plus one (Q116 a; 65535 -> 1), without
+// ServiceData, to every subscribed AS, then the subscriptions go.
+func TestNotifyRepositoryDataRemoved(t *testing.T) {
+	store := newRepoStore()
+	h := newShTestHandlers(store)
+	sent := capturePNR(h)
+	for _, host := range []string{"as1.test.net", "as2.test.net"} {
+		requireResultCode(t, snr(t, h, withOriginHost(buildSNR(testTelPlus, SubsReqTypeSubscribe, testSI), host)), diam.Success)
+	}
+	h.NotifyRepositoryDataRemoved(context.Background(), testSubID, testSI, 65535)
+	want := `<RepositoryData><ServiceIndication>MMTEL-Services</ServiceIndication><SequenceNumber>1</SequenceNumber></RepositoryData>`
+	if len(*sent) != 2 || !strings.Contains((*sent)[0].userData, want) || !strings.Contains((*sent)[1].userData, want) {
+		t.Fatalf("Sh-Notifs %+v", *sent)
+	}
+	if len(store.subs) != 0 {
+		t.Fatalf("subscriptions left %+v", store.subs)
+	}
+}

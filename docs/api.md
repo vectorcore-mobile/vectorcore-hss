@@ -1460,6 +1460,11 @@ on DELETE, data that is not stored; 409 `changed since read, reload: …` when t
 data changed since it was read; 409 `update in progress, retry` while an
 Application Server's Sh-Update is in progress.
 
+Deleting the IMS subscriber (`DELETE /api/v1/ims_subscriber/{id}`) first sends a
+removal Sh-Notif (RepositoryData without ServiceData) for each Service-Indication
+to the subscribed Application Servers. A restore does the same for repository
+data it removes.
+
 ```bash
 curl -X PUT http://localhost:8080/api/v1/ims_subscriber/1/repository_data \
   -H "Content-Type: application/json" \

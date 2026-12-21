@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -25,9 +26,19 @@ type changeCall struct {
 }
 
 type fakeShRepo struct {
-	calls []changeCall
-	err   error
-	row   *models.ShRepositoryData
+	calls   []changeCall
+	err     error
+	row     *models.ShRepositoryData
+	removed []string // "id/si/seq", in call order
+	// onRemoved, when set, runs at each removal Sh-Notif.
+	onRemoved func(id int, si string)
+}
+
+func (f *fakeShRepo) NotifyRepositoryDataRemoved(_ context.Context, id int, si string, seq int) {
+	f.removed = append(f.removed, fmt.Sprintf("%d/%s/%d", id, si, seq))
+	if f.onRemoved != nil {
+		f.onRemoved(id, si)
+	}
 }
 
 func (f *fakeShRepo) ChangeRepositoryData(_ context.Context, id int, si string, expected int, data *string) (*models.ShRepositoryData, error) {
@@ -109,17 +120,21 @@ func TestRepositoryDataRoutes(t *testing.T) {
 	}
 }
 
-// The backup carries sh_repository_data, not the subscriptions (Q112); a
-// restore reloads the data and deletes subscriptions to data it did not
-// bring back (TS 29.328 §6.1.2.1 step 6).
+// The backup carries sh_repository_data, not the subscriptions (Q112). A
+// restore that removes repository data sends its removal Sh-Notif (Q118 c),
+// also for data whose subscriber ID now names another subscriber; data it
+// brings back is not touched; subscriptions left without data are deleted.
 func TestBackupRestoreShRepositoryData(t *testing.T) {
 	s := newTestServer(t)
+	fake := &fakeShRepo{}
+	s.WithShRepository(fake)
+	ctx := context.Background()
 	sub := models.IMSSubscriber{MSISDN: "15550100"}
 	mustCreate(t, s.db, &sub)
-	mustCreate(t, s.db, &models.ShRepositoryData{IMSSubscriberID: sub.IMSSubscriberID, ServiceIndication: "KEPT", ServiceData: "<k/>"})
+	mustCreate(t, s.db, &models.ShRepositoryData{IMSSubscriberID: sub.IMSSubscriberID, ServiceIndication: "KEPT", SequenceNumber: 2, ServiceData: "<k/>"})
 	mustCreate(t, s.db, &models.ShSubscription{IMSSubscriberID: sub.IMSSubscriberID, ServiceIndication: "KEPT",
 		OriginHost: "as1.test.net", OriginRealm: "test.net", UserIdentity: "tel:+15550100"})
-	mustCreate(t, s.db, &models.ShSubscription{IMSSubscriberID: sub.IMSSubscriberID, ServiceIndication: "LOST",
+	mustCreate(t, s.db, &models.ShSubscription{IMSSubscriberID: sub.IMSSubscriberID, ServiceIndication: "ORPHAN",
 		OriginHost: "as1.test.net", OriginRealm: "test.net", UserIdentity: "tel:+15550100"})
 
 	doc, err := buildBackup(s.db)
@@ -129,8 +144,13 @@ func TestBackupRestoreShRepositoryData(t *testing.T) {
 	if len(doc.ShRepositoryData) != 1 || doc.ShRepositoryData[0].ServiceIndication != "KEPT" {
 		t.Fatalf("backup sh_repository_data %+v", doc.ShRepositoryData)
 	}
-	if _, err := applyRestore(s.db, doc); err != nil {
+	// Data added after the backup: the restore removes it.
+	mustCreate(t, s.db, &models.ShRepositoryData{IMSSubscriberID: sub.IMSSubscriberID, ServiceIndication: "NEW", SequenceNumber: 7, ServiceData: "<n/>"})
+	if _, err := s.restore(ctx, doc); err != nil {
 		t.Fatal(err)
+	}
+	if len(fake.removed) != 1 || fake.removed[0] != fmt.Sprintf("%d/NEW/7", sub.IMSSubscriberID) {
+		t.Fatalf("removal Sh-Notifs %v", fake.removed)
 	}
 	var rows []models.ShRepositoryData
 	s.db.Find(&rows)
@@ -138,6 +158,49 @@ func TestBackupRestoreShRepositoryData(t *testing.T) {
 	s.db.Find(&subs)
 	if len(rows) != 1 || rows[0].ServiceIndication != "KEPT" || len(subs) != 1 || subs[0].ServiceIndication != "KEPT" {
 		t.Fatalf("after restore: data %+v, subscriptions %+v", rows, subs)
+	}
+
+	// The subscriber ID now names another subscriber: its data counts as
+	// removed for the ASs subscribed to the old one.
+	doc.IMSSubscribers[0].MSISDN = "15550199"
+	fake.removed = nil
+	if _, err := s.restore(ctx, doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.removed) != 1 || fake.removed[0] != fmt.Sprintf("%d/KEPT/2", sub.IMSSubscriberID) {
+		t.Fatalf("removal Sh-Notifs %v", fake.removed)
+	}
+}
+
+// Deleting an IMS subscriber: the removal Sh-Notif per Service-Indication
+// first, while the data is still stored, then the delete (Q118 c).
+func TestDeleteIMSSubscriberNotifiesRepositoryDataRemoval(t *testing.T) {
+	s := newTestServer(t)
+	ctx := context.Background()
+	sub := models.IMSSubscriber{MSISDN: "15550100"}
+	mustCreate(t, s.db, &sub)
+	for _, si := range []string{"A", "B"} {
+		mustCreate(t, s.db, &models.ShRepositoryData{IMSSubscriberID: sub.IMSSubscriberID, ServiceIndication: si, SequenceNumber: 65535, ServiceData: "<a/>"})
+	}
+	fake := &fakeShRepo{}
+	fake.onRemoved = func(id int, si string) {
+		var n int64
+		s.db.Model(&models.IMSSubscriber{}).Where("ims_subscriber_id = ?", id).Count(&n)
+		if n != 1 {
+			t.Errorf("Sh-Notif for %s after the subscriber was deleted", si)
+		}
+	}
+	s.WithShRepository(fake)
+	if _, err := s.deleteIMSSubscriber(ctx, &IMSSubscriberIDInput{ID: sub.IMSSubscriberID}); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.removed) != 2 || fake.removed[0] != fmt.Sprintf("%d/A/65535", sub.IMSSubscriberID) {
+		t.Fatalf("removal Sh-Notifs %v", fake.removed)
+	}
+	var n int64
+	s.db.Model(&models.ShRepositoryData{}).Count(&n)
+	if n != 0 {
+		t.Fatalf("%d repository data rows left", n)
 	}
 }
 

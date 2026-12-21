@@ -125,3 +125,16 @@ func (h *Handlers) RemoveUnauthorizedSubscriptions(ctx context.Context) {
 	}
 	h.log.Info("sh: subscriptions of realms no longer authorized removed", zap.Int("removed", len(drop)))
 }
+
+// NotifyRepositoryDataRemoved sends the removal Sh-Notif for repository data
+// removed in the HSS other than by a PUR or ChangeRepositoryData (an IMS
+// subscriber deleted, a restore), then deletes the subscriptions to it
+// (operator, Q118 c). TS 29.328 §6.1.4.1: "Removed repository data shall be
+// indicated with RepositoryData element that does not contain ServiceData
+// element"; §6.1.2.1 step 6: "After sending Sh-Notif messages, the
+// subscriptions to Notifications for the removed Repository Data shall be
+// deleted". The Sequence Number is that of a removal from another entity,
+// the stored one plus one (Q116 a). Every subscribed AS is told.
+func (h *Handlers) NotifyRepositoryDataRemoved(ctx context.Context, imsSubscriberID int, serviceIndication string, storedSequenceNumber int) {
+	h.notifyRepositoryData(ctx, imsSubscriberID, serviceIndication, nextSequenceNumber(storedSequenceNumber), nil, "")
+}

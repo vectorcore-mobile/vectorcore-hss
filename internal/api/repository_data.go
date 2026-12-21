@@ -37,6 +37,10 @@ type ShRepositoryChanger interface {
 	// Sequence Number expected (-1: not stored yet).
 	ChangeRepositoryData(ctx context.Context, imsSubscriberID int, serviceIndication string,
 		expected int, serviceData *string) (*models.ShRepositoryData, error)
+	// NotifyRepositoryDataRemoved sends the removal Sh-Notif for data the
+	// HSS removes otherwise (subscriber deleted, restore) and deletes the
+	// subscriptions to it.
+	NotifyRepositoryDataRemoved(ctx context.Context, imsSubscriberID int, serviceIndication string, storedSequenceNumber int)
 }
 
 // Errors an ShRepositoryChanger returns.
@@ -171,5 +175,17 @@ func (s *Server) changeRepositoryData(ctx context.Context, id int, si string, ex
 		return nil, huma.Error422UnprocessableEntity(invalid.Reason)
 	default:
 		return nil, huma.Error500InternalServerError("db error", err)
+	}
+}
+
+// notifyRepositoryDataRemoved sends the removal Sh-Notif for each row
+// (operator, Q118 c: an IMS subscriber deleted, a restore); without Sh it
+// does nothing.
+func (s *Server) notifyRepositoryDataRemoved(ctx context.Context, rows []models.ShRepositoryData) {
+	if s.shRepo == nil {
+		return
+	}
+	for _, r := range rows {
+		s.shRepo.NotifyRepositoryDataRemoved(ctx, r.IMSSubscriberID, r.ServiceIndication, r.SequenceNumber)
 	}
 }
