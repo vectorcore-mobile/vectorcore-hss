@@ -73,7 +73,7 @@ The ULR handler on S6a detects SMS-in-MME capability from ULR-Flags and the MME-
 
 | Command | Direction | Description |
 |---------|-----------|-------------|
-| UDR / UDA | AS -> HSS | User-Data - returns Sh-Data XML (AVP 702) for a subscriber. Dynamically renders IMPU, IMPI, S-CSCF name, IMS user state, and IFC (IFC only returned for Data-Reference=13). Data-Reference 0 (RepositoryData) returns the repository data stored for the Service-Indication; values 10-17 are built from the subscriber. A User-Identity MSISDN must be bare TBCD (TS 29.329); set `sh.msisdn_encoding: legacy_prefixed` to also accept the `len \| NOA \| TBCD` form of older vectorcore-smsc releases. |
+| UDR / UDA | AS -> HSS | User-Data - returns Sh-Data XML (AVP 702, ShDataType_Rel17.xsd, no namespace) with only the element of the requested Data-Reference: 0 RepositoryData for the Service-Indication, 10 IMS Public Identities, 11 IMS User State, 12 S-CSCF name, 13 the iFCs of the requesting AS (Server-Name), 17 MSISDN. 14 and 15 are not served (5102). Data that is not available gives DIAMETER_SUCCESS without User-Data. A User-Identity MSISDN must be bare TBCD (TS 29.329); set `sh.msisdn_encoding: legacy_prefixed` to also accept the `len \| NOA \| TBCD` form of older vectorcore-smsc releases. |
 | PUR / PUA | AS -> HSS | Profile-Update (Sh-Update) of repository data (Data-Reference 0): User-Data is an Sh-Data document with one RepositoryData. Sequence number 0 creates, n+1 changes or (without ServiceData) removes, 65535 is followed by 1 (TS 29.328 §6.1.2.1). At most 64 KiB of ServiceData per Service-Indication. |
 | SNR / SNA | AS -> HSS | Subscribe-Notifications (Sh-Subs-Notif) to repository data (Data-Reference 0, one Service-Indication). Subscribe needs the data to exist (5106 otherwise); without Expiry-Time the subscription is unlimited, a requested Expiry-Time is kept and echoed. Send-Data-Indication returns the current data. Other Data-References: 5104. Subscriptions are kept in the database (table `sh_subscription`). |
 | PNR / PNA | HSS -> AS | Push-Notification (Sh-Notif) - when repository data is changed or removed, sends it to every other subscribed AS (removed data: RepositoryData without ServiceData, then the subscriptions to it are deleted). A PNA with `DIAMETER_ERROR_USER_UNKNOWN` removes that AS's subscriptions for the identity. |
@@ -81,7 +81,8 @@ The ULR handler on S6a detects SMS-in-MME capability from ULR-Flags and the MME-
 Sh authorizes the Application Server by `Origin-Realm` (compared case
 insensitively, a trailing dot ignored). The HSS's own `OriginRealm` is always
 authorized; `hss.ShAuthorizedRealms` adds others, such as the IMS realm of the
-TAS and the SMS-SC. An authorized realm may use every Data-Reference; any other
+TAS and the SMS-SC. An authorized realm may use every Data-Reference the HSS
+serves (0, 10-13, 17); any other
 realm gets `DIAMETER_ERROR_USER_DATA_CANNOT_BE_READ` (5102),
 `..._CANNOT_BE_MODIFIED` (5103) or `..._CANNOT_BE_NOTIFIED` (5104). At start,
 subscriptions of realms no longer authorized are removed. **When upgrading,
@@ -101,6 +102,24 @@ bridges that default to Data-Reference 0 (vectorcore-ari-sh-bridge
 `lookup.data_reference`, Go-Sh-Bridge-Rest `data_reference`) must be set to the
 Data-Reference they need, for example 10 (IMS Public Identity) or 11 (IMS User
 State).
+
+**Sh-Data layout (breaking change for Sh clients, from 1.6.0).** User-Data now
+follows ShDataType_Rel17.xsd (TS 29.328 Annex D): no `xmlns` on `Sh-Data`,
+`Sh-IMS-Data` instead of `ShIMSData`, `IMSUserState` and `SCSCFName` inside
+`Sh-IMS-Data`, the iFCs in `Sh-IMS-Data/IFCs`, and each answer carries only
+the element of the requested Data-Reference (TS 29.328 §6.1.1.1 step 5): for
+example Data-Reference 11 no longer carries the public identities, the MSISDN
+or the S-CSCF name. **The IMS Private Identity is no longer sent in Sh-Data**
+(it was `ShIMSData/IMSPrivateUserIdentity`); vectorcore-ari-sh-bridge reads it
+and must be changed. Data-References 11 (IMS User State), 12 (S-CSCF name) and
+13 (iFCs) must be keyed by an IMS Public User Identity: an MSISDN gets
+`DIAMETER_ERROR_OPERATION_NOT_ALLOWED` (5101, table 7.6.1). Data-Reference 13
+needs the Server-Name AVP of the AS (else `DIAMETER_MISSING_AVP`, 5005) and
+returns only the iFCs whose ServerName is that AS (SIP URI comparison, RFC 3261
+§19.1.4). Data-References 14 (Location Information) and 15 (User State) are no
+longer served (5102). IMS User State 3 (AUTHENTICATION_PENDING) is now sent
+while an authentication is pending. Upgrade vectorcore-smsc to the release
+that reads both layouts **before** upgrading the HSS.
 
 The IMS Subscribers page (button "Sh repository data") and the API
 (`/api/v1/ims_subscriber/{id}/repository_data`, see api.md) show, change, add
@@ -469,7 +488,7 @@ OsmoMSC / OsmoSGSN (GSUP)
   +-- internal/gsup/                     SendAuthInfo, UpdateLocation, PurgeMS over IPA+GSUP
 
 internal/crypto/auth.go                  Milenage: EUTRAN vectors, EAP-AKA, 2G/3G triplets/quintuplets
-internal/ims/shprofile.go                3GPP TS 29.328 Sh-Data XML renderer (IMPU, IMPI, SCSCF, IFC)
+internal/ims/shprofile.go                3GPP TS 29.328 Sh-Data XML per Data-Reference (IMPU, IMS user state, S-CSCF, iFCs, MSISDN)
 internal/ims/cxprofile.go                3GPP TS 29.228 Cx User-Data XML renderer
 internal/repository/postgres/store.go   Repository: PostgreSQL via GORM + sync.Map cache (60s TTL)
 internal/geored/                         Active-active N-node replication over HTTP/2

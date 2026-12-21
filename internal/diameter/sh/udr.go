@@ -179,6 +179,20 @@ func (h *Handlers) udr(_ diam.Conn, msg *diam.Message) (*diam.Message, error) {
 		return failedAVPAnswer(h, msg, udr.SessionID, diam.MissingAVP, example), nil
 	}
 
+	// TS 29.328 §6.1.1: "If initial filter criteria are requested, the
+	// Server-Name AVP shall contain the SIP URL of the AS that initiates the
+	// request"; table 7.6.1 makes the Application Server Name part of the
+	// access key of Data-Reference 13. No clause gives the error. Our choice
+	// (operator, Q121, as Q75): DIAMETER_MISSING_AVP with an example of the
+	// missing AVP in Failed-AVP (RFC 6733 §7.1.5): an empty UTF8String.
+	serverName, haveServerName := firstServerName(msg)
+	if int32(udr.DataReference) == DataReferenceInitialFilterCriteria && !haveServerName {
+		h.log.Warn("sh: UDR InitialFilterCriteria without Server-Name (DIAMETER_MISSING_AVP)",
+			zap.String("origin_host", originHostOf(msg)))
+		example := diam.NewAVP(avpServerName, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.UTF8String(""))
+		return failedAVPAnswer(h, msg, udr.SessionID, diam.MissingAVP, example), nil
+	}
+
 	// TS 29.328 §6.1.1.1 step 1, before the user is looked up (step 2):
 	// "check that the requested user data is allowed to be read (Sh-Pull) by
 	// this AS ... If one or more Data References in the request are not
@@ -248,6 +262,19 @@ func (h *Handlers) udr(_ diam.Conn, msg *diam.Message) (*diam.Message, error) {
 			return avputil.ConstructFailureAnswer(msg, udr.SessionID, h.originHost, h.originRealm, DiameterErrorOperationNotAllowed), nil
 		}
 		return h.pullRepositoryData(ctx, msg, udr.SessionID, sub, identity, serviceIndication)
+	}
+
+	// TS 29.328 §6.1.1.1 step 3: "If the type of the User Identity ... does
+	// not apply according to Table 7.6.1 as access key for the
+	// Data-Reference ... Experimental-Result shall be set to
+	// DIAMETER_ERROR_OPERATION_NOT_ALLOWED". Table 7.6.1: IMSUserState (11)
+	// "IMS Public User Identity"; S-CSCFName (12) and InitialFilterCriteria
+	// (13) "IMS Public User Identity OR Public Service Identity": an MSISDN is
+	// no access key for them (HSS-29).
+	if byMSISDN && (dataRef == DataReferenceIMSUserState || dataRef == DataReferenceSCSCFName || dataRef == DataReferenceInitialFilterCriteria) {
+		h.log.Warn("sh: UDR Data-Reference keyed by MSISDN (DIAMETER_ERROR_OPERATION_NOT_ALLOWED)",
+			zap.String("identity", identity), zap.Int32("data_reference", dataRef))
+		return avputil.ConstructFailureAnswer(msg, udr.SessionID, h.originHost, h.originRealm, DiameterErrorOperationNotAllowed), nil
 	}
 
 	// Identity-Set is read only for IMSPublicIdentity: TS 29.328 table
@@ -329,23 +356,54 @@ func (h *Handlers) udr(_ diam.Conn, msg *diam.Message) (*diam.Message, error) {
 	}
 	publics := publicIdentitiesFor(sub, identities, identitySet)
 
-	// TS 29.328 §6.1.1.1 step 5: without Notif-Eff, "in the case that
-	// requested data is not available to the HSS, the HSS shall not include
-	// the User-Data AVP in the Sh-Pull Response" (still DIAMETER_SUCCESS).
-	if dataRef == DataReferenceIMSPublicIdentity && len(publics) == 0 {
-		h.log.Debug("sh: UDR no IMS Public Identities for the Identity-Set",
-			zap.String("identity", identity), zap.Int32("identity_set", identitySet))
+	// TS 29.328 §6.1.1.1 step 5: "The HSS shall include the data pertinent
+	// to the requested Data Reference in the User-Data AVP", one element of
+	// Sh-Data per Data Reference (ShDataType_Rel17.xsd, HSS-29). Without
+	// Notif-Eff, "in the case that requested data is not available to the
+	// HSS, the HSS shall not include the User-Data AVP in the Sh-Pull
+	// Response" (still DIAMETER_SUCCESS): profile "" below.
+	var profile string
+	switch dataRef {
+	case DataReferenceIMSPublicIdentity:
+		if len(publics) > 0 {
+			profile = ims.ShDataPublicIdentifiers(publics)
+		}
+	case DataReferenceIMSUserState:
+		profile = ims.ShDataIMSUserState(ims.ShIMSUserState(sub))
+	case DataReferenceSCSCFName:
+		// §7.6.4: "the name of the S-CSCF assigned to the IMS Subscription".
+		if sub.SCSCF != nil && *sub.SCSCF != "" {
+			profile = ims.ShDataSCSCFName(*sub.SCSCF)
+		}
+	case DataReferenceInitialFilterCriteria:
+		// §6.1.1: "requests for initial filter criteria are limited to those
+		// initial filter criteria which are relevant to the requesting AS":
+		// those whose ApplicationServer ServerName is the Server-Name of the
+		// request, compared as SIP URIs (RFC 3261 §19.1.4; operator, Q122).
+		all, err := ims.CxInitialFilterCriteria(sub, ifc, h.mcc, h.mnc)
+		if err != nil {
+			h.log.Error("sh: UDR cannot read the iFC profile", zap.String("identity", identity), zap.Error(err))
+			return avputil.ConstructBaseFailureAnswer(msg, udr.SessionID, h.originHost, h.originRealm, diam.UnableToComply), nil
+		}
+		var mine []ims.InitialFilterCriteria
+		for _, f := range all {
+			if ims.SIPURIEqual(f.ServerName, serverName) {
+				mine = append(mine, f)
+			}
+		}
+		if len(mine) > 0 {
+			profile = ims.ShDataIFCs(mine)
+		}
+	case DataReferenceMSISDN:
+		// §7.6.9: "the MSISDN ... that is associated with the User Identity
+		// present in the request".
+		profile = ims.ShDataMSISDN(sub.MSISDN)
+	}
+	if profile == "" {
+		h.log.Debug("sh: UDR requested data not available, no User-Data",
+			zap.String("identity", identity), zap.Int32("data_reference", dataRef), zap.Int32("identity_set", identitySet))
 		return avputil.ConstructSuccessAnswer(msg, udr.SessionID, h.originHost, h.originRealm, AppIDSh), nil
 	}
-
-	// IFC is only returned when explicitly requested (Data-Reference=13).
-	// For all other references it must be omitted
-	// per 3GPP TS 29.328 §6.1.2 — data reference types are mutually exclusive.
-	embed := ifc
-	if dataRef != DataReferenceInitialFilterCriteria {
-		embed = nil
-	}
-	profile := ims.BuildShUserData(sub, embed, publics, identities, h.mcc, h.mnc)
 
 	h.log.Debug("sh: UDR success",
 		zap.String("identity", identity),
@@ -419,9 +477,12 @@ var readableDataReferences = map[int32]bool{
 	DataReferenceIMSUserState:          true,
 	DataReferenceSCSCFName:             true,
 	DataReferenceInitialFilterCriteria: true,
-	DataReferenceLocationInformation:   true,
-	DataReferenceUserState:             true,
 	DataReferenceMSISDN:                true,
+	// Not LocationInformation (14) and UserState (15): the HSS does not
+	// build them (they need Requested-Domain and the serving nodes,
+	// §7.6.6, §7.6.7), so they are not in the permissions list; "It is a
+	// matter of operator policy to further restrict the AS permission
+	// rights defined in table 7.6.1" (§7.6; operator, Q123: later item).
 }
 
 // unreadableDataReference checks every Data-Reference AVP in the request
@@ -464,6 +525,20 @@ func firstServiceIndication(msg *diam.Message) (string, bool) {
 		}
 		if o, ok := a.Data.(datatype.OctetString); ok {
 			return string(o), true
+		}
+	}
+	return "", false
+}
+
+// firstServerName returns the Server-Name AVP of the request (TS 29.329
+// §6.1.1: "[ Server-Name ]").
+func firstServerName(msg *diam.Message) (string, bool) {
+	for _, a := range msg.AVP {
+		if a.Code != avpServerName || a.VendorID != Vendor3GPP {
+			continue
+		}
+		if v, ok := a.Data.(datatype.UTF8String); ok {
+			return string(v), true
 		}
 	}
 	return "", false

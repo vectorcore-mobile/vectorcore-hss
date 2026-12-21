@@ -32,6 +32,7 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
         <rule avp="Service-Indication" required="false"/>
         <rule avp="Data-Reference" required="true"/>
         <rule avp="Identity-Set" required="false"/>
+        <rule avp="Server-Name" required="false" max="1"/>
         <rule avp="User-Name" required="false" max="1"/>
       </request>
       <answer>
@@ -178,6 +179,11 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
          OctetString, M and V must. -->
     <avp name="Service-Indication" code="704" must="M,V" must-not="-" may-encrypt="N" vendor-id="10415">
       <data type="OctetString"/>
+    </avp>
+    <!-- TS 29.329 §6.3.9 / table 6.3.1: Server-Name 602, UTF8String, M,V
+         (UDR "[ Server-Name ]", §6.1.1), so that it decodes in an Sh message. -->
+    <avp name="Server-Name" code="602" must="M,V" must-not="-" may-encrypt="N" vendor-id="10415">
+      <data type="UTF8String"/>
     </avp>
     <!-- Supported-Features and its members (TS 29.229 §6.3.29-§6.3.31,
          referenced by TS 29.329 §6.3.11-§6.3.13), so that they decode in the

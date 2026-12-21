@@ -48,6 +48,7 @@ const (
 	avpMSISDN         = uint32(701)
 	avpUserData       = uint32(702) // Sh-User-Data (TS 29.329); NOT 606 which is Cx-User-Data (TS 29.229)
 	avpDataReference  = uint32(703)
+	avpServerName     = uint32(602) // TS 29.329 §6.3.9
 	avpIdentitySet    = uint32(708) // TS 29.329 §6.3.10
 	avpPublicIdentity = uint32(601)
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/xml"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/svinson1121/vectorcore-hss/internal/models"
@@ -126,96 +127,133 @@ func NonBarred(ids []PublicIdentity) []string {
 	return out
 }
 
-// BuildShUserData generates the 3GPP Sh User-Data XML document (3GPP TS 29.328)
-// for an IMS subscriber. publics are the IMS Public Identities for
-// PublicIdentifiers (TS 29.328 §7.6.2). identities are the subscriber's
-// PublicIdentity elements for the ServiceProfile, used when ifc is nil. If
-// ifc is non-nil (Data-Reference 13) the rendered template is embedded in the
-// ServiceProfile element as it is, its PublicIdentity elements with it.
-//
-// OPEN (HSS-29): this layout does not follow ShDataType_Rel17.xsd.
-func BuildShUserData(sub *models.IMSSubscriber, ifc *models.IFCProfile, publics []string, identities []PublicIdentity, mcc, mnc string) string {
-	// TS 29.328 §7.6.3 / Annex tIMSUserState from the Cx registration state
-	// (TS 29.228 §6.1.2.1). Cx "unregistered" ("registered as a consequence
-	// of an originating or terminating request or there is an S-CSCF keeping
-	// the user profile stored") maps to REGISTERED_UNREG_SERVICES, which
-	// ShDataType_Rel17.xsd defines as "Registered, with services for
-	// unregistered"; TS 29.328 states no mapping, this is the closest match.
-	// OPEN: AUTHENTICATION_PENDING needs an authentication pending flag,
-	// which this HSS does not keep.
-	userState := IMSUserStateNotRegistered
+// Sh-Data documents (TS 29.328 §7.6, Annex D, ShDataType_Rel17.xsd). The
+// schema has no target namespace, so Sh-Data has no xmlns. TS 29.328
+// §6.1.1.1 step 5: the HSS includes "the data pertinent to the requested
+// Data Reference": each builder writes only the element of one Data
+// Reference, at its place in tSh-Data (HSS-29).
+const shDataOpen = `<?xml version="1.0" encoding="UTF-8"?><Sh-Data>`
+const shDataClose = `</Sh-Data>`
+
+// ShDataPublicIdentifiers is Data-Reference 10 (IMSPublicIdentity, §7.6.2):
+// tSh-Data/PublicIdentifiers with one IMSPublicIdentity per identity. No
+// IdentityType: "If IdentityType attribute is not present, it is assumed to
+// be a distinct Public User Identity" (Annex C.2).
+func ShDataPublicIdentifiers(publics []string) string {
+	var b strings.Builder
+	b.WriteString(shDataOpen + `<PublicIdentifiers>`)
+	for _, id := range publics {
+		b.WriteString(`<IMSPublicIdentity>` + escapeXML(id) + `</IMSPublicIdentity>`)
+	}
+	b.WriteString(`</PublicIdentifiers>` + shDataClose)
+	return b.String()
+}
+
+// ShDataMSISDN is Data-Reference 17 (MSISDN, §7.6.9): tSh-Data/
+// PublicIdentifiers/MSISDN.
+func ShDataMSISDN(msisdn string) string {
+	return shDataOpen + `<PublicIdentifiers><MSISDN>` + escapeXML(msisdn) + `</MSISDN></PublicIdentifiers>` + shDataClose
+}
+
+// ShDataIMSUserState is Data-Reference 11 (IMSUserState, §7.6.3):
+// tSh-Data/Sh-IMS-Data/IMSUserState.
+func ShDataIMSUserState(state int) string {
+	return fmt.Sprintf(shDataOpen+`<Sh-IMS-Data><IMSUserState>%d</IMSUserState></Sh-IMS-Data>`+shDataClose, state)
+}
+
+// ShDataSCSCFName is Data-Reference 12 (S-CSCFName, §7.6.4):
+// tSh-Data/Sh-IMS-Data/SCSCFName.
+func ShDataSCSCFName(name string) string {
+	return shDataOpen + `<Sh-IMS-Data><SCSCFName>` + escapeXML(name) + `</SCSCFName></Sh-IMS-Data>` + shDataClose
+}
+
+// ShDataIFCs is Data-Reference 13 (InitialFilterCriteria, §7.6.5):
+// tSh-Data/Sh-IMS-Data/IFCs with the InitialFilterCriteria elements as given
+// (tIFCs; tInitialFilterCriteria is the structure of TS 29.228).
+func ShDataIFCs(ifcs []InitialFilterCriteria) string {
+	var b strings.Builder
+	b.WriteString(shDataOpen + `<Sh-IMS-Data><IFCs>`)
+	for _, f := range ifcs {
+		b.WriteString(f.XML)
+	}
+	b.WriteString(`</IFCs></Sh-IMS-Data>` + shDataClose)
+	return b.String()
+}
+
+// ShIMSUserState is the IMS User State of sub (TS 29.328 §7.6.3) from the Cx
+// state (TS 29.228 §6.1.2.1) and the authentication pending flag (TS 29.228
+// §3), in the order of §7.6.3: REGISTERED; else REGISTERED_UNREG_SERVICES;
+// else AUTHENTICATION_PENDING ("in the process of being authenticated");
+// else NOT_REGISTERED. Cx "unregistered" ("registered as a consequence of an
+// originating or terminating request or there is an S-CSCF keeping the user
+// profile stored") maps to REGISTERED_UNREG_SERVICES, which
+// ShDataType_Rel17.xsd defines as "Registered, with services for
+// unregistered"; TS 29.328 states no mapping, this is the closest match.
+func ShIMSUserState(sub *models.IMSSubscriber) int {
 	switch sub.RegState() {
 	case models.IMSRegStateRegistered:
-		userState = IMSUserStateRegistered
+		return IMSUserStateRegistered
 	case models.IMSRegStateUnregistered:
-		userState = IMSUserStateRegisteredUnregServices
+		return IMSUserStateRegisteredUnregServices
 	}
-
-	imsi := ""
-	if sub.IMSI != nil {
-		imsi = *sub.IMSI
+	if sub.SCSCFAuthPending != nil && *sub.SCSCFAuthPending {
+		return IMSUserStateAuthenticationPending
 	}
+	return IMSUserStateNotRegistered
+}
 
-	normalizedMNC := NormalizeMNC(mnc)
-	domain := imsDomain(mcc, mnc)
-	privateIdentity := fmt.Sprintf("%s@%s", imsi, domain)
+// InitialFilterCriteria is one InitialFilterCriteria element of the Cx user
+// profile: the element as rendered (XML) and its ApplicationServer
+// ServerName.
+type InitialFilterCriteria struct {
+	ServerName string
+	XML        string
+}
 
-	// TS 29.328 §7.6.2: the IMS Public Identities from the user profile the
-	// S-CSCF gets (CxPublicIdentities), not identities made up from the
-	// MSISDN; none when the profile has none.
-	var pubIDElems strings.Builder
-	for _, id := range publics {
-		fmt.Fprintf(&pubIDElems, "    <IMSPublicIdentity>%s</IMSPublicIdentity>\n", escapeXML(id))
-	}
-
-	var pubIDBlocks strings.Builder
+// CxInitialFilterCriteria returns the InitialFilterCriteria of the user
+// profile BuildCxUserData sends the S-CSCF (IMSSubscription/ServiceProfile/
+// InitialFilterCriteria, TS 29.228 Annex B), in their order there; none
+// without an iFC profile. The profile has one ServiceProfile, which all the
+// subscriber's Public Identities share, so these are the iFCs of the
+// identity in the request (TS 29.328 Annex C.3).
+func CxInitialFilterCriteria(sub *models.IMSSubscriber, ifc *models.IFCProfile, mcc, mnc string) ([]InitialFilterCriteria, error) {
 	if ifc == nil {
-		for _, id := range identities {
-			barring := 0
-			if id.Barred {
-				barring = 1
+		return nil, nil
+	}
+	doc := BuildCxUserData(sub, ifc, mcc, mnc)
+	d := xml.NewDecoder(strings.NewReader(doc))
+	var out []InitialFilterCriteria
+	depth := 0
+	for {
+		start := d.InputOffset()
+		tok, err := d.Token()
+		if err == io.EOF {
+			return out, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("parse user profile: %w", err)
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			depth++
+			// IMSSubscription (1) / ServiceProfile (2) / InitialFilterCriteria (3).
+			if depth != 3 || t.Name.Local != "InitialFilterCriteria" {
+				continue
 			}
-			fmt.Fprintf(&pubIDBlocks, "      <PublicIdentity>\n        <BarringIndication>%d</BarringIndication>\n        <Identity>%s</Identity>\n      </PublicIdentity>\n",
-				barring, escapeXML(id.Identity))
+			if err := d.Skip(); err != nil {
+				return nil, fmt.Errorf("parse user profile: %w", err)
+			}
+			depth--
+			raw := doc[start:d.InputOffset()]
+			var f struct {
+				ServerName string `xml:"ApplicationServer>ServerName"`
+			}
+			if err := xml.Unmarshal([]byte(raw), &f); err != nil {
+				return nil, fmt.Errorf("parse user profile: %w", err)
+			}
+			out = append(out, InitialFilterCriteria{ServerName: strings.TrimSpace(f.ServerName), XML: raw})
+		case xml.EndElement:
+			depth--
 		}
 	}
-
-	ifcContent := ""
-	if ifc != nil {
-		ifcContent = ifc.XMLData
-		ifcContent = strings.ReplaceAll(ifcContent, "{msisdn}", sub.MSISDN)
-		ifcContent = strings.ReplaceAll(ifcContent, "{mcc}", mcc)
-		ifcContent = strings.ReplaceAll(ifcContent, "{mnc}", normalizedMNC)
-		if sub.IMSI != nil {
-			ifcContent = strings.ReplaceAll(ifcContent, "{imsi}", *sub.IMSI)
-		}
-	}
-
-	scscfName := ""
-	if sub.SCSCF != nil {
-		scscfName = *sub.SCSCF
-	}
-
-	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
-<Sh-Data xmlns="urn:3gpp:ns:pss:shDataType:7.0">
-  <PublicIdentifiers>
-%s    <MSISDN>%s</MSISDN>
-  </PublicIdentifiers>
-  <IMSUserState>%d</IMSUserState>
-  <ShIMSData>
-    <IMSPrivateUserIdentity>%s</IMSPrivateUserIdentity>
-    <SCSCFName>%s</SCSCFName>
-    <ServiceProfile>
-%s      %s
-    </ServiceProfile>
-  </ShIMSData>
-</Sh-Data>`,
-		pubIDElems.String(),
-		escapeXML(sub.MSISDN),
-		userState,
-		escapeXML(privateIdentity),
-		escapeXML(scscfName),
-		pubIDBlocks.String(),
-		ifcContent,
-	)
 }
