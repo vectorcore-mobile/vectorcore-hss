@@ -1,0 +1,16 @@
+vectorcore-hss
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes code taken, with changes, from the fork
+itskimffs/vectorcore-hss (https://github.com/itskimffs/vectorcore-hss),
+Apache License 2.0. Its NOTICE lines for that code, as written there:
+
+Modifications in this fork (itskimffs, 2026-11); each modified file carries a notice:
+- Sh: repository data (transparent data) per IMS Public User Identity and
+  Service-Indication, with PUR and UDR (TS 29.328, TS 29.329), the AS
+  permission list hss.ShRepositoryDataAS and the table sh_repository_data
+  (internal/diameter/sh, internal/repository, internal/models, internal/config,
+  internal/diameter/server.go, config/hss.yaml)
+
+Here the AS permission list is hss.ShAuthorizedRealms instead; the files of
+this repository that contain code from the fork say so at the top.

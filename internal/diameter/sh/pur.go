@@ -1,3 +1,8 @@
+// Contains code added by itskimffs (2026-11) in itskimffs/vectorcore-hss,
+// see NOTICE: Sh repository data.
+// This file is part of vectorcore-hss, licensed under the Apache License,
+// Version 2.0 (see LICENSE).
+
 package sh
 
 // Sh-Update (TS 29.328 §6.1.2) of repository data: Profile-Update-Request /
