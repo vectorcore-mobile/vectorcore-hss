@@ -188,14 +188,23 @@ func (h *Handlers) UDR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 			// More than one Identity Set in one Sh-Pull is the Notif-Eff
 			// feature (TS 29.328 Annex C.1: "If the AS and the HSS both
 			// support the Notif-Eff feature and the AS requires to read more
-			// than one Identity Sets"), which this HSS does not support:
-			// DIAMETER_ERROR_FEATURE_UNSUPPORTED, "the origin host requests
-			// that the command pair would be handled using a feature which
-			// is not supported" (TS 29.329 §6.2.2.8, TS 29.229 §6.2.2.11).
-			// Operator decision (SH-6 Q91).
-			h.log.Warn("sh: UDR with more than one Identity-Set (Notif-Eff not supported)",
+			// than one Identity Sets"), which this HSS does not advertise.
+			// TS 29.229 §7.2: features not indicated in the request's
+			// Supported-Features "shall not be used to construct that
+			// message", and for a request without Supported-Features the
+			// Experimental-Result-Code "shall not be set to
+			// DIAMETER_ERROR_FEATURE_UNSUPPORTED" (§7.2.1). No clause gives
+			// a code for this case; the TS 29.329 §6.1.1 ABNF allows
+			// *[ Identity-Set ]. Our choice (operator, SH-0 / Q79, Q91
+			// revised): DIAMETER_AVP_OCCURS_TOO_MANY_TIMES, whose Failed-AVP
+			// "MUST ... contain a copy of the first instance of the
+			// offending AVP that exceeded the maximum number of occurrences"
+			// (RFC 6733 §7.1.5): the second Identity-Set.
+			h.log.Warn("sh: UDR with more than one Identity-Set without Notif-Eff (DIAMETER_AVP_OCCURS_TOO_MANY_TIMES)",
 				zap.String("identity", identity), zap.Int("identity_sets", len(sets)))
-			return avputil.ConstructFailureAnswer(msg, udr.SessionID, h.originHost, h.originRealm, DiameterErrorFeatureUnsupported), nil
+			ans := avputil.ConstructBaseFailureAnswer(msg, udr.SessionID, h.originHost, h.originRealm, diam.AVPOccursTooManyTimes)
+			ans.NewAVP(avp.FailedAVP, avp.Mbit, 0, &diam.GroupedAVP{AVP: []*diam.AVP{sets[1]}})
+			return ans, nil
 		case len(sets) == 1:
 			identitySet = int32(sets[0].Data.(datatype.Enumerated))
 		}
