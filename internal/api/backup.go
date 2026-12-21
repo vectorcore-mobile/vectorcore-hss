@@ -166,16 +166,34 @@ func (s *Server) restore(ctx context.Context, doc *BackupDocument) ([]RestoreTab
 		return nil, fmt.Errorf("read sh_repository_data: %w", err)
 	}
 	var removed, changed []models.ShRepositoryData
+	type rowKey struct {
+		sub int
+		si  string
+	}
+	gone := map[rowKey]bool{} // a removed row whose MSISDN is not restored
+	var kept []string
+	if err := s.db.WithContext(ctx).Model(&models.IMSSubscriber{}).Pluck("msisdn", &kept).Error; err != nil {
+		return nil, fmt.Errorf("read ims_subscriber: %w", err)
+	}
+	restored := make(map[string]bool, len(kept))
+	for _, m := range kept {
+		restored[m] = true
+	}
 	for k, r := range before {
 		a, ok := after[k]
 		switch {
 		case !ok || a.IMSSubscriberID != r.IMSSubscriberID:
 			removed = append(removed, r)
+			// The IMS subscriber (by MSISDN) is not in the backup: its Public
+			// Identities are deleted too (Q118 c "same rule", Q124 a).
+			gone[rowKey{r.IMSSubscriberID, r.ServiceIndication}] = !restored[k.msisdn]
 		case a.SequenceNumber != r.SequenceNumber || a.ServiceData != r.ServiceData:
 			changed = append(changed, a)
 		}
 	}
-	s.notifyRepositoryDataRemoved(ctx, removed)
+	s.notifyRepositoryDataRemoved(ctx, removed, func(r models.ShRepositoryData) bool {
+		return gone[rowKey{r.IMSSubscriberID, r.ServiceIndication}]
+	})
 	s.notifyRepositoryDataRestored(ctx, changed)
 	// Without Sh (no notifier), and for anything else left without data.
 	res := s.db.WithContext(ctx).Where(`sh_subscription.data_reference = 0 AND NOT EXISTS (SELECT 1 FROM sh_repository_data d

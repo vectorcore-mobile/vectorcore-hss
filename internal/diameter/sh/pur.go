@@ -177,7 +177,7 @@ func (h *Handlers) pur(_ diam.Conn, msg *diam.Message) (*diam.Message, error) {
 	if !removed {
 		serviceData = up.ServiceData
 	}
-	h.notifyRepositoryData(ctx, sub.IMSSubscriberID, up.ServiceIndication, up.SequenceNumber, serviceData, originHostOf(msg))
+	h.notifyRepositoryData(ctx, sub.IMSSubscriberID, up.ServiceIndication, up.SequenceNumber, serviceData, originHostOf(msg), false)
 	// SH-5: replicate the change; the peer sends no Sh-Notif for it (Q111).
 	h.pub.PublishShRepositoryData(geored.PayloadShRepositoryData{MSISDN: sub.MSISDN,
 		ServiceIndication: up.ServiceIndication, SequenceNumber: up.SequenceNumber, ServiceData: serviceData, LastModified: at})

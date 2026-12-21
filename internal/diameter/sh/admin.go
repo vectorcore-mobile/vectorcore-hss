@@ -126,7 +126,7 @@ func (h *Handlers) ChangeRepositoryData(ctx context.Context, imsSubscriberID int
 	// TS 29.328 §6.1.4: every subscribed AS is told; no AS made the change.
 	// A removal carries the Sequence Number of the removal (as D3) and then
 	// deletes the subscriptions (§6.1.2.1 step 6).
-	h.notifyRepositoryData(ctx, imsSubscriberID, serviceIndication, seq, serviceData, "")
+	h.notifyRepositoryData(ctx, imsSubscriberID, serviceIndication, seq, serviceData, "", false)
 	// SH-5: replicate the change; the peer sends no Sh-Notif for it (Q111).
 	h.pub.PublishShRepositoryData(geored.PayloadShRepositoryData{MSISDN: msisdn,
 		ServiceIndication: serviceIndication, SequenceNumber: seq, ServiceData: serviceData, LastModified: at})

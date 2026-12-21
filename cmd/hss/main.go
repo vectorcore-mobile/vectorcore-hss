@@ -69,8 +69,8 @@ func (a shRepositoryAdapter) ChangeRepositoryData(ctx context.Context, id int, m
 	return nil, err
 }
 
-func (a shRepositoryAdapter) NotifyRepositoryDataRemoved(ctx context.Context, id int, si string, seq int) {
-	a.h.NotifyRepositoryDataRemoved(ctx, id, si, seq)
+func (a shRepositoryAdapter) NotifyRepositoryDataRemoved(ctx context.Context, id int, si string, seq int, identitiesDeleted bool) {
+	a.h.NotifyRepositoryDataRemoved(ctx, id, si, seq, identitiesDeleted)
 }
 
 func (a shRepositoryAdapter) NotifyRepositoryDataRestored(ctx context.Context, id int, si string, seq int, data string) {

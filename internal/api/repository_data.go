@@ -39,8 +39,9 @@ type ShRepositoryChanger interface {
 		expected int, serviceData *string) (*models.ShRepositoryData, error)
 	// NotifyRepositoryDataRemoved sends the removal Sh-Notif for data the
 	// HSS removes otherwise (subscriber deleted, restore) and deletes the
-	// subscriptions to it.
-	NotifyRepositoryDataRemoved(ctx context.Context, imsSubscriberID int, serviceIndication string, storedSequenceNumber int)
+	// subscriptions to it. identitiesDeleted: the subscriber is gone too, so
+	// the Sh-Notif also carries DeletedIdentities.
+	NotifyRepositoryDataRemoved(ctx context.Context, imsSubscriberID int, serviceIndication string, storedSequenceNumber int, identitiesDeleted bool)
 	// NotifyRepositoryDataRestored sends the Sh-Notif with the restored
 	// content and Sequence Number for data a restore kept but changed.
 	NotifyRepositoryDataRestored(ctx context.Context, imsSubscriberID int, serviceIndication string, sequenceNumber int, serviceData string)
@@ -184,14 +185,15 @@ func (s *Server) changeRepositoryData(ctx context.Context, id int, si string, ex
 }
 
 // notifyRepositoryDataRemoved sends the removal Sh-Notif for each row
-// (operator, Q118 c: an IMS subscriber deleted, a restore); without Sh it
-// does nothing.
-func (s *Server) notifyRepositoryDataRemoved(ctx context.Context, rows []models.ShRepositoryData) {
+// (operator, Q118 c: an IMS subscriber deleted, a restore); identitiesDeleted
+// says for a row whether its subscriber is gone, so that the Sh-Notif
+// carries DeletedIdentities (Q124 a). Without Sh it does nothing.
+func (s *Server) notifyRepositoryDataRemoved(ctx context.Context, rows []models.ShRepositoryData, identitiesDeleted func(models.ShRepositoryData) bool) {
 	if s.shRepo == nil {
 		return
 	}
 	for _, r := range rows {
-		s.shRepo.NotifyRepositoryDataRemoved(ctx, r.IMSSubscriberID, r.ServiceIndication, r.SequenceNumber)
+		s.shRepo.NotifyRepositoryDataRemoved(ctx, r.IMSSubscriberID, r.ServiceIndication, r.SequenceNumber, identitiesDeleted(r))
 	}
 }
 

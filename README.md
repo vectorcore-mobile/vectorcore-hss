@@ -127,9 +127,12 @@ and remove repository data. Such a change behaves as an Sh-Update from another
 entity (TS 29.364 §5, §8.1): the HSS gives it the next sequence number and sends
 an Sh-Notif to the subscribed Application Servers. Deleting an IMS subscriber
 first sends the subscribed Application Servers a removal Sh-Notif for each
-Service-Indication (RepositoryData without ServiceData). The OAM backup includes
+Service-Indication (RepositoryData without ServiceData), which also names the
+identity the AS subscribed with in `Extension/Extension/DeletedIdentities`
+(TS 29.328 §6.1.4.1). The OAM backup includes
 repository data; subscriptions are not backed up. Data a restore removes gets
-the same removal Sh-Notif before the subscriptions to it are deleted; data a
+the same removal Sh-Notif before the subscriptions to it are deleted (with
+DeletedIdentities when the restore drops the subscriber's MSISDN); data a
 restore keeps but changes gets an Sh-Notif with the restored content and
 sequence number.
 

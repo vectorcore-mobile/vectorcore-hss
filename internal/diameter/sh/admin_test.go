@@ -145,7 +145,7 @@ func TestNotifyRepositoryDataRemoved(t *testing.T) {
 	for _, host := range []string{"as1.test.net", "as2.test.net"} {
 		requireResultCode(t, snr(t, h, withOriginHost(buildSNR(testTelPlus, SubsReqTypeSubscribe, testSI), host)), diam.Success)
 	}
-	h.NotifyRepositoryDataRemoved(context.Background(), testSubID, testSI, 65535)
+	h.NotifyRepositoryDataRemoved(context.Background(), testSubID, testSI, 65535, false)
 	want := `<RepositoryData><ServiceIndication>MMTEL-Services</ServiceIndication><SequenceNumber>1</SequenceNumber></RepositoryData>`
 	if len(*sent) != 2 || !strings.Contains((*sent)[0].userData, want) || !strings.Contains((*sent)[1].userData, want) {
 		t.Fatalf("Sh-Notifs %+v", *sent)
@@ -172,5 +172,32 @@ func TestNotifyRepositoryDataRestored(t *testing.T) {
 	}
 	if len(store.subs) != 2 {
 		t.Fatalf("subscriptions %+v, want both kept", store.subs)
+	}
+}
+
+// The IMS subscriber is deleted (Q118 c, Q124 a): each removal Sh-Notif also
+// names, in Sh-Data/Extension/Extension/DeletedIdentities, the identity the
+// AS subscribed with (TS 29.328 §6.1.4.1, Annex C.1; ShDataType_Rel17.xsd
+// tSh-Data-Extension2).
+func TestNotifyRepositoryDataRemovedIdentitiesDeleted(t *testing.T) {
+	store := newRepoStore()
+	h := newShTestHandlers(store)
+	sent := capturePNR(h)
+	requireResultCode(t, snr(t, h, withOriginHost(buildSNR(testTelPlus, SubsReqTypeSubscribe, testSI), "as1.test.net")), diam.Success)
+	requireResultCode(t, snr(t, h, withOriginHost(buildSNR(testIMPUPlus, SubsReqTypeSubscribe, testSI), "as2.test.net")), diam.Success)
+	h.NotifyRepositoryDataRemoved(context.Background(), testSubID, testSI, 3, true)
+	if len(*sent) != 2 {
+		t.Fatalf("Sh-Notifs %+v", *sent)
+	}
+	for _, p := range *sent {
+		want := `<?xml version="1.0" encoding="UTF-8"?><Sh-Data><RepositoryData><ServiceIndication>MMTEL-Services</ServiceIndication>` +
+			`<SequenceNumber>4</SequenceNumber></RepositoryData><Extension><Extension><DeletedIdentities><IMSPublicIdentity>` +
+			p.publicIdentity + `</IMSPublicIdentity></DeletedIdentities></Extension></Extension></Sh-Data>`
+		if p.userData != want {
+			t.Fatalf("User-Data to %s:\n%s\nwant\n%s", p.destHost, p.userData, want)
+		}
+	}
+	if len(store.subs) != 0 {
+		t.Fatalf("subscriptions left %+v", store.subs)
 	}
 }
