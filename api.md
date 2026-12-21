@@ -1497,7 +1497,7 @@ The HSS substitutes the following placeholders in `xml_data` at serve time:
 
 Use these to write one profile that works for any subscriber:
 ```xml
-<Identity>sip:{msisdn}@ims.mnc{mnc}.mcc{mcc}.3gppnetwork.org</Identity>
+<Identity>sip:+{msisdn}@ims.mnc{mnc}.mcc{mcc}.3gppnetwork.org</Identity>
 <ServerName>sip:tas.ims.mnc{mnc}.mcc{mcc}.3gppnetwork.org</ServerName>
 ```
 
