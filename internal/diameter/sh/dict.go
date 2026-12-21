@@ -45,6 +45,33 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
         <rule avp="User-Data" required="false" max="1"/>
       </answer>
     </command>
+    <!-- TS 29.329 §6.1.3 and §6.1.4: Profile-Update. -->
+    <command code="307" short="PU" name="Profile-Update">
+      <request>
+        <rule avp="Session-Id" required="true" max="1"/>
+        <rule avp="Vendor-Specific-Application-Id" required="false" max="1"/>
+        <rule avp="Auth-Session-State" required="true" max="1"/>
+        <rule avp="Origin-Host" required="true" max="1"/>
+        <rule avp="Origin-Realm" required="true" max="1"/>
+        <rule avp="Destination-Host" required="false" max="1"/>
+        <rule avp="Destination-Realm" required="true" max="1"/>
+        <rule avp="Supported-Features" required="false"/>
+        <rule avp="User-Identity" required="true" max="1"/>
+        <rule avp="User-Name" required="false" max="1"/>
+        <rule avp="Data-Reference" required="true"/>
+        <rule avp="User-Data" required="true" max="1"/>
+      </request>
+      <answer>
+        <rule avp="Session-Id" required="true" max="1"/>
+        <rule avp="Vendor-Specific-Application-Id" required="false" max="1"/>
+        <rule avp="Result-Code" required="false" max="1"/>
+        <rule avp="Experimental-Result" required="false" max="1"/>
+        <rule avp="Auth-Session-State" required="true" max="1"/>
+        <rule avp="Origin-Host" required="true" max="1"/>
+        <rule avp="Origin-Realm" required="true" max="1"/>
+        <rule avp="Supported-Features" required="false"/>
+      </answer>
+    </command>
     <command code="309" short="PN" name="Push-Notification">
       <request>
         <rule avp="Session-Id" required="true" max="1"/>

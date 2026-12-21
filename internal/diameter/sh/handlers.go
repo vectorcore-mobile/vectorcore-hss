@@ -46,6 +46,11 @@ type RepositoryDataStore interface {
 	// GetShRepositoryData returns the data of one subscriber and
 	// Service-Indication, or repository.ErrNotFound.
 	GetShRepositoryData(ctx context.Context, imsSubscriberID int, serviceIndication string) (*models.ShRepositoryData, error)
+	// UpdateShRepositoryData changes the data of one subscriber and
+	// Service-Indication as decide says, or returns
+	// repository.ErrUpdateInProgress (TS 29.328 §6.1.2.1 step 5).
+	UpdateShRepositoryData(ctx context.Context, imsSubscriberID int, serviceIndication string,
+		decide func(current *models.ShRepositoryData) (repository.ShRepositoryDataDecision, error)) error
 }
 
 func NewHandlers(cfg *config.Config, store repository.Repository, log *zap.Logger, peers PeerLookup) *Handlers {

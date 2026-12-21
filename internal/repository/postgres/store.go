@@ -25,6 +25,10 @@ type Store struct {
 	subCache           sync.Map
 	aucCache           sync.Map
 	apnCache           sync.Map
+	// shUpdating holds the Sh repository data (subscriber + Service-Indication)
+	// being updated in this process: the SQLite form of "update in progress"
+	// (UpdateShRepositoryData).
+	shUpdating sync.Map
 }
 
 var _ repository.Repository = (*Store)(nil)

@@ -19,6 +19,15 @@ const (
 	// DiameterErrorIdentitiesDontMatch (TS 29.329 §6.2.2.12, 5002).
 	DiameterErrorIdentitiesDontMatch = uint32(5002)
 
+	// TS 29.329 §6.2.2 (permanent) and §6.2.3 (transient) result codes.
+	DiameterErrorUserDataNotRecognized    = uint32(5100) // §6.2.2.1
+	DiameterErrorUserDataCannotBeModified = uint32(5103) // §6.2.2.4
+	DiameterErrorUserDataCannotBeNotified = uint32(5104) // §6.2.2.5
+	DiameterErrorTooMuchData              = uint32(5008) // §6.2.2.6
+	DiameterErrorTransparentDataOutOfSync = uint32(5105) // §6.2.2.7
+	DiameterErrorSubsDataAbsent           = uint32(5106) // §6.2.2.9
+	DiameterPriorUpdateInProgress         = uint32(4101) // §6.2.3.2
+
 	// Identity-Set values (TS 29.329 §6.3.10).
 	IdentitySetAll        = int32(0)
 	IdentitySetRegistered = int32(1)

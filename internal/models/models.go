@@ -513,13 +513,20 @@ func (s *IMSSubscriber) RegState() int {
 type ShRepositoryData struct {
 	ShRepositoryDataID int       `gorm:"column:sh_repository_data_id;primaryKey;autoIncrement" json:"sh_repository_data_id,omitempty"`
 	IMSSubscriberID    int       `gorm:"column:ims_subscriber_id;not null;uniqueIndex:idx_sh_repository_data,priority:1" json:"ims_subscriber_id"`
-	ServiceIndication  string    `gorm:"column:service_indication;size:255;not null;uniqueIndex:idx_sh_repository_data,priority:2" json:"service_indication"`
+	ServiceIndication  string    `gorm:"column:service_indication;type:text;not null;uniqueIndex:idx_sh_repository_data,priority:2" json:"service_indication"`
 	SequenceNumber     int       `gorm:"column:sequence_number;not null" json:"sequence_number"`
 	ServiceData        string    `gorm:"column:service_data;type:text;not null" json:"service_data"`
 	LastModified       time.Time `gorm:"column:last_modified" json:"last_modified"`
 }
 
 func (ShRepositoryData) TableName() string { return "sh_repository_data" }
+
+// MaxShServiceData is the most ServiceData content, in bytes, the HSS accepts
+// for one Service-Indication: TS 29.328 §6.1.2.1 step 6, "the size of the
+// data is greater than that which the HSS is prepared to accept" (the limit
+// is the HSS's own; no 3GPP value). 64 KiB, operator decision Q94, as
+// itskimffs/vectorcore-hss commit 1d61c77.
+const MaxShServiceData = 64 << 10
 
 // ── IFC_PROFILE ───────────────────────────────────────────────────────────────
 

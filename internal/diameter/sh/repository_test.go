@@ -28,6 +28,7 @@ type repoStore struct {
 	*shStore
 	rows    map[string]*models.ShRepositoryData // by Service-Indication
 	err     error
+	busy    bool
 	lookups []string
 }
 
@@ -40,6 +41,35 @@ func (s *repoStore) GetShRepositoryData(_ context.Context, id int, si string) (*
 		return r, nil
 	}
 	return nil, repository.ErrNotFound
+}
+
+// UpdateShRepositoryData applies decide to the in-memory rows; busy makes it
+// answer repository.ErrUpdateInProgress (TS 29.328 §6.1.2.1 step 5).
+func (s *repoStore) UpdateShRepositoryData(_ context.Context, id int, si string,
+	decide func(*models.ShRepositoryData) (repository.ShRepositoryDataDecision, error)) error {
+	if s.busy {
+		return repository.ErrUpdateInProgress
+	}
+	if s.err != nil {
+		return s.err
+	}
+	var cur *models.ShRepositoryData
+	if r, ok := s.rows[si]; ok && r.IMSSubscriberID == id {
+		c := *r
+		cur = &c
+	}
+	d, err := decide(cur)
+	if err != nil {
+		return err
+	}
+	switch {
+	case d.Remove:
+		delete(s.rows, si)
+	case d.Store != nil:
+		s.rows[si] = &models.ShRepositoryData{IMSSubscriberID: id, ServiceIndication: si,
+			SequenceNumber: d.Store.SequenceNumber, ServiceData: d.Store.ServiceData}
+	}
+	return nil
 }
 
 // newRepoStore: the identityStore subscriber (ID testSubID) with

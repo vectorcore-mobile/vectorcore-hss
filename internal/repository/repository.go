@@ -9,6 +9,18 @@ import (
 
 var ErrNotFound = errorString("not found")
 
+// ShRepositoryDataDecision is what the decide function of an Sh repository
+// data update returns: Store the new data (SequenceNumber, ServiceData),
+// Remove it, or neither (nothing changes).
+type ShRepositoryDataDecision struct {
+	Store  *models.ShRepositoryData
+	Remove bool
+}
+
+// ErrUpdateInProgress means another writer holds the data being updated:
+// TS 29.328 §6.1.2.1 step 5, "If there is an update of the data in progress".
+var ErrUpdateInProgress = errorString("update in progress")
+
 type errorString string
 
 func (e errorString) Error() string { return string(e) }
