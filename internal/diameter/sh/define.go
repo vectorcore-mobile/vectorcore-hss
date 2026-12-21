@@ -16,6 +16,8 @@ const (
 	// DiameterErrorFeatureUnsupported (TS 29.329 §6.2.2.8, 5011, defined in
 	// TS 29.229 §6.2.2.11).
 	DiameterErrorFeatureUnsupported = uint32(5011)
+	// DiameterErrorIdentitiesDontMatch (TS 29.329 §6.2.2.12, 5002).
+	DiameterErrorIdentitiesDontMatch = uint32(5002)
 
 	// Identity-Set values (TS 29.329 §6.3.10).
 	IdentitySetAll        = int32(0)
@@ -39,6 +41,10 @@ const (
 	avpDataReference  = uint32(703)
 	avpIdentitySet    = uint32(708) // TS 29.329 §6.3.10
 	avpPublicIdentity = uint32(601)
+
+	// Service-Indication: TS 29.329 §6.3.5 and table 6.3.1, code 704,
+	// OctetString.
+	avpServiceIndication = uint32(704)
 )
 
 type UserIdentity struct {

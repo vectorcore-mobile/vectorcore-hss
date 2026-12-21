@@ -28,8 +28,11 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
         <rule avp="Origin-Realm" required="true" max="1"/>
         <rule avp="Destination-Realm" required="true" max="1"/>
         <rule avp="User-Identity" required="true" max="1"/>
+        <rule avp="Supported-Features" required="false"/>
+        <rule avp="Service-Indication" required="false"/>
         <rule avp="Data-Reference" required="true"/>
         <rule avp="Identity-Set" required="false"/>
+        <rule avp="User-Name" required="false" max="1"/>
       </request>
       <answer>
         <rule avp="Session-Id" required="true" max="1"/>
@@ -38,6 +41,7 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
         <rule avp="Experimental-Result" required="false" max="1"/>
         <rule avp="Origin-Host" required="true" max="1"/>
         <rule avp="Origin-Realm" required="true" max="1"/>
+        <rule avp="Supported-Features" required="false"/>
         <rule avp="User-Data" required="false" max="1"/>
       </answer>
     </command>
@@ -105,6 +109,27 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
         <item code="32" name="CSRN"/>
         <item code="33" name="ReferenceLocationInformation"/>
       </data>
+    </avp>
+    <!-- TS 29.329 §6.3.5 and table 6.3.1: Service-Indication, code 704,
+         OctetString, M and V must. -->
+    <avp name="Service-Indication" code="704" must="M,V" must-not="-" may-encrypt="N" vendor-id="10415">
+      <data type="OctetString"/>
+    </avp>
+    <!-- Supported-Features and its members (TS 29.229 §6.3.29-§6.3.31,
+         referenced by TS 29.329 §6.3.11-§6.3.13), so that they decode in the
+         Sh application. -->
+    <avp name="Supported-Features" code="628" must="V" may="M" must-not="-" may-encrypt="N" vendor-id="10415">
+      <data type="Grouped">
+        <rule avp="Vendor-Id" required="true" max="1"/>
+        <rule avp="Feature-List-ID" required="true" max="1"/>
+        <rule avp="Feature-List" required="true" max="1"/>
+      </data>
+    </avp>
+    <avp name="Feature-List-ID" code="629" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+      <data type="Unsigned32"/>
+    </avp>
+    <avp name="Feature-List" code="630" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+      <data type="Unsigned32"/>
     </avp>
     <!-- TS 29.329 §6.3.10 and table 6.3.1: Identity-Set, code 708,
          Enumerated, V must, M must not. -->

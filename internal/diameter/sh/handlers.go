@@ -1,11 +1,15 @@
 package sh
 
 import (
-	"github.com/fiorix/go-diameter/v4/diam"
-	"github.com/svinson1121/vectorcore-hss/internal/config"
-	"github.com/svinson1121/vectorcore-hss/internal/repository"
-	"go.uber.org/zap"
+	"context"
 	"sync"
+
+	"github.com/fiorix/go-diameter/v4/diam"
+	"go.uber.org/zap"
+
+	"github.com/svinson1121/vectorcore-hss/internal/config"
+	"github.com/svinson1121/vectorcore-hss/internal/models"
+	"github.com/svinson1121/vectorcore-hss/internal/repository"
 )
 
 // PeerLookup lets Sh send PNR to registered Application Servers.
@@ -27,6 +31,21 @@ type Handlers struct {
 	// pendingPNR maps Diameter Session-ID to the original outbound request
 	// context so PNA answers can be correlated and logged accurately.
 	pendingPNR sync.Map
+	// authorizedRealms is hss.ShAuthorizedRealms: the Application Server
+	// Origin-Realms, besides originRealm, given every Sh permission.
+	authorizedRealms []string
+	// repoData is the Sh repository data store (TS 29.328 §7.6.1); nil when
+	// the store does not implement it.
+	repoData RepositoryDataStore
+}
+
+// RepositoryDataStore holds Sh repository data, implemented by the
+// postgres.Store (PostgreSQL and SQLite). Based on itskimffs/vectorcore-hss
+// commit 1d61c77.
+type RepositoryDataStore interface {
+	// GetShRepositoryData returns the data of one subscriber and
+	// Service-Indication, or repository.ErrNotFound.
+	GetShRepositoryData(ctx context.Context, imsSubscriberID int, serviceIndication string) (*models.ShRepositoryData, error)
 }
 
 func NewHandlers(cfg *config.Config, store repository.Repository, log *zap.Logger, peers PeerLookup) *Handlers {
@@ -40,5 +59,14 @@ func NewHandlers(cfg *config.Config, store repository.Repository, log *zap.Logge
 		peers:       peers,
 
 		legacyPrefixedMSISDN: cfg.Sh.MSISDNEncoding == config.MSISDNEncodingLegacyPrefixed,
+		authorizedRealms:     cfg.HSS.ShAuthorizedRealms,
+		repoData:             repoDataOf(store),
 	}
+}
+
+func repoDataOf(store repository.Repository) RepositoryDataStore {
+	if r, ok := store.(RepositoryDataStore); ok {
+		return r
+	}
+	return nil
 }

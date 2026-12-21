@@ -73,8 +73,34 @@ The ULR handler on S6a detects SMS-in-MME capability from ULR-Flags and the MME-
 
 | Command | Direction | Description |
 |---------|-----------|-------------|
-| UDR / UDA | AS -> HSS | User-Data - returns Sh-Data XML (AVP 702) for a subscriber. Dynamically renders IMPU, IMPI, S-CSCF name, IMS user state, and IFC (IFC only returned for Data-Reference=13). Supports RepositoryData (AS-stored blob) and all standard Data-Reference values (0, 10-17). A User-Identity MSISDN must be bare TBCD (TS 29.329); set `sh.msisdn_encoding: legacy_prefixed` to also accept the `len \| NOA \| TBCD` form of older vectorcore-smsc releases. |
+| UDR / UDA | AS -> HSS | User-Data - returns Sh-Data XML (AVP 702) for a subscriber. Dynamically renders IMPU, IMPI, S-CSCF name, IMS user state, and IFC (IFC only returned for Data-Reference=13). Data-Reference 0 (RepositoryData) returns the repository data stored for the Service-Indication; values 10-17 are built from the subscriber. A User-Identity MSISDN must be bare TBCD (TS 29.329); set `sh.msisdn_encoding: legacy_prefixed` to also accept the `len \| NOA \| TBCD` form of older vectorcore-smsc releases. |
 | PNR / PNA | HSS -> AS | Push-Notification - pushes updated subscriber data to the Application Server. |
+
+Sh authorizes the Application Server by `Origin-Realm` (compared case
+insensitively, a trailing dot ignored). The HSS's own `OriginRealm` is always
+authorized; `hss.ShAuthorizedRealms` adds others, such as the IMS realm of the
+TAS and the SMS-SC. An authorized realm may use every Data-Reference; any other
+realm gets `DIAMETER_ERROR_USER_DATA_CANNOT_BE_READ` (5102). **When upgrading,
+list the realm of every Sh client that is not in the HSS's own realm**, or its
+requests are refused.
+
+Repository data (TS 29.328 §7.6.1) is kept per IMS subscriber and
+Service-Indication (table `sh_repository_data`), so every public identity of
+the subscriber reaches the same data. A UDR for Data-Reference 0 must carry a
+Service-Indication (TS 29.328 §6.1.1.1); without one the answer is
+`DIAMETER_MISSING_AVP` (5005). The old `ims_subscriber.sh_profile` blob, and
+the profile built for Data-Reference 0, are no longer returned over Sh. Sh
+bridges that default to Data-Reference 0 (vectorcore-ari-sh-bridge
+`lookup.data_reference`, Go-Sh-Bridge-Rest `data_reference`) must be set to the
+Data-Reference they need, for example 10 (IMS Public Identity) or 11 (IMS User
+State).
+
+Sh features (TS 29.329 table 7.1.1): none is supported yet. A request that
+requires one with the M bit (for example Notif-Eff) gets
+`DIAMETER_ERROR_FEATURE_UNSUPPORTED` (5011) with Supported-Features
+Feature-List-ID 1, Feature-List 0. Without Notif-Eff, a UDR with several
+Data-References, Service-Indications or Identity-Sets gets
+`DIAMETER_AVP_OCCURS_TOO_MANY_TIMES` (5009).
 
 ### Gx - PCRF <-> PGW (3GPP TS 29.212)
 

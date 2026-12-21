@@ -13,6 +13,7 @@ import (
 
 	"github.com/svinson1121/vectorcore-hss/internal/geored"
 	"github.com/svinson1121/vectorcore-hss/internal/models"
+	"github.com/svinson1121/vectorcore-hss/internal/repository/postgres"
 )
 
 type IMSSubscriberListInput struct {
@@ -195,7 +196,10 @@ func (s *Server) deleteIMSSubscriber(ctx context.Context, input *IMSSubscriberID
 		}
 		return nil, huma.Error500InternalServerError("db error", err)
 	}
-	if err := s.db.WithContext(ctx).Delete(&item).Error; err != nil {
+	// The subscriber's Sh repository data (TS 29.328 §7.6.1) goes with it.
+	if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return postgres.DeleteIMSSubscriberTx(tx, &item)
+	}); err != nil {
 		return nil, huma.Error500InternalServerError("db error", err)
 	}
 	if s.geored != nil {

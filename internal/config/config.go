@@ -229,8 +229,12 @@ type HSSConfig struct {
 	// SLhAuthorizedRealms permits additional GMLC Diameter Origin-Realms.
 	// OriginRealm is always permitted; an empty list permits no external realm.
 	SLhAuthorizedRealms []string `yaml:"SLhAuthorizedRealms"`
-	MCC                 string   `yaml:"MCC"` // e.g. "311"
-	MNC                 string   `yaml:"MNC"` // e.g. "435"
+	// ShAuthorizedRealms lists the Application Server Origin-Realms allowed
+	// on Sh (Sh-Pull, Sh-Update, Sh-Subs-Notif, every Data-Reference).
+	// OriginRealm is always allowed; an empty list allows no other realm.
+	ShAuthorizedRealms []string `yaml:"ShAuthorizedRealms"`
+	MCC                string   `yaml:"MCC"` // e.g. "311"
+	MNC                string   `yaml:"MNC"` // e.g. "435"
 	// SCSCFPool is the list of S-CSCF URIs the I-CSCF is steered to when it
 	// selects an S-CSCF (UAR first registration, LIR for unregistered
 	// services): sent as Server-Name entries inside Server-Capabilities

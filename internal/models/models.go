@@ -491,6 +491,36 @@ func (s *IMSSubscriber) RegState() int {
 	return IMSRegStateNotRegistered
 }
 
+// ── SH_REPOSITORY_DATA ────────────────────────────────────────────────────────
+
+// ShRepositoryData is the transparent data an Application Server keeps in the
+// HSS over Sh: TS 29.328 §7.6.1, "This information element contains
+// transparent data", one instance per Service Indication (table 7.6.1: access
+// key "Data Reference + (IMS Public User Identity OR Public Service Identity)
+// + Service Indication"). Stored per IMS subscriber, so every public identity
+// of the subscriber's iFC template reaches the same data: TS 29.328 table
+// 7.6.1 Note 3 ("Any IMS Public User Identity in an Alias Public User Identity
+// Set may be used as a key for the repository data of the group") with
+// TS 29.228 Annex B.2.1 (without AliasInd all identities of one implicit
+// registration set sharing a service profile are aliases), operator decision
+// Q80/Q82. HSS-20 or HSS-24 must move the key to the public identity / alias
+// group.
+//
+// ServiceData is the content of the ServiceData element (ShDataType_Rel17.xsd
+// tServiceData) as the AS sent it.
+//
+// Based on itskimffs/vectorcore-hss commit 1d61c77.
+type ShRepositoryData struct {
+	ShRepositoryDataID int       `gorm:"column:sh_repository_data_id;primaryKey;autoIncrement" json:"sh_repository_data_id,omitempty"`
+	IMSSubscriberID    int       `gorm:"column:ims_subscriber_id;not null;uniqueIndex:idx_sh_repository_data,priority:1" json:"ims_subscriber_id"`
+	ServiceIndication  string    `gorm:"column:service_indication;size:255;not null;uniqueIndex:idx_sh_repository_data,priority:2" json:"service_indication"`
+	SequenceNumber     int       `gorm:"column:sequence_number;not null" json:"sequence_number"`
+	ServiceData        string    `gorm:"column:service_data;type:text;not null" json:"service_data"`
+	LastModified       time.Time `gorm:"column:last_modified" json:"last_modified"`
+}
+
+func (ShRepositoryData) TableName() string { return "sh_repository_data" }
+
 // ── IFC_PROFILE ───────────────────────────────────────────────────────────────
 
 type IFCProfile struct {
@@ -674,5 +704,6 @@ func AllModels() []interface{} {
 		&TFT{}, &EIR{}, &IMSIIMEIHistory{}, &SubscriberAttribute{},
 		&OperationLog{}, &IFCProfile{}, &TACModel{},
 		&ServingPDUSession{}, &MessageWaitingData{}, &PGWIdentity{},
+		&ShRepositoryData{},
 	}
 }
