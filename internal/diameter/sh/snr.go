@@ -11,6 +11,7 @@ package sh
 // deviations D1, D2, D10, D11, D13, D14 fixed.
 
 import (
+	"bytes"
 	"context"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 
 	"github.com/svinson1121/vectorcore-hss/internal/diameter/avputil"
 	"github.com/svinson1121/vectorcore-hss/internal/geored"
+	"github.com/svinson1121/vectorcore-hss/internal/ims"
 	"github.com/svinson1121/vectorcore-hss/internal/models"
 	"github.com/svinson1121/vectorcore-hss/internal/repository"
 )
@@ -30,10 +32,9 @@ import (
 const CmdSubscribeNotifications = uint32(308)
 
 // SNR handles a Subscribe-Notifications-Request (Sh-Subs-Notif), under the Sh
-// feature negotiation of TS 29.229 §7.2.1 (Notif-Eff with the M bit: 5011
-// until SH-3b).
+// feature negotiation of TS 29.229 §7.2.1 (Notif-Eff supported, SH-3b).
 func (h *Handlers) SNR(conn diam.Conn, msg *diam.Message) (*diam.Message, error) {
-	return h.withFeatures(conn, msg, h.snr)
+	return h.withFeatures(conn, msg, shFeaturesNotifEff, h.snr)
 }
 
 func (h *Handlers) snr(_ diam.Conn, msg *diam.Message) (*diam.Message, error) {
@@ -41,6 +42,10 @@ func (h *Handlers) snr(_ diam.Conn, msg *diam.Message) (*diam.Message, error) {
 	fail := func(code uint32) *diam.Message {
 		return avputil.ConstructFailureAnswer(msg, sid, h.originHost, h.originRealm, code)
 	}
+
+	// Notif-Eff (TS 29.329 table 7.1.1, bit 0) is in use when the AS
+	// indicates it: this HSS supports it for SNR/SNA (withFeatures).
+	notifEff := notifEffInUse(msg)
 
 	// Checks of the message itself first (as UDR and PUR).
 	//
@@ -51,8 +56,8 @@ func (h *Handlers) snr(_ diam.Conn, msg *diam.Message) (*diam.Message, error) {
 		return failedAVPAnswer(h, msg, sid, diam.MissingAVP,
 			diam.NewAVP(avpSubsReqType, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Enumerated(0))), nil
 	}
-	ref, ok := firstDataReference(msg)
-	if !ok {
+	refs := dataReferences(msg)
+	if len(refs) == 0 {
 		return failedAVPAnswer(h, msg, sid, diam.MissingAVP,
 			diam.NewAVP(avpDataReference, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Enumerated(0))), nil
 	}
@@ -64,22 +69,28 @@ func (h *Handlers) snr(_ diam.Conn, msg *diam.Message) (*diam.Message, error) {
 	}
 	// Several Data-References, Service-Indications or Identity-Sets are
 	// Notif-Eff (TS 29.328 §6.1.3.1 steps 7, 8, 8a: "If the HSS and AS
-	// supports the Notif-Eff feature"), not in use: our choice (operator,
+	// supports the Notif-Eff feature"). Not in use: our choice (operator,
 	// Q79) DIAMETER_AVP_OCCURS_TOO_MANY_TIMES with the second one in
-	// Failed-AVP (RFC 6733 §7.1.5).
-	for _, code := range []uint32{avpDataReference, avpServiceIndication, avpIdentitySet} {
-		if extra := secondInstance(msg, code); extra != nil {
-			h.log.Warn("sh: SNR repeats an AVP that needs Notif-Eff (DIAMETER_AVP_OCCURS_TOO_MANY_TIMES)",
-				zap.Uint32("avp", code), zap.String("origin_host", originHostOf(msg)))
-			return failedAVPAnswer(h, msg, sid, diam.AVPOccursTooManyTimes, extra), nil
+	// Failed-AVP (RFC 6733 §7.1.5). In use: each is "a request to establish a
+	// separate notification request" (below). Identity-Set keys only
+	// IMSPublicIdentity (table 7.6.1), which SNR refuses (step 1), so it is
+	// not read.
+	if !notifEff {
+		for _, code := range []uint32{avpDataReference, avpServiceIndication, avpIdentitySet} {
+			if extra := secondInstance(msg, code); extra != nil {
+				h.log.Warn("sh: SNR repeats an AVP that needs Notif-Eff (DIAMETER_AVP_OCCURS_TOO_MANY_TIMES)",
+					zap.Uint32("avp", code), zap.String("origin_host", originHostOf(msg)))
+				return failedAVPAnswer(h, msg, sid, diam.AVPOccursTooManyTimes, extra), nil
+			}
 		}
 	}
 	// §6.1.3.1: "If notifications on changes of repository data are
 	// requested, Service-Indication shall be present in the request"; no
 	// code is given. As for Sh-Pull (operator, Q75): DIAMETER_MISSING_AVP
-	// with an empty Service-Indication, our choice.
-	serviceIndication, haveSI := firstServiceIndication(msg)
-	if ref == DataReferenceRepositoryData && !haveSI {
+	// with an empty Service-Indication, our choice. The same
+	// Service-Indication twice is one (operator, Q132).
+	serviceIndications := distinctServiceIndications(msg)
+	if containsInt32(refs, DataReferenceRepositoryData) && len(serviceIndications) == 0 {
 		return failedAVPAnswer(h, msg, sid, diam.MissingAVP,
 			diam.NewAVP(avpServiceIndication, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.OctetString(""))), nil
 	}
@@ -104,13 +115,16 @@ func (h *Handlers) snr(_ diam.Conn, msg *diam.Message) (*diam.Message, error) {
 	// shall be set to DIAMETER_ERROR_USER_DATA_CANNOT_BE_NOTIFIED". The AS
 	// Permissions List (§6.2) allows Sh-Subs-Notif of RepositoryData only,
 	// the one Data-Reference this HSS notifies (Q109), to the authorized
-	// realms (Q74 revised).
-	if !h.asAuthorized(msg) || ref != DataReferenceRepositoryData {
+	// realms (Q74 revised). With Notif-Eff every Data-Reference is checked;
+	// step 7, "If one of them is unsuccessful, the HSS shall return the
+	// Result code with the relevant Diameter error indication".
+	if !h.asAuthorized(msg) || len(refs) != 1 || refs[0] != DataReferenceRepositoryData {
 		h.log.Warn("sh: SNR not allowed (DIAMETER_ERROR_USER_DATA_CANNOT_BE_NOTIFIED)",
 			zap.String("origin_host", originHostOf(msg)), zap.String("origin_realm", originRealmOf(msg)),
-			zap.Int32("data_reference", ref))
+			zap.Int32s("data_reference", refs))
 		return fail(DiameterErrorUserDataCannotBeNotified), nil
 	}
+	ref := refs[0]
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -132,7 +146,8 @@ func (h *Handlers) snr(_ diam.Conn, msg *diam.Message) (*diam.Message, error) {
 	if !privateIdentityMatches(msg, sub) {
 		return fail(DiameterErrorIdentitiesDontMatch), nil
 	}
-	// Step 3, table 7.6.1: an MSISDN is not a key of RepositoryData.
+	// Step 3, table 7.6.1: an MSISDN is not a key of RepositoryData ("if
+	// Notif-Eff is in use: for all the Data-References").
 	if byMSISDN {
 		return fail(DiameterErrorOperationNotAllowed), nil
 	}
@@ -144,15 +159,24 @@ func (h *Handlers) snr(_ diam.Conn, msg *diam.Message) (*diam.Message, error) {
 	// Step 5: "If Data-Reference is RepositoryData(0) and the transparent
 	// data associated with the Service Indication does not exist in the HSS
 	// ... Experimental-Result shall be set to DIAMETER_ERROR_SUBS_DATA_ABSENT"
-	// - for subscribe and unsubscribe alike (D1).
-	row, err := h.repoData.GetShRepositoryData(ctx, sub.IMSSubscriberID, serviceIndication)
-	if err == repository.ErrNotFound {
-		h.log.Warn("sh: SNR for repository data that is not stored (DIAMETER_ERROR_SUBS_DATA_ABSENT)",
-			zap.String("identity", identity), zap.String("service_indication", serviceIndication))
-		return fail(DiameterErrorSubsDataAbsent), nil
-	}
-	if err != nil {
-		return avputil.ConstructBaseFailureAnswer(msg, sid, h.originHost, h.originRealm, diam.UnableToComply), err
+	// - for subscribe and unsubscribe alike (D1). Step 8: with several
+	// Service-Indications, "If one of them is unsuccessful, the HSS shall
+	// return the Result code with the relevant Diameter error value and come
+	// back to the situation regarding to subscriptions as before the
+	// reception of the Sh-Subs-Notif Request": every one is checked before
+	// anything is written.
+	rows := make([]*models.ShRepositoryData, 0, len(serviceIndications))
+	for _, si := range serviceIndications {
+		row, err := h.repoData.GetShRepositoryData(ctx, sub.IMSSubscriberID, si)
+		if err == repository.ErrNotFound {
+			h.log.Warn("sh: SNR for repository data that is not stored (DIAMETER_ERROR_SUBS_DATA_ABSENT)",
+				zap.String("identity", identity), zap.String("service_indication", si))
+			return fail(DiameterErrorSubsDataAbsent), nil
+		}
+		if err != nil {
+			return avputil.ConstructBaseFailureAnswer(msg, sid, h.originHost, h.originRealm, diam.UnableToComply), err
+		}
+		rows = append(rows, row)
 	}
 
 	asHost, asRealm := originHostOf(msg), originRealmOf(msg)
@@ -162,16 +186,20 @@ func (h *Handlers) snr(_ diam.Conn, msg *diam.Message) (*diam.Message, error) {
 		// with the same list" (the list of the data the request identifies:
 		// this User Identity's) "... the Result-Code shall be set to
 		// DIAMETER_SUCCESS if the operation is successful or if the
-		// Application Server Identity was not present in the list" (D2).
-		if err := h.repoData.DeleteShSubscription(ctx, sub.IMSSubscriberID, int(ref), serviceIndication, asHost, identity); err != nil {
+		// Application Server Identity was not present in the list" (D2). All
+		// Service-Indications in one statement (step 8).
+		if err := h.repoData.DeleteShSubscriptions(ctx, sub.IMSSubscriberID, int(ref), serviceIndications, asHost, identity); err != nil {
 			return avputil.ConstructBaseFailureAnswer(msg, sid, h.originHost, h.originRealm, diam.UnableToComply), err
 		}
-		// SH-5: replicate (Q77).
-		h.pub.PublishShSubscription(geored.PayloadShSubscription{MSISDN: sub.MSISDN, DataReference: int(ref),
-			ServiceIndication: serviceIndication, OriginHost: normalizeRealm(asHost), UserIdentity: identity,
-			LastModified: h.now().UTC(), Deleted: true})
-		h.log.Info("sh: unsubscribed from repository data", zap.String("identity", identity),
-			zap.String("as", asHost), zap.String("service_indication", serviceIndication))
+		now := h.now().UTC()
+		for _, si := range serviceIndications {
+			// SH-5: replicate (Q77).
+			h.pub.PublishShSubscription(geored.PayloadShSubscription{MSISDN: sub.MSISDN, DataReference: int(ref),
+				ServiceIndication: si, OriginHost: normalizeRealm(asHost), UserIdentity: identity,
+				LastModified: now, Deleted: true})
+			h.log.Info("sh: unsubscribed from repository data", zap.String("identity", identity),
+				zap.String("as", asHost), zap.String("service_indication", si))
+		}
 	} else {
 		// Step 6: "associate the Application Server Identity with the list
 		// of entities that need to be notified". Step 4: a requested Expiry
@@ -180,40 +208,53 @@ func (h *Handlers) snr(_ diam.Conn, msg *diam.Message) (*diam.Message, error) {
 		// none is "an unlimited subscription", with no Expiry-Time in the
 		// answer (D10, Q78; no cap). One-Time-Notification "is only
 		// applicable to UE reachability for IP" (TS 29.329 §6.3.22): not
-		// used for repository data.
-		s := &models.ShSubscription{
-			IMSSubscriberID:   sub.IMSSubscriberID,
-			DataReference:     int(ref),
-			ServiceIndication: serviceIndication,
-			OriginHost:        asHost,
-			OriginRealm:       asRealm,
-			UserIdentity:      identity,
-			UserName:          userNameOf(msg),
-			ExpiryTime:        expiry,
-			LastModified:      h.now().UTC(),
+		// used for repository data. All Service-Indications in one statement
+		// (step 8).
+		now := h.now().UTC()
+		subs := make([]*models.ShSubscription, 0, len(serviceIndications))
+		for _, si := range serviceIndications {
+			subs = append(subs, &models.ShSubscription{
+				IMSSubscriberID:   sub.IMSSubscriberID,
+				DataReference:     int(ref),
+				ServiceIndication: si,
+				OriginHost:        asHost,
+				OriginRealm:       asRealm,
+				UserIdentity:      identity,
+				UserName:          userNameOf(msg),
+				ExpiryTime:        expiry,
+				LastModified:      now,
+			})
 		}
-		if err := h.repoData.UpsertShSubscription(ctx, s); err != nil {
+		if err := h.repoData.UpsertShSubscriptions(ctx, subs); err != nil {
 			return avputil.ConstructBaseFailureAnswer(msg, sid, h.originHost, h.originRealm, diam.UnableToComply), err
 		}
-		// SH-5: replicate (Q77); the peer notifies this AS of changes made
-		// there (Q111).
-		h.pub.PublishShSubscription(geored.PayloadShSubscription{MSISDN: sub.MSISDN, DataReference: s.DataReference,
-			ServiceIndication: s.ServiceIndication, OriginHost: normalizeRealm(s.OriginHost), OriginRealm: s.OriginRealm,
-			UserIdentity: s.UserIdentity, UserName: s.UserName, ExpiryTime: s.ExpiryTime, LastModified: s.LastModified})
+		for _, s := range subs {
+			// SH-5: replicate (Q77); the peer notifies this AS of changes
+			// made there (Q111).
+			h.pub.PublishShSubscription(geored.PayloadShSubscription{MSISDN: sub.MSISDN, DataReference: s.DataReference,
+				ServiceIndication: s.ServiceIndication, OriginHost: normalizeRealm(s.OriginHost), OriginRealm: s.OriginRealm,
+				UserIdentity: s.UserIdentity, UserName: s.UserName, ExpiryTime: s.ExpiryTime, LastModified: s.LastModified})
+			h.log.Info("sh: subscribed to repository data", zap.String("identity", identity),
+				zap.String("as", asHost), zap.String("service_indication", s.ServiceIndication))
+		}
 		if expiry != nil {
 			ans.NewAVP(avpExpiryTime, avp.Vbit, Vendor3GPP, datatype.Time(*expiry))
 		}
-		h.log.Info("sh: subscribed to repository data", zap.String("identity", identity),
-			zap.String("as", asHost), zap.String("service_indication", serviceIndication))
 	}
 
 	// Steps 9 and 10: with Send-Data-Indication USER_DATA_REQUESTED "the HSS
 	// should include the data pertinent to the requested Data Reference in
-	// the User-Data AVP" (table 6.1.3.2). The row was read in one statement
-	// (step 9: no corrupted data).
+	// the User-Data AVP and if the HSS supports the Notif-Eff feature, the
+	// HSS should include the data pertinent to all the requested Data
+	// References" (table 6.1.3.2): one Sh-Data with a RepositoryData per
+	// Service-Indication, all stored (step 5). Each row was read in one
+	// statement (step 9: no corrupted data).
 	if sdi, ok := enumeratedAVP(msg, avpSendDataIndication); ok && sdi == SendDataIndicationUserDataRequested {
-		ans.NewAVP(avpUserData, avp.Mbit|avp.Vbit, Vendor3GPP,
-			datatype.OctetString(repositoryDataXML(row.ServiceIndication, row.SequenceNumber, &row.ServiceData)))
+		var b bytes.Buffer
+		for _, row := range rows {
+			writeRepositoryData(&b, row.ServiceIndication, row.SequenceNumber, &row.ServiceData)
+		}
+		ans.NewAVP(avpUserData, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.OctetString(ims.ShDataDocument(b.String())))
 	}
 	return ans, nil
 }

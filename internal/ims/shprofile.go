@@ -135,49 +135,98 @@ func NonBarred(ids []PublicIdentity) []string {
 const shDataOpen = `<?xml version="1.0" encoding="UTF-8"?><Sh-Data>`
 const shDataClose = `</Sh-Data>`
 
-// ShDataPublicIdentifiers is Data-Reference 10 (IMSPublicIdentity, §7.6.2):
-// tSh-Data/PublicIdentifiers with one IMSPublicIdentity per identity. No
+// ShDataDocument is an Sh-Data document holding the given elements, which the
+// caller passes in tSh-Data order (PublicIdentifiers, RepositoryData,
+// Sh-IMS-Data, ..., Extension).
+func ShDataDocument(elements ...string) string {
+	return shDataOpen + strings.Join(elements, "") + shDataClose
+}
+
+// ShPublicIdentityElement writes one element of type tPublicIdentity: its
+// IMSPublicIdentity elements, then its MSISDN elements (the XSD sequence).
+// name is PublicIdentifiers (§7.6.2, §7.6.9) or, in Sh-Data/Extension, one
+// of RegisteredIdentities, ImplicitIdentities, AllIdentities and
+// AliasIdentities (Annex C.1). No identities write the empty element, the
+// form of "Unavailable Public Identifiers" (§6.1.1.1 step 5). No
 // IdentityType: "If IdentityType attribute is not present, it is assumed to
 // be a distinct Public User Identity" (Annex C.2).
-func ShDataPublicIdentifiers(publics []string) string {
+func ShPublicIdentityElement(name string, publics, msisdns []string) string {
 	var b strings.Builder
-	b.WriteString(shDataOpen + `<PublicIdentifiers>`)
+	b.WriteString(`<` + name + `>`)
 	for _, id := range publics {
 		b.WriteString(`<IMSPublicIdentity>` + escapeXML(id) + `</IMSPublicIdentity>`)
 	}
-	b.WriteString(`</PublicIdentifiers>` + shDataClose)
+	for _, m := range msisdns {
+		b.WriteString(`<MSISDN>` + escapeXML(m) + `</MSISDN>`)
+	}
+	b.WriteString(`</` + name + `>`)
 	return b.String()
+}
+
+// ShIMSData is the Sh-IMS-Data element (tShIMSData): SCSCFName, IFCs and
+// IMSUserState in the XSD order. A nil SCSCFName or IMSUserState, or
+// WithIFCs false, leaves that element out; an empty SCSCFName or IFCs writes
+// the empty element, the form of unavailable data (§6.1.1.1 step 5: "An
+// unavailable S-CSCF name shall be indicated with empty SCSCFName element";
+// "If all iFCs for the user that are relevant for the AS are unavailable it
+// shall be indicated with empty IFCs element").
+type ShIMSData struct {
+	SCSCFName    *string
+	WithIFCs     bool
+	IFCs         []InitialFilterCriteria
+	IMSUserState *int
+}
+
+// XML writes the element.
+func (d ShIMSData) XML() string {
+	var b strings.Builder
+	b.WriteString(`<Sh-IMS-Data>`)
+	if d.SCSCFName != nil {
+		b.WriteString(`<SCSCFName>` + escapeXML(*d.SCSCFName) + `</SCSCFName>`)
+	}
+	if d.WithIFCs {
+		// tIFCs; tInitialFilterCriteria is the structure of TS 29.228.
+		b.WriteString(`<IFCs>`)
+		for _, f := range d.IFCs {
+			b.WriteString(f.XML)
+		}
+		b.WriteString(`</IFCs>`)
+	}
+	if d.IMSUserState != nil {
+		fmt.Fprintf(&b, `<IMSUserState>%d</IMSUserState>`, *d.IMSUserState)
+	}
+	b.WriteString(`</Sh-IMS-Data>`)
+	return b.String()
+}
+
+// ShDataPublicIdentifiers is Data-Reference 10 (IMSPublicIdentity, §7.6.2):
+// tSh-Data/PublicIdentifiers with one IMSPublicIdentity per identity.
+func ShDataPublicIdentifiers(publics []string) string {
+	return ShDataDocument(ShPublicIdentityElement("PublicIdentifiers", publics, nil))
 }
 
 // ShDataMSISDN is Data-Reference 17 (MSISDN, §7.6.9): tSh-Data/
 // PublicIdentifiers/MSISDN.
 func ShDataMSISDN(msisdn string) string {
-	return shDataOpen + `<PublicIdentifiers><MSISDN>` + escapeXML(msisdn) + `</MSISDN></PublicIdentifiers>` + shDataClose
+	return ShDataDocument(ShPublicIdentityElement("PublicIdentifiers", nil, []string{msisdn}))
 }
 
 // ShDataIMSUserState is Data-Reference 11 (IMSUserState, §7.6.3):
 // tSh-Data/Sh-IMS-Data/IMSUserState.
 func ShDataIMSUserState(state int) string {
-	return fmt.Sprintf(shDataOpen+`<Sh-IMS-Data><IMSUserState>%d</IMSUserState></Sh-IMS-Data>`+shDataClose, state)
+	return ShDataDocument(ShIMSData{IMSUserState: &state}.XML())
 }
 
 // ShDataSCSCFName is Data-Reference 12 (S-CSCFName, §7.6.4):
 // tSh-Data/Sh-IMS-Data/SCSCFName.
 func ShDataSCSCFName(name string) string {
-	return shDataOpen + `<Sh-IMS-Data><SCSCFName>` + escapeXML(name) + `</SCSCFName></Sh-IMS-Data>` + shDataClose
+	return ShDataDocument(ShIMSData{SCSCFName: &name}.XML())
 }
 
 // ShDataIFCs is Data-Reference 13 (InitialFilterCriteria, §7.6.5):
-// tSh-Data/Sh-IMS-Data/IFCs with the InitialFilterCriteria elements as given
-// (tIFCs; tInitialFilterCriteria is the structure of TS 29.228).
+// tSh-Data/Sh-IMS-Data/IFCs with the InitialFilterCriteria elements as given.
 func ShDataIFCs(ifcs []InitialFilterCriteria) string {
-	var b strings.Builder
-	b.WriteString(shDataOpen + `<Sh-IMS-Data><IFCs>`)
-	for _, f := range ifcs {
-		b.WriteString(f.XML)
-	}
-	b.WriteString(`</IFCs></Sh-IMS-Data>` + shDataClose)
-	return b.String()
+	return ShDataDocument(ShIMSData{WithIFCs: true, IFCs: ifcs}.XML())
 }
 
 // ShIMSUserState is the IMS User State of sub (TS 29.328 §7.6.3) from the Cx

@@ -73,9 +73,9 @@ The ULR handler on S6a detects SMS-in-MME capability from ULR-Flags and the MME-
 
 | Command | Direction | Description |
 |---------|-----------|-------------|
-| UDR / UDA | AS -> HSS | User-Data - returns Sh-Data XML (AVP 702, ShDataType_Rel17.xsd, no namespace) with only the element of the requested Data-Reference: 0 RepositoryData for the Service-Indication, 10 IMS Public Identities, 11 IMS User State, 12 S-CSCF name, 13 the iFCs of the requesting AS (Server-Name), 17 MSISDN. 14 and 15 are not served (5102). Data that is not available gives DIAMETER_SUCCESS without User-Data. A User-Identity MSISDN must be bare TBCD (TS 29.329); set `sh.msisdn_encoding: legacy_prefixed` to also accept the `len \| NOA \| TBCD` form of older vectorcore-smsc releases. |
+| UDR / UDA | AS -> HSS | User-Data - returns Sh-Data XML (AVP 702, ShDataType_Rel17.xsd, no namespace) with only the element of the requested Data-Reference (several with Notif-Eff, see below): 0 RepositoryData for the Service-Indication, 10 IMS Public Identities, 11 IMS User State, 12 S-CSCF name, 13 the iFCs of the requesting AS (Server-Name), 17 MSISDN. 14 and 15 are not served (5102). Data that is not available gives DIAMETER_SUCCESS without User-Data. A User-Identity MSISDN must be bare TBCD (TS 29.329); set `sh.msisdn_encoding: legacy_prefixed` to also accept the `len \| NOA \| TBCD` form of older vectorcore-smsc releases. |
 | PUR / PUA | AS -> HSS | Profile-Update (Sh-Update) of repository data (Data-Reference 0): User-Data is an Sh-Data document with one RepositoryData. Sequence number 0 creates, n+1 changes or (without ServiceData) removes, 65535 is followed by 1 (TS 29.328 §6.1.2.1). At most 64 KiB of ServiceData per Service-Indication. |
-| SNR / SNA | AS -> HSS | Subscribe-Notifications (Sh-Subs-Notif) to repository data (Data-Reference 0, one Service-Indication). Subscribe needs the data to exist (5106 otherwise); without Expiry-Time the subscription is unlimited, a requested Expiry-Time is kept and echoed. Send-Data-Indication returns the current data. Other Data-References: 5104. Subscriptions are kept in the database (table `sh_subscription`). |
+| SNR / SNA | AS -> HSS | Subscribe-Notifications (Sh-Subs-Notif) to repository data (Data-Reference 0; one Service-Indication, several with Notif-Eff). Subscribe needs the data to exist (5106 otherwise); without Expiry-Time the subscription is unlimited, a requested Expiry-Time is kept and echoed. Send-Data-Indication returns the current data. Other Data-References: 5104. Subscriptions are kept in the database (table `sh_subscription`). |
 | PNR / PNA | HSS -> AS | Push-Notification (Sh-Notif) - when repository data is changed or removed, sends it to every other subscribed AS (removed data: RepositoryData without ServiceData, then the subscriptions to it are deleted). A PNA with `DIAMETER_ERROR_USER_UNKNOWN` removes that AS's subscriptions for the identity. |
 
 Sh authorizes the Application Server by `Origin-Realm` (compared case
@@ -136,12 +136,39 @@ DeletedIdentities when the restore drops the subscriber's MSISDN); data a
 restore keeps but changes gets an Sh-Notif with the restored content and
 sequence number.
 
-Sh features (TS 29.329 table 7.1.1): none is supported yet. A request that
-requires one with the M bit (for example Notif-Eff) gets
-`DIAMETER_ERROR_FEATURE_UNSUPPORTED` (5011) with Supported-Features
-Feature-List-ID 1, Feature-List 0. Without Notif-Eff, a UDR with several
-Data-References, Service-Indications or Identity-Sets gets
-`DIAMETER_AVP_OCCURS_TOO_MANY_TIMES` (5009).
+Sh features (TS 29.329 table 7.1.1): Notif-Eff (bit 0) is supported for UDR
+and SNR, so every UDA and SNA carries Supported-Features Feature-List-ID 1,
+Feature-List 1. PUR supports no feature: its answer carries Feature-List 0, and
+only when the request has Supported-Features. A request that requires a
+feature its command does not support (Update-Eff, Update-Eff-Enhance,
+Additional-MSISDN, or Notif-Eff in a PUR) with the M bit gets
+`DIAMETER_ERROR_FEATURE_UNSUPPORTED` (5011) with that list.
+
+Notif-Eff is in use when the AS sets bit 0 in its Supported-Features (with or
+without the M bit). Then:
+
+- A UDR may carry several Data-References, Service-Indications and
+  Identity-Sets. The access-key check applies to all of them (TS 29.328
+  §6.1.1.1 step 3). The answer is one Sh-Data with all the requested data, in
+  schema order. Data that is not available takes its empty form: a
+  RepositoryData with Sequence Number 0 and no ServiceData, an empty
+  PublicIdentifiers, SCSCFName or IFCs. There is no User-Data only when none
+  of the data is available.
+- A UDR with several Identity-Sets gets them in
+  Sh-Data/Extension (RegisteredIdentities, ImplicitIdentities, AllIdentities,
+  AliasIdentities; an empty set is an empty element). PublicIdentifiers then
+  carries only the MSISDN (Annex C.1).
+- An SNR may carry several Service-Indications. They are all subscribed, or
+  unsubscribed, or none of them is: one absent Service-Indication (5106) or
+  one Data-Reference other than 0 (5104) changes nothing (§6.1.3.1 steps 7–8).
+  Send-Data-Indication returns one RepositoryData per Service-Indication.
+- The same value given twice counts once. Service-Indications are only read
+  for Data-Reference 0.
+- Sh-Notifs are not combined: one per change.
+
+Without Notif-Eff, a UDR or SNR with several Data-References,
+Service-Indications or Identity-Sets gets `DIAMETER_AVP_OCCURS_TOO_MANY_TIMES`
+(5009). A UDR without a Data-Reference gets `DIAMETER_MISSING_AVP` (5005).
 
 ### Gx - PCRF <-> PGW (3GPP TS 29.212)
 

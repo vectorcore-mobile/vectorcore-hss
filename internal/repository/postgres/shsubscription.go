@@ -33,24 +33,50 @@ func NormalizeDiameterIdentity(s string) string {
 // Identity (its realm, Private Identity and expiry time: §6.1.3.1 step 4, "the HSS
 // should replace the stored expiration time").
 func (s *Store) UpsertShSubscription(ctx context.Context, sub *models.ShSubscription) error {
-	sub.OriginHost = NormalizeDiameterIdentity(sub.OriginHost)
-	// The change time the caller gives (so GeoRed replicates the same
-	// value), else now.
-	if sub.LastModified.IsZero() {
-		sub.LastModified = time.Now().UTC()
+	return s.UpsertShSubscriptions(ctx, []*models.ShSubscription{sub})
+}
+
+// UpsertShSubscriptions stores several subscriptions as UpsertShSubscription
+// does, in one statement: all of them or, on an error, none. TS 29.328
+// §6.1.3.1 steps 7, 8 and 8a (Notif-Eff): "If one of them is unsuccessful,
+// the HSS shall ... come back to the situation regarding to subscriptions as
+// before the reception of the Sh-Subs-Notif Request". The keys must differ
+// (one row may be changed once per statement).
+func (s *Store) UpsertShSubscriptions(ctx context.Context, subs []*models.ShSubscription) error {
+	if len(subs) == 0 {
+		return nil
+	}
+	now := time.Now().UTC()
+	for _, sub := range subs {
+		sub.OriginHost = NormalizeDiameterIdentity(sub.OriginHost)
+		// The change time the caller gives (so GeoRed replicates the same
+		// value), else now.
+		if sub.LastModified.IsZero() {
+			sub.LastModified = now
+		}
 	}
 	return s.db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "ims_subscriber_id"}, {Name: "data_reference"}, {Name: "service_indication"}, {Name: "origin_host"}, {Name: "user_identity"}},
 		DoUpdates: clause.AssignmentColumns([]string{"origin_realm", "user_name", "expiry_time", "last_modified"}),
-	}).Create(sub).Error
+	}).Create(&subs).Error
 }
 
 // DeleteShSubscription removes one AS's subscription made with one User
 // Identity; none stored is no error (§6.1.3.1 step 6).
 func (s *Store) DeleteShSubscription(ctx context.Context, imsSubscriberID, dataReference int, serviceIndication, originHost, userIdentity string) error {
+	return s.DeleteShSubscriptions(ctx, imsSubscriberID, dataReference, []string{serviceIndication}, originHost, userIdentity)
+}
+
+// DeleteShSubscriptions removes one AS's subscriptions, made with one User
+// Identity, to several Service-Indications, in one statement (all or none,
+// §6.1.3.1 step 8); none stored is no error (step 6).
+func (s *Store) DeleteShSubscriptions(ctx context.Context, imsSubscriberID, dataReference int, serviceIndications []string, originHost, userIdentity string) error {
+	if len(serviceIndications) == 0 {
+		return nil
+	}
 	return s.db.WithContext(ctx).
-		Where("ims_subscriber_id = ? AND data_reference = ? AND service_indication = ? AND origin_host = ? AND user_identity = ?",
-			imsSubscriberID, dataReference, serviceIndication, NormalizeDiameterIdentity(originHost), userIdentity).
+		Where("ims_subscriber_id = ? AND data_reference = ? AND service_indication IN ? AND origin_host = ? AND user_identity = ?",
+			imsSubscriberID, dataReference, serviceIndications, NormalizeDiameterIdentity(originHost), userIdentity).
 		Delete(&models.ShSubscription{}).Error
 }
 

@@ -155,4 +155,53 @@ func TestShSubscriptionsPostgres(t *testing.T) {
 	checkUpsertShSubscription(t, s)
 	reset()
 	checkDeleteShSubscriptions(t, s)
+	reset()
+	checkShSubscriptionsBatch(t, s)
+}
+
+// Several Service-Indications in one Sh-Subs-Notif (Notif-Eff, TS 29.328
+// §6.1.3.1 step 8): stored and removed in one statement each; a stored one
+// is replaced, others of the AS stay.
+func TestShSubscriptionsBatch(t *testing.T) { checkShSubscriptionsBatch(t, newTestStore(t)) }
+
+func checkShSubscriptionsBatch(t *testing.T, s *Store) {
+	ctx := context.Background()
+	if err := s.UpsertShSubscription(ctx, shSub(1, "A", "as1.test.net", "tel:+15550100")); err != nil {
+		t.Fatal(err)
+	}
+	exp := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+	batch := []*models.ShSubscription{
+		shSub(1, "A", "AS1.test.net.", "tel:+15550100"),
+		shSub(1, "B", "as1.test.net", "tel:+15550100"),
+		shSub(1, "C", "as1.test.net", "tel:+15550100"),
+	}
+	for _, b := range batch {
+		b.ExpiryTime = &exp
+	}
+	if err := s.UpsertShSubscriptions(ctx, batch); err != nil {
+		t.Fatal(err)
+	}
+	for _, si := range []string{"A", "B", "C"} {
+		got, err := s.ListShSubscriptions(ctx, 1, 0, si)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 1 || got[0].OriginHost != "as1.test.net" || got[0].ExpiryTime == nil || !got[0].ExpiryTime.Equal(exp) {
+			t.Fatalf("%s: subscriptions %+v", si, got)
+		}
+	}
+	if err := s.UpsertShSubscriptions(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.DeleteShSubscriptions(ctx, 1, 0, []string{"A", "C", "absent"}, "AS1.TEST.NET", "tel:+15550100"); err != nil {
+		t.Fatal(err)
+	}
+	all, err := s.ListAllShSubscriptions(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 1 || all[0].ServiceIndication != "B" {
+		t.Fatalf("after unsubscribe %+v", all)
+	}
 }

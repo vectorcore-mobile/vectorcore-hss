@@ -262,9 +262,11 @@ func TestSNR_MessageChecks(t *testing.T) {
 		t.Fatalf("Failed-AVP %v", f)
 	}
 
-	ans = snr(t, h, withSupportedFeatures(buildSNR(testTelPlus, SubsReqTypeSubscribe, testSI), true, 1))
+	// Update-Eff (bit 1) required: not supported for SNR, 5011 with the SNR
+	// list, Notif-Eff (TS 29.229 §7.2.1).
+	ans = snr(t, h, withSupportedFeatures(buildSNR(testTelPlus, SubsReqTypeSubscribe, testSI), true, 1<<1))
 	requireExperimentalResultCode(t, ans, avputil.DiameterErrorFeatureUnsupported)
-	requireShFeatureList(t, ans)
+	requireShFeatureList(t, ans, featureNotifEff)
 }
 
 // TS 29.328 §6.1.2.1 step 6 and §6.1.4.1: an update by PUR sends an Sh-Notif

@@ -68,8 +68,10 @@ type RepositoryDataStore interface {
 		decide func(current *models.ShRepositoryData) (repository.ShRepositoryDataDecision, error)) error
 
 	// Subscriptions to notifications (TS 29.328 §6.1.3), models.ShSubscription.
-	UpsertShSubscription(ctx context.Context, sub *models.ShSubscription) error
-	DeleteShSubscription(ctx context.Context, imsSubscriberID, dataReference int, serviceIndication, originHost, userIdentity string) error
+	// UpsertShSubscriptions and DeleteShSubscriptions change all the given
+	// subscriptions or none (§6.1.3.1 steps 7, 8, 8a).
+	UpsertShSubscriptions(ctx context.Context, subs []*models.ShSubscription) error
+	DeleteShSubscriptions(ctx context.Context, imsSubscriberID, dataReference int, serviceIndications []string, originHost, userIdentity string) error
 	ListShSubscriptions(ctx context.Context, imsSubscriberID, dataReference int, serviceIndication string) ([]models.ShSubscription, error)
 	DeleteShSubscriptionsForData(ctx context.Context, imsSubscriberID, dataReference int, serviceIndication string) error
 	DeleteShSubscriptionsOfAS(ctx context.Context, originHost, userIdentity string) (int64, error)

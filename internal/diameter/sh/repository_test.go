@@ -37,24 +37,31 @@ type repoStore struct {
 	subErr error
 }
 
-func (s *repoStore) UpsertShSubscription(_ context.Context, sub *models.ShSubscription) error {
+// UpsertShSubscriptions stores all or, with subErr, none.
+func (s *repoStore) UpsertShSubscriptions(ctx context.Context, subs []*models.ShSubscription) error {
 	if s.subErr != nil {
 		return s.subErr
 	}
+	for _, sub := range subs {
+		s.upsertShSubscription(sub)
+	}
+	return nil
+}
+
+func (s *repoStore) upsertShSubscription(sub *models.ShSubscription) {
 	host := normalizeRealm(sub.OriginHost)
 	for i, o := range s.subs {
 		if o.IMSSubscriberID == sub.IMSSubscriberID && o.DataReference == sub.DataReference &&
 			o.ServiceIndication == sub.ServiceIndication && o.OriginHost == host && o.UserIdentity == sub.UserIdentity {
 			o.OriginRealm, o.UserName, o.ExpiryTime = sub.OriginRealm, sub.UserName, sub.ExpiryTime
 			s.subs[i] = o
-			return nil
+			return
 		}
 	}
 	s.nextID++
 	n := *sub
 	n.ShSubscriptionID, n.OriginHost = s.nextID, host
 	s.subs = append(s.subs, n)
-	return nil
 }
 
 func (s *repoStore) keep(drop func(models.ShSubscription) bool) int64 {
@@ -71,13 +78,17 @@ func (s *repoStore) keep(drop func(models.ShSubscription) bool) int64 {
 	return n
 }
 
-func (s *repoStore) DeleteShSubscription(_ context.Context, id, ref int, si, host, identity string) error {
+func (s *repoStore) DeleteShSubscriptions(_ context.Context, id, ref int, sis []string, host, identity string) error {
 	if s.subErr != nil {
 		return s.subErr
 	}
 	host = normalizeRealm(host)
+	in := map[string]bool{}
+	for _, si := range sis {
+		in[si] = true
+	}
 	s.keep(func(o models.ShSubscription) bool {
-		return o.IMSSubscriberID == id && o.DataReference == ref && o.ServiceIndication == si && o.OriginHost == host &&
+		return o.IMSSubscriberID == id && o.DataReference == ref && in[o.ServiceIndication] && o.OriginHost == host &&
 			o.UserIdentity == identity
 	})
 	return nil
@@ -412,7 +423,9 @@ func TestUDR_UserNameMustMatch(t *testing.T) {
 	requireResultCode(t, udr(t, h, req), diam.Success)
 }
 
-func requireShFeatureList(t *testing.T, ans *diam.Message) {
+// requireShFeatureList checks the answer's Supported-Features: Vendor-Id
+// 10415, Feature-List-ID 1, Feature-List want, no M bit.
+func requireShFeatureList(t *testing.T, ans *diam.Message, want uint32) {
 	t.Helper()
 	sf := findAVPDirect(ans, avp.SupportedFeatures, Vendor3GPP)
 	if sf == nil {
@@ -433,41 +446,60 @@ func requireShFeatureList(t *testing.T, ans *diam.Message) {
 			list, haveList = uint32(a.Data.(datatype.Unsigned32)), true
 		}
 	}
-	if vendor != Vendor3GPP || id != 1 || !haveList || list != 0 {
-		t.Fatalf("Supported-Features = vendor %d, id %d, list %d (present %v); want 10415, 1, 0", vendor, id, list, haveList)
+	if vendor != Vendor3GPP || id != 1 || !haveList || list != want {
+		t.Fatalf("Supported-Features = vendor %d, id %d, list %d (present %v); want 10415, 1, %d", vendor, id, list, haveList, want)
 	}
 }
 
-// TS 29.229 §7.2.1 (Q100): Notif-Eff (bit 0) requested with the M bit is not
-// supported: DIAMETER_ERROR_FEATURE_UNSUPPORTED with Supported-Features
-// Feature-List-ID 1, Feature-List 0.
-func TestUDR_MandatoryNotifEffFeatureUnsupported(t *testing.T) {
+// TS 29.229 §7.2.1 (Q100): a feature required with the M bit that UDR does
+// not support (Update-Eff, bit 1) gets DIAMETER_ERROR_FEATURE_UNSUPPORTED
+// with Supported-Features Feature-List-ID 1 and the UDR list, Notif-Eff
+// (TS 29.329 table 7.1.1 bit 0, SH-3b); Notif-Eff required is served.
+func TestUDR_MandatoryFeatureUnsupported(t *testing.T) {
 	store := newRepoStore()
 	h := newShTestHandlers(store)
-	ans := udr(t, h, withSupportedFeatures(repoUDR(testSI), true, 1))
+	ans := udr(t, h, withSupportedFeatures(repoUDR(testSI), true, 1<<1))
 	requireExperimentalResultCode(t, ans, DiameterErrorFeatureUnsupported)
-	requireShFeatureList(t, ans)
+	requireShFeatureList(t, ans, featureNotifEff)
 	if len(store.lookups) != 0 || len(store.msisdnLookups) != 0 {
 		t.Fatal("request processed despite the unsupported feature")
 	}
+	ans = udr(t, h, withSupportedFeatures(repoUDR(testSI), true, featureNotifEff))
+	requireResultCode(t, ans, diam.Success)
+	requireShFeatureList(t, ans, featureNotifEff)
 }
 
-// TS 29.229 §7.2.1: a request with Supported-Features the HSS can serve (no
-// M bit, or an M-bit list naming nothing) is answered with the HSS's
-// Supported-Features; a request without them gets none.
-func TestUDR_SupportedFeaturesEchoedOnlyWhenOffered(t *testing.T) {
+// TS 29.229 §7.2.1: the UDA lists "the complete set of features that it
+// supports" (Notif-Eff) whether or not the request has Supported-Features:
+// bullet 1 with them, bullet 2 without (the HSS supports a feature).
+func TestUDR_SupportedFeaturesAlwaysInAnswer(t *testing.T) {
 	h := newShTestHandlers(newRepoStore())
 	for _, req := range []*diam.Message{
 		withSupportedFeatures(repoUDR(testSI), false, 1),
 		withSupportedFeatures(repoUDR(testSI), true, 0),
+		repoUDR(testSI),
 	} {
 		ans := udr(t, h, req)
 		requireResultCode(t, ans, diam.Success)
-		requireShFeatureList(t, ans)
+		requireShFeatureList(t, ans, featureNotifEff)
 	}
-	ans := udr(t, h, repoUDR(testSI))
+}
+
+// TS 29.229 §7.2: "Different commands within an application may support a
+// different set of features." PUR/PUA supports none (operator, Q128): no
+// Supported-Features without them in the request, Feature-List 0 with them,
+// and Notif-Eff required with the M bit gets 5011.
+func TestPUR_SupportedFeatures(t *testing.T) {
+	h := newShTestHandlers(newRepoStore())
+	ans := pur(t, h, buildPUR(testIMPUIMSI, shData("SF-1", "0", "<b/>")))
 	requireResultCode(t, ans, diam.Success)
 	if findAVPDirect(ans, avp.SupportedFeatures, Vendor3GPP) != nil {
-		t.Fatal("Supported-Features in the answer to a request without them (TS 29.229 §7.2.1)")
+		t.Fatal("Supported-Features in a PUA to a request without them (TS 29.229 §7.2.1)")
 	}
+	ans = pur(t, h, withSupportedFeatures(buildPUR(testIMPUIMSI, shData("SF-2", "0", "<b/>")), false, featureNotifEff))
+	requireResultCode(t, ans, diam.Success)
+	requireShFeatureList(t, ans, 0)
+	ans = pur(t, h, withSupportedFeatures(buildPUR(testIMPUIMSI, shData("SF-3", "0", "<b/>")), true, featureNotifEff))
+	requireExperimentalResultCode(t, ans, DiameterErrorFeatureUnsupported)
+	requireShFeatureList(t, ans, 0)
 }
