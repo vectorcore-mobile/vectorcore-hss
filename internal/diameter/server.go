@@ -56,6 +56,7 @@ type Server struct {
 	s6a   *s6a.Handlers
 	s13   *s13.Handlers
 	cxH   *cx.Handlers
+	shH   *sh.Handlers
 	gxH   *gx.Handlers
 	s6cH  *s6c.Handlers
 	swxH  *swx.Handlers
@@ -96,6 +97,10 @@ func (s *Server) Peers() *PeerTracker { return s.pt }
 // CxHandlers returns the Cx handlers (HSS-initiated RTR/PPR).
 func (s *Server) CxHandlers() *cx.Handlers { return s.cxH }
 
+// ShHandlers returns the Sh handlers (repository data changed in the API,
+// with its Sh-Notif).
+func (s *Server) ShHandlers() *sh.Handlers { return s.shH }
+
 // GxSessionTerminated aborts the Rx sessions bound to a Gx session that
 // ended elsewhere: a CCR-T handled by a GeoRed peer (PCRF-5). TS 29.214
 // §4.4.6.1: "When an IP-CAN session is terminated, the PCRF shall inform the
@@ -121,6 +126,7 @@ func (s *Server) WithGeored(pub geored.TypedPublisher) *Server {
 	s.gxH.WithGeored(pub)
 	s.swxH.WithGeored(pub)
 	s.zhH.WithGeored(pub)
+	s.shH.WithGeored(pub)
 	return s
 }
 
@@ -213,6 +219,14 @@ func NewServer(cfg *config.Config, store repository.Repository, log *zap.Logger)
 
 	h := s6aH
 	shH := sh.NewHandlers(cfg, store, log, ct)
+	s.shH = shH
+	{
+		// TS 29.328 §6.2: a realm no longer in ShAuthorizedRealms loses its
+		// subscriptions (operator, Q74 revised).
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		shH.RemoveUnauthorizedSubscriptions(ctx)
+		cancel()
+	}
 	swxH := swx.NewHandlers(cfg, store, log, ct)
 	// A PGW learned on non-3GPP access (SWx PGW_UPDATE) is pushed to the
 	// serving MME by IDR so an LTE handover attach finds it.
@@ -270,6 +284,7 @@ func NewServer(cfg *config.Config, store repository.Repository, log *zap.Logger)
 			if ans == nil {
 				return
 			}
+			avputil.AddProxyInfo(msg, ans) // RFC 6733 §6.2
 			err = writeAnswer(conn, ans)
 			var pe *avputil.PanicError
 			if errors.As(err, &pe) {
@@ -334,6 +349,11 @@ func NewServer(cfg *config.Config, store repository.Repository, log *zap.Logger)
 		swxH.PPA(conn, msg)
 	}))
 	machine.HandleFunc("UDR", wrap("UDR", shH.UDR))
+	// Sh Profile-Update (TS 29.329 §6.1.3) by command index: go-diameter's
+	// "PUR" is S6a Purge-UE (321).
+	machine.HandleIdx(diam.CommandIndex{AppID: sh.AppIDSh, Code: sh.CmdProfileUpdate, Request: true}, diam.HandlerFunc(wrap("Sh-PUR", shH.PUR)))
+	// Sh Subscribe-Notifications (TS 29.329 §6.1.5), by command index as PUR.
+	machine.HandleIdx(diam.CommandIndex{AppID: sh.AppIDSh, Code: sh.CmdSubscribeNotifications, Request: true}, diam.HandlerFunc(wrap("Sh-SNR", shH.SNR)))
 	machine.HandleFunc("PNA", func(conn diam.Conn, msg *diam.Message) {
 		shH.PNA(conn, msg)
 	})

@@ -193,6 +193,30 @@ func applyEvent(ctx context.Context, store repository.Repository, e Event, log *
 		}
 		applyPGWIdentityDel(ctx, store, p)
 
+	case EventShRepositoryData:
+		var p PayloadShRepositoryData
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			log.Warn("geored: bad sh_repository_data payload", zap.Error(err))
+			return
+		}
+		applyShRepositoryData(ctx, store, p, log)
+
+	case EventShSubscription:
+		var p PayloadShSubscription
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			log.Warn("geored: bad sh_subscription payload", zap.Error(err))
+			return
+		}
+		applyShSubscription(ctx, store, p, log)
+
+	case EventShSubscriptionsOfAS:
+		var p PayloadShSubscriptionsOfAS
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			log.Warn("geored: bad sh_subscriptions_of_as_del payload", zap.Error(err))
+			return
+		}
+		applyShSubscriptionsOfAS(ctx, store, p, log)
+
 	// OAM Put events carry a PayloadOAMPut wrapping the JSON-encoded model.
 	case EventSubscriberPut, EventAUCPut, EventAPNPut, EventIMSSubPut, EventEIRPut:
 		var oam PayloadOAMPut

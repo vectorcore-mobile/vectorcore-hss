@@ -29,6 +29,10 @@ type Snapshot struct {
 	// Non-3GPP / handover state. Absent in snapshots from older nodes.
 	ServingAAAs   []PayloadServingAAA  `json:"serving_aaas,omitempty"`
 	PGWIdentities []PayloadPGWIdentity `json:"pgw_identities,omitempty"`
+	// Sh repository data and subscriptions. Absent in snapshots from older
+	// nodes.
+	ShRepositoryData []PayloadShRepositoryData `json:"sh_repository_data,omitempty"`
+	ShSubscriptions  []PayloadShSubscription   `json:"sh_subscriptions,omitempty"`
 }
 
 type SnapshotSQN struct {
@@ -174,6 +178,8 @@ func BuildSnapshot(ctx context.Context, store repository.Repository) (*Snapshot,
 			})
 		}
 	}
+
+	addShSnapshot(ctx, store, imsSubs, snap)
 
 	return snap, nil
 }

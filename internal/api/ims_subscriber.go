@@ -13,6 +13,7 @@ import (
 
 	"github.com/svinson1121/vectorcore-hss/internal/geored"
 	"github.com/svinson1121/vectorcore-hss/internal/models"
+	"github.com/svinson1121/vectorcore-hss/internal/repository/postgres"
 )
 
 type IMSSubscriberListInput struct {
@@ -195,7 +196,19 @@ func (s *Server) deleteIMSSubscriber(ctx context.Context, input *IMSSubscriberID
 		}
 		return nil, huma.Error500InternalServerError("db error", err)
 	}
-	if err := s.db.WithContext(ctx).Delete(&item).Error; err != nil {
+	// Its Sh repository data (TS 29.328 §7.6.1) goes with it. First each
+	// subscribed AS gets the removal Sh-Notif per Service-Indication and the
+	// subscriptions go (§6.1.4.1, §6.1.2.1 step 6; operator, Q118 c), then
+	// the subscriber is deleted. DeletedIdentities (§6.1.4.1) waits for the
+	// Sh-Data layout of HSS-29.
+	var repo []models.ShRepositoryData
+	if err := s.db.WithContext(ctx).Where("ims_subscriber_id = ?", item.IMSSubscriberID).Find(&repo).Error; err != nil {
+		return nil, huma.Error500InternalServerError("db error", err)
+	}
+	s.notifyRepositoryDataRemoved(ctx, repo)
+	if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return postgres.DeleteIMSSubscriberTx(tx, &item)
+	}); err != nil {
 		return nil, huma.Error500InternalServerError("db error", err)
 	}
 	if s.geored != nil {

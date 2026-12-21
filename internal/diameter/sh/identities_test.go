@@ -184,17 +184,37 @@ func TestUDR_NoIFCProfileNoIdentities(t *testing.T) {
 	}
 }
 
-// More than one Identity-Set is Notif-Eff (TS 29.328 Annex C.1), not
-// supported: DIAMETER_ERROR_FEATURE_UNSUPPORTED (SH-6 Q91).
-func TestUDR_SeveralIdentitySetsFeatureUnsupported(t *testing.T) {
+// More than one Identity-Set is Notif-Eff (TS 29.328 Annex C.1), which the
+// HSS does not advertise. The UDR has no Supported-Features, so the answer
+// must not be DIAMETER_ERROR_FEATURE_UNSUPPORTED (TS 29.229 §7.2.1): it is
+// DIAMETER_AVP_OCCURS_TOO_MANY_TIMES with the second (first extra)
+// Identity-Set in Failed-AVP (RFC 6733 §7.1.5; SH-0, Q79).
+func TestUDR_SeveralIdentitySetsOccursTooManyTimes(t *testing.T) {
 	reg := models.IMSRegStateRegistered
 	h := newShTestHandlers(identityStore(&reg, true))
 	req := withIdentitySets(buildUDRByPublicIdentity(testTelPlus, DataReferenceIMSPublicIdentity), IdentitySetAll, IdentitySetAlias)
+	if _, err := req.FindAVP(avp.SupportedFeatures, Vendor3GPP); err == nil {
+		t.Fatal("test UDR must carry no Supported-Features")
+	}
 	ans, err := h.UDR(nil, wire(t, req))
 	if err != nil {
 		t.Fatal(err)
 	}
-	requireExperimentalResultCode(t, ans, DiameterErrorFeatureUnsupported)
+	requireResultCode(t, ans, diam.AVPOccursTooManyTimes)
+	if findAVPDirect(ans, avp.ExperimentalResult, 0) != nil {
+		t.Fatal("answer must not carry Experimental-Result (no DIAMETER_ERROR_FEATURE_UNSUPPORTED)")
+	}
+	f := findAVPDirect(ans, avp.FailedAVP, 0)
+	if f == nil {
+		t.Fatal("missing Failed-AVP")
+	}
+	inner := f.Data.(*diam.GroupedAVP).AVP
+	if len(inner) != 1 || inner[0].Code != avpIdentitySet {
+		t.Fatalf("Failed-AVP = %v, want one Identity-Set", inner)
+	}
+	if got := int32(inner[0].Data.(datatype.Enumerated)); got != IdentitySetAlias {
+		t.Fatalf("Failed-AVP Identity-Set = %d, want the second one (%d)", got, IdentitySetAlias)
+	}
 }
 
 // TS 29.328 §7.6.2: the MSISDN is "not applicable" to IMPLICIT_IDENTITIES

@@ -37,8 +37,7 @@ func CallHandler(conn diam.Conn, req *diam.Message, originHost, originRealm stri
 // UnableToComplyAnswer answers req with DIAMETER_UNABLE_TO_COMPLY, RFC 6733
 // §7.1.5: "returned when a request is rejected for unspecified reasons".
 // RFC 6733 §6.2: "If the Session-Id is present in the request, it MUST be
-// included in the answer", and "Any Proxy-Info AVPs in the request MUST be
-// added to the answer message, in the same order".
+// included in the answer"; Proxy-Info as in AddProxyInfo.
 func UnableToComplyAnswer(req *diam.Message, originHost, originRealm string) *diam.Message {
 	var sessionID datatype.UTF8String
 	if a, err := req.FindAVP(avp.SessionID, 0); err == nil && a != nil {
@@ -47,10 +46,6 @@ func UnableToComplyAnswer(req *diam.Message, originHost, originRealm string) *di
 		}
 	}
 	ans := ConstructBaseFailureAnswer(req, sessionID, originHost, originRealm, diam.UnableToComply)
-	for _, a := range req.AVP {
-		if a.Code == avp.ProxyInfo && a.VendorID == 0 {
-			ans.AddAVP(a)
-		}
-	}
+	AddProxyInfo(req, ans)
 	return ans
 }

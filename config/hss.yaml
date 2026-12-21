@@ -19,6 +19,14 @@ hss:
   # Origin-Realms here; an empty list does not authorize arbitrary peers.
   SLhAuthorizedRealms:
     - epc.mnc435.mcc311.3gppnetwork.org
+  # Sh (AS <-> HSS) allows Application Servers by Origin-Realm. The local
+  # realm (OriginRealm) is always allowed; list other realms here, such as the
+  # IMS realm of the TAS and SMS-SC. A listed realm may read, update and
+  # subscribe to every Data-Reference; others get
+  # DIAMETER_ERROR_USER_DATA_CANNOT_BE_READ (5102), _CANNOT_BE_MODIFIED (5103)
+  # or _CANNOT_BE_NOTIFIED (5104).
+  # ShAuthorizedRealms:
+  #   - ims.mnc001.mcc001.3gppnetwork.org
   MCC: "311"
   MNC: "435"
   scscf_pool:

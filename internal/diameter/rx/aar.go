@@ -303,7 +303,7 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		}
 		h.installOutcome(gxSessionID, raa, newRules, existing)
 	}
-	return h.answerThen(conn, ans, follow), nil
+	return h.answerThen(conn, msg, ans, follow), nil
 }
 
 // answerThen sends the AAA, then runs f in the background. "If the PCRF needs
@@ -312,11 +312,12 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 // §4.4.1): the AAA is written here, before f can send an ASR or RAR, and the
 // handler returns no answer for the server to write. Without a connection
 // (unit tests) the answer is returned after f.
-func (h *Handlers) answerThen(conn diam.Conn, ans *diam.Message, f func()) *diam.Message {
+func (h *Handlers) answerThen(conn diam.Conn, req, ans *diam.Message, f func()) *diam.Message {
 	if conn == nil {
 		h.async(f)
 		return ans
 	}
+	avputil.AddProxyInfo(req, ans) // RFC 6733 §6.2
 	if _, err := ans.WriteTo(conn); err != nil {
 		h.log.Error("rx: AAA write failed", zap.Error(err))
 	}

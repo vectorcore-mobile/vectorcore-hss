@@ -1,3 +1,8 @@
+// Contains code added by itskimffs (2026-11) in itskimffs/vectorcore-hss,
+// see NOTICE: Sh repository data in the API and web UI.
+// This file is part of vectorcore-hss, licensed under the Apache License,
+// Version 2.0 (see LICENSE).
+
 package api
 
 import (
@@ -34,6 +39,10 @@ type BackupDocument struct {
 	SubscriberRouting    []models.SubscriberRouting   `json:"subscriber_routing"`
 	SubscriberAttributes []models.SubscriberAttribute `json:"subscriber_attributes"`
 	IMSSubscribers       []models.IMSSubscriber       `json:"ims_subscribers"`
+	// Sh repository data (TS 29.328 §7.6.1) is provisioning data the ASs keep
+	// in the HSS; the Sh subscriptions (sh_subscription) are runtime state
+	// and are not backed up (operator, Q112).
+	ShRepositoryData []models.ShRepositoryData `json:"sh_repository_data"`
 }
 
 // BackupResponse wraps BackupDocument with a Content-Disposition download header.
@@ -91,7 +100,7 @@ func registerBackupRoutes(s *Server, api huma.API) {
 			return nil, huma.Error422UnprocessableEntity(
 				fmt.Sprintf("unsupported backup version %q (expected %q)", in.Body.Version, backupVersion), nil)
 		}
-		results, err := applyRestore(s.db, &in.Body)
+		results, err := s.restore(ctx, &in.Body)
 		if err != nil {
 			s.log.Error("backup: restore failed", zap.Error(err))
 			return nil, huma.Error500InternalServerError("restore failed", err)
@@ -109,6 +118,67 @@ func registerBackupRoutes(s *Server, api huma.API) {
 		resp.Body.Tables = results
 		return resp, nil
 	})
+}
+
+// shDataKey names repository data by the MSISDN of its IMS subscriber, so
+// data whose subscriber ID now names another subscriber counts as removed.
+type shDataKey struct{ msisdn, serviceIndication string }
+
+// shDataByKey reads the repository data with the MSISDN of its subscriber.
+func shDataByKey(ctx context.Context, db *gorm.DB) (map[shDataKey]models.ShRepositoryData, error) {
+	var subs []models.IMSSubscriber
+	if err := db.WithContext(ctx).Select("ims_subscriber_id", "msisdn").Find(&subs).Error; err != nil {
+		return nil, err
+	}
+	msisdn := make(map[int]string, len(subs))
+	for _, s := range subs {
+		msisdn[s.IMSSubscriberID] = s.MSISDN
+	}
+	var rows []models.ShRepositoryData
+	if err := db.WithContext(ctx).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make(map[shDataKey]models.ShRepositoryData, len(rows))
+	for _, r := range rows {
+		out[shDataKey{msisdn[r.IMSSubscriberID], r.ServiceIndication}] = r
+	}
+	return out, nil
+}
+
+// restore applies a backup (applyRestore), then handles the Sh repository
+// data it removed: each subscribed AS gets the removal Sh-Notif and the
+// subscriptions to it are deleted (TS 29.328 §6.1.4.1, §6.1.2.1 step 6;
+// operator, Q118 c), not a silent delete. Subscriptions themselves are not
+// in the backup (Q112); any left without data are deleted.
+func (s *Server) restore(ctx context.Context, doc *BackupDocument) ([]RestoreTableResult, error) {
+	before, err := shDataByKey(ctx, s.db)
+	if err != nil {
+		return nil, fmt.Errorf("read sh_repository_data: %w", err)
+	}
+	results, err := applyRestore(s.db, doc)
+	if err != nil {
+		return nil, err
+	}
+	after, err := shDataByKey(ctx, s.db)
+	if err != nil {
+		return nil, fmt.Errorf("read sh_repository_data: %w", err)
+	}
+	var removed []models.ShRepositoryData
+	for k, r := range before {
+		if a, ok := after[k]; !ok || a.IMSSubscriberID != r.IMSSubscriberID {
+			removed = append(removed, r)
+		}
+	}
+	s.notifyRepositoryDataRemoved(ctx, removed)
+	// Without Sh (no notifier), and for anything else left without data.
+	res := s.db.WithContext(ctx).Where(`sh_subscription.data_reference = 0 AND NOT EXISTS (SELECT 1 FROM sh_repository_data d
+		WHERE d.ims_subscriber_id = sh_subscription.ims_subscriber_id AND d.service_indication = sh_subscription.service_indication)`).
+		Delete(&models.ShSubscription{})
+	if res.Error != nil {
+		return nil, fmt.Errorf("prune sh_subscription: %w", res.Error)
+	}
+	results = append(results, RestoreTableResult{Table: "sh_subscription", Deleted: res.RowsAffected})
+	return results, nil
 }
 
 // buildBackup reads all provisioning tables into a BackupDocument.
@@ -134,6 +204,7 @@ func buildBackup(db *gorm.DB) (*BackupDocument, error) {
 		{"subscriber_routing", &doc.SubscriberRouting},
 		{"subscriber_attributes", &doc.SubscriberAttributes},
 		{"ims_subscribers", &doc.IMSSubscribers},
+		{"sh_repository_data", &doc.ShRepositoryData},
 	} {
 		if err := db.Find(step.dest).Error; err != nil {
 			return nil, fmt.Errorf("%s: %w", step.label, err)
@@ -159,6 +230,7 @@ func applyRestore(db *gorm.DB, doc *BackupDocument) ([]RestoreTableResult, error
 		for _, w := range []wipeStep{
 			{"subscriber_attributes", &models.SubscriberAttribute{}},
 			{"subscriber_routing", &models.SubscriberRouting{}},
+			{"sh_repository_data", &models.ShRepositoryData{}},
 			{"ims_subscriber", &models.IMSSubscriber{}},
 			{"subscriber", &models.Subscriber{}},
 			{"auc", &models.AUC{}},
@@ -196,6 +268,7 @@ func applyRestore(db *gorm.DB, doc *BackupDocument) ([]RestoreTableResult, error
 			{"subscriber_routing", &doc.SubscriberRouting, len(doc.SubscriberRouting)},
 			{"subscriber_attributes", &doc.SubscriberAttributes, len(doc.SubscriberAttributes)},
 			{"ims_subscriber", &doc.IMSSubscribers, len(doc.IMSSubscribers)},
+			{"sh_repository_data", &doc.ShRepositoryData, len(doc.ShRepositoryData)},
 		} {
 			if step.count > 0 {
 				if err := tx.CreateInBatches(step.rows, 500).Error; err != nil {
@@ -226,6 +299,7 @@ func applyRestore(db *gorm.DB, doc *BackupDocument) ([]RestoreTableResult, error
 				{"subscriber_routing", "subscriber_routing_id"},
 				{"subscriber_attributes", "subscriber_attributes_id"},
 				{"ims_subscriber", "ims_subscriber_id"},
+				{"sh_repository_data", "sh_repository_data_id"},
 			} {
 				sql := fmt.Sprintf(
 					`SELECT setval(pg_get_serial_sequence('%s','%s'), COALESCE((SELECT MAX(%s) FROM %s), 1))`,

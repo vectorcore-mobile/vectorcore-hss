@@ -28,8 +28,11 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
         <rule avp="Origin-Realm" required="true" max="1"/>
         <rule avp="Destination-Realm" required="true" max="1"/>
         <rule avp="User-Identity" required="true" max="1"/>
+        <rule avp="Supported-Features" required="false"/>
+        <rule avp="Service-Indication" required="false"/>
         <rule avp="Data-Reference" required="true"/>
         <rule avp="Identity-Set" required="false"/>
+        <rule avp="User-Name" required="false" max="1"/>
       </request>
       <answer>
         <rule avp="Session-Id" required="true" max="1"/>
@@ -38,18 +41,83 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
         <rule avp="Experimental-Result" required="false" max="1"/>
         <rule avp="Origin-Host" required="true" max="1"/>
         <rule avp="Origin-Realm" required="true" max="1"/>
+        <rule avp="Supported-Features" required="false"/>
         <rule avp="User-Data" required="false" max="1"/>
+      </answer>
+    </command>
+    <!-- TS 29.329 §6.1.3 and §6.1.4: Profile-Update. -->
+    <command code="307" short="PU" name="Profile-Update">
+      <request>
+        <rule avp="Session-Id" required="true" max="1"/>
+        <rule avp="Vendor-Specific-Application-Id" required="false" max="1"/>
+        <rule avp="Auth-Session-State" required="true" max="1"/>
+        <rule avp="Origin-Host" required="true" max="1"/>
+        <rule avp="Origin-Realm" required="true" max="1"/>
+        <rule avp="Destination-Host" required="false" max="1"/>
+        <rule avp="Destination-Realm" required="true" max="1"/>
+        <rule avp="Supported-Features" required="false"/>
+        <rule avp="User-Identity" required="true" max="1"/>
+        <rule avp="User-Name" required="false" max="1"/>
+        <rule avp="Data-Reference" required="true"/>
+        <rule avp="User-Data" required="true" max="1"/>
+      </request>
+      <answer>
+        <rule avp="Session-Id" required="true" max="1"/>
+        <rule avp="Vendor-Specific-Application-Id" required="false" max="1"/>
+        <rule avp="Result-Code" required="false" max="1"/>
+        <rule avp="Experimental-Result" required="false" max="1"/>
+        <rule avp="Auth-Session-State" required="true" max="1"/>
+        <rule avp="Origin-Host" required="true" max="1"/>
+        <rule avp="Origin-Realm" required="true" max="1"/>
+        <rule avp="Supported-Features" required="false"/>
+      </answer>
+    </command>
+    <!-- TS 29.329 §6.1.5 and §6.1.6: Subscribe-Notifications. -->
+    <command code="308" short="SN" name="Subscribe-Notifications">
+      <request>
+        <rule avp="Session-Id" required="true" max="1"/>
+        <rule avp="Vendor-Specific-Application-Id" required="false" max="1"/>
+        <rule avp="Auth-Session-State" required="true" max="1"/>
+        <rule avp="Origin-Host" required="true" max="1"/>
+        <rule avp="Origin-Realm" required="true" max="1"/>
+        <rule avp="Destination-Host" required="false" max="1"/>
+        <rule avp="Destination-Realm" required="true" max="1"/>
+        <rule avp="Supported-Features" required="false"/>
+        <rule avp="User-Identity" required="true" max="1"/>
+        <rule avp="Service-Indication" required="false"/>
+        <rule avp="Send-Data-Indication" required="false" max="1"/>
+        <rule avp="Subs-Req-Type" required="true" max="1"/>
+        <rule avp="Data-Reference" required="true"/>
+        <rule avp="Identity-Set" required="false"/>
+        <rule avp="Expiry-Time" required="false" max="1"/>
+        <rule avp="One-Time-Notification" required="false" max="1"/>
+        <rule avp="User-Name" required="false" max="1"/>
+      </request>
+      <answer>
+        <rule avp="Session-Id" required="true" max="1"/>
+        <rule avp="Vendor-Specific-Application-Id" required="false" max="1"/>
+        <rule avp="Auth-Session-State" required="true" max="1"/>
+        <rule avp="Result-Code" required="false" max="1"/>
+        <rule avp="Experimental-Result" required="false" max="1"/>
+        <rule avp="Origin-Host" required="true" max="1"/>
+        <rule avp="Origin-Realm" required="true" max="1"/>
+        <rule avp="Supported-Features" required="false"/>
+        <rule avp="User-Data" required="false" max="1"/>
+        <rule avp="Expiry-Time" required="false" max="1"/>
       </answer>
     </command>
     <command code="309" short="PN" name="Push-Notification">
       <request>
         <rule avp="Session-Id" required="true" max="1"/>
+        <rule avp="Vendor-Specific-Application-Id" required="true" max="1"/>
         <rule avp="Auth-Session-State" required="true" max="1"/>
         <rule avp="Origin-Host" required="true" max="1"/>
         <rule avp="Origin-Realm" required="true" max="1"/>
         <rule avp="Destination-Host" required="true" max="1"/>
         <rule avp="Destination-Realm" required="true" max="1"/>
+        <rule avp="Supported-Features" required="false"/>
         <rule avp="User-Identity" required="true" max="1"/>
+        <rule avp="User-Name" required="false" max="1"/>
         <rule avp="User-Data" required="true" max="1"/>
       </request>
       <answer>
@@ -104,6 +172,50 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
         <item code="31" name="ExtendedPriority"/>
         <item code="32" name="CSRN"/>
         <item code="33" name="ReferenceLocationInformation"/>
+      </data>
+    </avp>
+    <!-- TS 29.329 §6.3.5 and table 6.3.1: Service-Indication, code 704,
+         OctetString, M and V must. -->
+    <avp name="Service-Indication" code="704" must="M,V" must-not="-" may-encrypt="N" vendor-id="10415">
+      <data type="OctetString"/>
+    </avp>
+    <!-- Supported-Features and its members (TS 29.229 §6.3.29-§6.3.31,
+         referenced by TS 29.329 §6.3.11-§6.3.13), so that they decode in the
+         Sh application. -->
+    <avp name="Supported-Features" code="628" must="V" may="M" must-not="-" may-encrypt="N" vendor-id="10415">
+      <data type="Grouped">
+        <rule avp="Vendor-Id" required="true" max="1"/>
+        <rule avp="Feature-List-ID" required="true" max="1"/>
+        <rule avp="Feature-List" required="true" max="1"/>
+      </data>
+    </avp>
+    <avp name="Feature-List-ID" code="629" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+      <data type="Unsigned32"/>
+    </avp>
+    <avp name="Feature-List" code="630" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+      <data type="Unsigned32"/>
+    </avp>
+    <!-- TS 29.329 table 6.3.1: Subs-Req-Type 705 (M,V), Expiry-Time 709
+         (V, Time), Send-Data-Indication 710 (V), One-Time-Notification 712
+         (V); §6.3.6, §6.3.16, §6.3.17, §6.3.22. -->
+    <avp name="Subs-Req-Type" code="705" must="M,V" must-not="-" may-encrypt="N" vendor-id="10415">
+      <data type="Enumerated">
+        <item code="0" name="Subscribe"/>
+        <item code="1" name="Unsubscribe"/>
+      </data>
+    </avp>
+    <avp name="Expiry-Time" code="709" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+      <data type="Time"/>
+    </avp>
+    <avp name="Send-Data-Indication" code="710" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+      <data type="Enumerated">
+        <item code="0" name="USER_DATA_NOT_REQUESTED"/>
+        <item code="1" name="USER_DATA_REQUESTED"/>
+      </data>
+    </avp>
+    <avp name="One-Time-Notification" code="712" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+      <data type="Enumerated">
+        <item code="0" name="ONE_TIME_NOTIFICATION_REQUESTED"/>
       </data>
     </avp>
     <!-- TS 29.329 §6.3.10 and table 6.3.1: Identity-Set, code 708,

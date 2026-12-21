@@ -148,3 +148,31 @@ func TestWriteAnswerReturnsEncodingPanic(t *testing.T) {
 		t.Fatalf("writeAnswer() = %v, want a *PanicError", err)
 	}
 }
+
+// RFC 6733 §6.2 on the normal answer path: an SWx RTR (answered
+// DIAMETER_COMMAND_UNSUPPORTED) gets the request's Proxy-Info back.
+func TestAnswerCarriesProxyInfo(t *testing.T) {
+	_, addr := startTestServer(t)
+	conn, msgs := dialRawPeer(t, addr)
+	air := testAIR("aaa.test.net;1;1")
+	req := diam.NewRequest(304, 16777265, dict.Default)
+	req.Header.CommandFlags |= diam.ProxiableFlag
+	for _, a := range air.AVP {
+		if a.Code == avp.SessionID || a.Code == avp.OriginHost || a.Code == avp.OriginRealm || a.Code == avp.ProxyInfo {
+			req.AddAVP(a)
+		}
+	}
+	if _, err := req.WriteTo(conn); err != nil {
+		t.Fatal(err)
+	}
+	ans := receive(t, msgs)
+	var hosts []datatype.Type
+	for _, a := range ans.AVP {
+		if a.Code == avp.ProxyInfo {
+			hosts = append(hosts, a.Data.(*diam.GroupedAVP).AVP[0].Data)
+		}
+	}
+	if len(hosts) != 2 || hosts[0] != datatype.DiameterIdentity("relay1.test.net") || hosts[1] != datatype.DiameterIdentity("relay2.test.net") {
+		t.Errorf("Proxy-Info hosts = %v, want relay1, relay2 in order", hosts)
+	}
+}

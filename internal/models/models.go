@@ -491,6 +491,76 @@ func (s *IMSSubscriber) RegState() int {
 	return IMSRegStateNotRegistered
 }
 
+// ── SH_REPOSITORY_DATA ────────────────────────────────────────────────────────
+
+// ShRepositoryData is the transparent data an Application Server keeps in the
+// HSS over Sh: TS 29.328 §7.6.1, "This information element contains
+// transparent data", one instance per Service Indication (table 7.6.1: access
+// key "Data Reference + (IMS Public User Identity OR Public Service Identity)
+// + Service Indication"). Stored per IMS subscriber, so every public identity
+// of the subscriber's iFC template reaches the same data: TS 29.328 table
+// 7.6.1 Note 3 ("Any IMS Public User Identity in an Alias Public User Identity
+// Set may be used as a key for the repository data of the group") with
+// TS 29.228 Annex B.2.1 (without AliasInd all identities of one implicit
+// registration set sharing a service profile are aliases), operator decision
+// Q80/Q82. HSS-20 or HSS-24 must move the key to the public identity / alias
+// group.
+//
+// ServiceData is the content of the ServiceData element (ShDataType_Rel17.xsd
+// tServiceData) as the AS sent it.
+//
+// Based on itskimffs/vectorcore-hss commit 1d61c77.
+type ShRepositoryData struct {
+	ShRepositoryDataID int       `gorm:"column:sh_repository_data_id;primaryKey;autoIncrement" json:"sh_repository_data_id,omitempty"`
+	IMSSubscriberID    int       `gorm:"column:ims_subscriber_id;not null;uniqueIndex:idx_sh_repository_data,priority:1" json:"ims_subscriber_id"`
+	ServiceIndication  string    `gorm:"column:service_indication;type:text;not null;uniqueIndex:idx_sh_repository_data,priority:2" json:"service_indication"`
+	SequenceNumber     int       `gorm:"column:sequence_number;not null" json:"sequence_number"`
+	ServiceData        string    `gorm:"column:service_data;type:text;not null" json:"service_data"`
+	LastModified       time.Time `gorm:"column:last_modified" json:"last_modified"`
+}
+
+func (ShRepositoryData) TableName() string { return "sh_repository_data" }
+
+// ShSubscription is an Application Server's subscription to notifications
+// of changes of Sh data (Sh-Subs-Notif, TS 29.328 §6.1.3): "the HSS shall
+// associate the Application Server Identity with the list of entities that
+// need to be notified when the data identified by the request is modified"
+// (§6.1.3.1 step 6). One row per IMS subscriber, Data-Reference,
+// Service-Indication, AS (Origin-Host) and User Identity: an AS subscribed
+// with two aliases gets an Sh-Notif for each (TS 29.328 §6.1.2.1 step 6),
+// and a PNA user unknown removes those of one identity (§6.1.4.1). Stored
+// in the database and
+// replicated by GeoRed (operator, Q77; D14). Only RepositoryData is
+// subscribable (Q109).
+//
+// UserIdentity and UserName are those of the request, so that the Sh-Notif
+// names the identity subscribed to and carries the Private Identity "only if
+// the associated request included the Private Identity" (table 6.1.4.1,
+// D13). ExpiryTime nil is an unlimited subscription (§6.1.3.1 step 4).
+//
+// Based on itskimffs/vectorcore-hss commit 8de10a2 (kept in memory there).
+type ShSubscription struct {
+	ShSubscriptionID  int        `gorm:"column:sh_subscription_id;primaryKey;autoIncrement" json:"sh_subscription_id,omitempty"`
+	IMSSubscriberID   int        `gorm:"column:ims_subscriber_id;not null;uniqueIndex:idx_sh_subscription,priority:1" json:"ims_subscriber_id"`
+	DataReference     int        `gorm:"column:data_reference;not null;uniqueIndex:idx_sh_subscription,priority:2" json:"data_reference"`
+	ServiceIndication string     `gorm:"column:service_indication;type:text;not null;uniqueIndex:idx_sh_subscription,priority:3" json:"service_indication"`
+	OriginHost        string     `gorm:"column:origin_host;type:text;not null;uniqueIndex:idx_sh_subscription,priority:4" json:"origin_host"`
+	OriginRealm       string     `gorm:"column:origin_realm;type:text;not null" json:"origin_realm"`
+	UserIdentity      string     `gorm:"column:user_identity;type:text;not null;uniqueIndex:idx_sh_subscription,priority:5" json:"user_identity"`
+	UserName          *string    `gorm:"column:user_name;type:text" json:"user_name,omitempty"`
+	ExpiryTime        *time.Time `gorm:"column:expiry_time" json:"expiry_time,omitempty"`
+	LastModified      time.Time  `gorm:"column:last_modified" json:"last_modified"`
+}
+
+func (ShSubscription) TableName() string { return "sh_subscription" }
+
+// MaxShServiceData is the most ServiceData content, in bytes, the HSS accepts
+// for one Service-Indication: TS 29.328 §6.1.2.1 step 6, "the size of the
+// data is greater than that which the HSS is prepared to accept" (the limit
+// is the HSS's own; no 3GPP value). 64 KiB, operator decision Q94, as
+// itskimffs/vectorcore-hss commit 1d61c77.
+const MaxShServiceData = 64 << 10
+
 // ── IFC_PROFILE ───────────────────────────────────────────────────────────────
 
 type IFCProfile struct {
@@ -674,5 +744,6 @@ func AllModels() []interface{} {
 		&TFT{}, &EIR{}, &IMSIIMEIHistory{}, &SubscriberAttribute{},
 		&OperationLog{}, &IFCProfile{}, &TACModel{},
 		&ServingPDUSession{}, &MessageWaitingData{}, &PGWIdentity{},
+		&ShRepositoryData{}, &ShSubscription{},
 	}
 }

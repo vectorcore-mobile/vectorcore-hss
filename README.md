@@ -73,8 +73,51 @@ The ULR handler on S6a detects SMS-in-MME capability from ULR-Flags and the MME-
 
 | Command | Direction | Description |
 |---------|-----------|-------------|
-| UDR / UDA | AS -> HSS | User-Data - returns Sh-Data XML (AVP 702) for a subscriber. Dynamically renders IMPU, IMPI, S-CSCF name, IMS user state, and IFC (IFC only returned for Data-Reference=13). Supports RepositoryData (AS-stored blob) and all standard Data-Reference values (0, 10-17). A User-Identity MSISDN must be bare TBCD (TS 29.329); set `sh.msisdn_encoding: legacy_prefixed` to also accept the `len \| NOA \| TBCD` form of older vectorcore-smsc releases. |
-| PNR / PNA | HSS -> AS | Push-Notification - pushes updated subscriber data to the Application Server. |
+| UDR / UDA | AS -> HSS | User-Data - returns Sh-Data XML (AVP 702) for a subscriber. Dynamically renders IMPU, IMPI, S-CSCF name, IMS user state, and IFC (IFC only returned for Data-Reference=13). Data-Reference 0 (RepositoryData) returns the repository data stored for the Service-Indication; values 10-17 are built from the subscriber. A User-Identity MSISDN must be bare TBCD (TS 29.329); set `sh.msisdn_encoding: legacy_prefixed` to also accept the `len \| NOA \| TBCD` form of older vectorcore-smsc releases. |
+| PUR / PUA | AS -> HSS | Profile-Update (Sh-Update) of repository data (Data-Reference 0): User-Data is an Sh-Data document with one RepositoryData. Sequence number 0 creates, n+1 changes or (without ServiceData) removes, 65535 is followed by 1 (TS 29.328 §6.1.2.1). At most 64 KiB of ServiceData per Service-Indication. |
+| SNR / SNA | AS -> HSS | Subscribe-Notifications (Sh-Subs-Notif) to repository data (Data-Reference 0, one Service-Indication). Subscribe needs the data to exist (5106 otherwise); without Expiry-Time the subscription is unlimited, a requested Expiry-Time is kept and echoed. Send-Data-Indication returns the current data. Other Data-References: 5104. Subscriptions are kept in the database (table `sh_subscription`). |
+| PNR / PNA | HSS -> AS | Push-Notification (Sh-Notif) - when repository data is changed or removed, sends it to every other subscribed AS (removed data: RepositoryData without ServiceData, then the subscriptions to it are deleted). A PNA with `DIAMETER_ERROR_USER_UNKNOWN` removes that AS's subscriptions for the identity. |
+
+Sh authorizes the Application Server by `Origin-Realm` (compared case
+insensitively, a trailing dot ignored). The HSS's own `OriginRealm` is always
+authorized; `hss.ShAuthorizedRealms` adds others, such as the IMS realm of the
+TAS and the SMS-SC. An authorized realm may use every Data-Reference; any other
+realm gets `DIAMETER_ERROR_USER_DATA_CANNOT_BE_READ` (5102),
+`..._CANNOT_BE_MODIFIED` (5103) or `..._CANNOT_BE_NOTIFIED` (5104). At start,
+subscriptions of realms no longer authorized are removed. **When upgrading,
+list the realm of every Sh client that is not in the HSS's own realm**, or its
+requests are refused.
+
+Repository data (TS 29.328 §7.6.1) is kept per IMS subscriber and
+Service-Indication (table `sh_repository_data`), so every public identity of
+the subscriber reaches the same data. A UDR for Data-Reference 0 must carry a
+Service-Indication (TS 29.328 §6.1.1.1); without one the answer is
+`DIAMETER_MISSING_AVP` (5005). The old `ims_subscriber.sh_profile` blob, and
+the profile built for Data-Reference 0, are no longer returned over Sh; the
+column and its contents are kept (API/UI) as legacy data. An operator who used
+it should move that data into repository data under a Service-Indication of
+their choice (for example with a PUR, sequence number 0). Sh
+bridges that default to Data-Reference 0 (vectorcore-ari-sh-bridge
+`lookup.data_reference`, Go-Sh-Bridge-Rest `data_reference`) must be set to the
+Data-Reference they need, for example 10 (IMS Public Identity) or 11 (IMS User
+State).
+
+The IMS Subscribers page (button "Sh repository data") and the API
+(`/api/v1/ims_subscriber/{id}/repository_data`, see api.md) show, change, add
+and remove repository data. Such a change behaves as an Sh-Update from another
+entity (TS 29.364 §5, §8.1): the HSS gives it the next sequence number and sends
+an Sh-Notif to the subscribed Application Servers. Deleting an IMS subscriber
+first sends the subscribed Application Servers a removal Sh-Notif for each
+Service-Indication (RepositoryData without ServiceData). The OAM backup includes
+repository data; subscriptions are not backed up. Data a restore removes gets
+the same removal Sh-Notif before the subscriptions to it are deleted.
+
+Sh features (TS 29.329 table 7.1.1): none is supported yet. A request that
+requires one with the M bit (for example Notif-Eff) gets
+`DIAMETER_ERROR_FEATURE_UNSUPPORTED` (5011) with Supported-Features
+Feature-List-ID 1, Feature-List 0. Without Notif-Eff, a UDR with several
+Data-References, Service-Indications or Identity-Sets gets
+`DIAMETER_AVP_OCCURS_TOO_MANY_TIMES` (5009).
 
 ### Gx - PCRF <-> PGW (3GPP TS 29.212)
 
@@ -150,7 +193,9 @@ replicates changes to its peers over HTTP/2 using batched event streams.
 Two replication tracks are supported:
 
 - **OAM sync** - subscriber, AUC, APN, IMS subscriber, and EIR record changes
-- **State sync** - SQN increments, serving MME/SGSN assignments, Gx sessions
+- **State sync** - SQN increments, serving MME/SGSN assignments, Gx sessions,
+  Sh repository data and Sh subscriptions (the node where an Sh change happens
+  sends the Sh-Notif; a replicated change sends none)
 
 Events are batched by count (default 500) or age (default 10 ms) and delivered
 to each peer with bearer token authentication. Nodes are symmetric - any node
@@ -405,7 +450,7 @@ MME / CSCF / PGW / AAA / AS / BSF / GMLC (Diameter peers)
         +-- internal/diameter/s6c/       SRI-SM, RSDS; HSS-originated ALSC (SMS routing + MWD)
         +-- internal/diameter/s13/       ECR (EIR check)
         +-- internal/diameter/cx/        UAR, SAR, LIR, MAR; HSS-originated RTR, PPR
-        +-- internal/diameter/sh/        UDR; HSS-originated PNR
+        +-- internal/diameter/sh/        UDR, PUR, SNR; HSS-originated PNR
         +-- internal/diameter/gx/        CCR; HSS-originated RAR
         +-- internal/diameter/rx/        AAR, STR; triggers Gx RAR to PGW for VoLTE bearers
         +-- internal/diameter/swx/       MAR, SAR; HSS-originated RTR, PPR

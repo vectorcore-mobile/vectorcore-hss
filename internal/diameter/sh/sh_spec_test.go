@@ -164,7 +164,7 @@ func TestSendPNRStoresPendingSessionUntilPNA(t *testing.T) {
 	h := newShTestHandlers(newShStore())
 	h.peers = peers
 
-	h.SendPNR("sip:12345678901@test.net", "as1.test.net", "test.net", "<Sh-Data/>")
+	h.sendPNRNow(pnrRequest{publicIdentity: "sip:12345678901@test.net", destHost: "as1.test.net", destRealm: "test.net", userData: "<Sh-Data/>"})
 
 	msg := parseWrittenMessage(t, conn)
 	if msg.Header.CommandCode != cmdPNR {

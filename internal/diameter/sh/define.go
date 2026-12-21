@@ -16,6 +16,17 @@ const (
 	// DiameterErrorFeatureUnsupported (TS 29.329 §6.2.2.8, 5011, defined in
 	// TS 29.229 §6.2.2.11).
 	DiameterErrorFeatureUnsupported = uint32(5011)
+	// DiameterErrorIdentitiesDontMatch (TS 29.329 §6.2.2.12, 5002).
+	DiameterErrorIdentitiesDontMatch = uint32(5002)
+
+	// TS 29.329 §6.2.2 (permanent) and §6.2.3 (transient) result codes.
+	DiameterErrorUserDataNotRecognized    = uint32(5100) // §6.2.2.1
+	DiameterErrorUserDataCannotBeModified = uint32(5103) // §6.2.2.4
+	DiameterErrorUserDataCannotBeNotified = uint32(5104) // §6.2.2.5
+	DiameterErrorTooMuchData              = uint32(5008) // §6.2.2.6
+	DiameterErrorTransparentDataOutOfSync = uint32(5105) // §6.2.2.7
+	DiameterErrorSubsDataAbsent           = uint32(5106) // §6.2.2.9
+	DiameterPriorUpdateInProgress         = uint32(4101) // §6.2.3.2
 
 	// Identity-Set values (TS 29.329 §6.3.10).
 	IdentitySetAll        = int32(0)
@@ -39,6 +50,22 @@ const (
 	avpDataReference  = uint32(703)
 	avpIdentitySet    = uint32(708) // TS 29.329 §6.3.10
 	avpPublicIdentity = uint32(601)
+
+	// Service-Indication: TS 29.329 §6.3.5 and table 6.3.1, code 704,
+	// OctetString.
+	avpServiceIndication = uint32(704)
+
+	// Sh-Subs-Notif AVPs (TS 29.329 table 6.3.1).
+	avpSubsReqType         = uint32(705) // §6.3.6, Enumerated
+	avpExpiryTime          = uint32(709) // §6.3.16, Time
+	avpSendDataIndication  = uint32(710) // §6.3.17, Enumerated
+	avpOneTimeNotification = uint32(712) // §6.3.22, Enumerated
+
+	// Subs-Req-Type values (§6.3.6).
+	SubsReqTypeSubscribe   = int32(0)
+	SubsReqTypeUnsubscribe = int32(1)
+	// Send-Data-Indication USER_DATA_REQUESTED (§6.3.17).
+	SendDataIndicationUserDataRequested = int32(1)
 )
 
 type UserIdentity struct {

@@ -10,9 +10,11 @@ import { useDirtyState } from '../hooks/useDirtyState.js'
 import { useConfirmClose } from '../hooks/useConfirmClose.js'
 import { getIFCProfiles, createIFCProfile, updateIFCProfile, deleteIFCProfile, getIMSSubscribers } from '../api/client.js'
 
+// TS 23.003 §13.4: the canonical Tel URI of a Public User Identity is "tel:+<CC><NDC><SN>"
+// (a global number). {msisdn} is stored without the "+", so the template adds it.
 const DEFAULT_IFC_TEMPLATE = `<!--VectorCore iFC Template. Variables: {imsi} {msisdn} {mnc} {mcc}-->
 <PublicIdentity>
-    <Identity>sip:{msisdn}@ims.mnc{mnc}.mcc{mcc}.3gppnetwork.org</Identity>
+    <Identity>sip:+{msisdn}@ims.mnc{mnc}.mcc{mcc}.3gppnetwork.org</Identity>
     <Extension>
         <IdentityType>0</IdentityType>
         <Extension>
@@ -21,7 +23,7 @@ const DEFAULT_IFC_TEMPLATE = `<!--VectorCore iFC Template. Variables: {imsi} {ms
     </Extension>
 </PublicIdentity>
 <PublicIdentity>
-    <Identity>tel:{msisdn}</Identity>
+    <Identity>tel:+{msisdn}</Identity>
     <Extension>
         <IdentityType>0</IdentityType>
         <Extension>

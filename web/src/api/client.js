@@ -1,3 +1,4 @@
+// Contains code added by itskimffs (2026-11) in itskimffs/vectorcore-hss, see NOTICE: Sh repository data in the web UI.
 const BASE = '/api/v1'
 
 async function request(method, path, body) {
@@ -78,6 +79,12 @@ export const getIMSSubscribers = ({ search = '', limit = 0, offset = 0 } = {}) =
 export const createIMSSubscriber = (data) => request('POST', '/ims_subscriber', data)
 export const updateIMSSubscriber = (id, data) => request('PUT', `/ims_subscriber/${id}`, data)
 export const deleteIMSSubscriber = (id) => request('DELETE', `/ims_subscriber/${id}`)
+// Sh repository data (TS 29.328 §7.6.1). The HSS assigns the sequence number;
+// expected_sequence_number is the one read (-1 when creating).
+export const getIMSSubscriberRepositoryData = (id) => request('GET', `/ims_subscriber/${id}/repository_data`)
+export const putIMSSubscriberRepositoryData = (id, data) => request('PUT', `/ims_subscriber/${id}/repository_data`, data)
+export const deleteIMSSubscriberRepositoryData = (id, serviceIndication, expectedSequenceNumber) =>
+  request('DELETE', `/ims_subscriber/${id}/repository_data?service_indication=${encodeURIComponent(serviceIndication)}&expected_sequence_number=${expectedSequenceNumber}`)
 
 // IFC Profiles
 export const getIFCProfiles = () => request('GET', '/ims_subscriber/ifc_profile')

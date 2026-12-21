@@ -128,18 +128,69 @@ func (h *Handlers) lookupIMSSubscriber(ctx context.Context, identity string) (*m
 	return nil, repository.ErrNotFound
 }
 
+// UDR handles a User-Data-Request (Sh-Pull, TS 29.328 §6.1.1), under the Sh
+// feature negotiation of TS 29.229 §7.2.1 (withFeatures).
 func (h *Handlers) UDR(conn diam.Conn, msg *diam.Message) (*diam.Message, error) {
+	return h.withFeatures(conn, msg, h.udr)
+}
+
+func (h *Handlers) udr(_ diam.Conn, msg *diam.Message) (*diam.Message, error) {
 	var udr UDR
 	if err := msg.Unmarshal(&udr); err != nil {
 		h.log.Error("sh: UDR unmarshal failed", zap.Error(err))
 		return avputil.ConstructBaseFailureAnswer(msg, "", h.originHost, h.originRealm, diam.UnableToComply), err
 	}
 
+	// Checks of the message itself come before the steps of TS 29.328
+	// §6.1.1.1 (our order: they say nothing about the AS or the user).
+	//
+	// Several Data-References or Service-Indications in one Sh-Pull are the
+	// Notif-Eff feature (TS 29.328 §6.1.1.1 step 5, "If both the AS and the
+	// HSS support the Notif-Eff feature, the HSS shall include the data
+	// pertinent to all the requested Data References, Service Indications"),
+	// which this HSS does not advertise; TS 29.229 §7.2: features not
+	// indicated "shall not be used to construct that message". No clause
+	// gives a code; the TS 29.329 §6.1.1 ABNF allows "*[ Service-Indication ]"
+	// and "*{ Data-Reference }". Our choice (operator, Q79):
+	// DIAMETER_AVP_OCCURS_TOO_MANY_TIMES with "a copy of the first instance of
+	// the offending AVP that exceeded the maximum number of occurrences" (RFC
+	// 6733 §7.1.5) in Failed-AVP.
+	for _, code := range []uint32{avpDataReference, avpServiceIndication} {
+		if extra := secondInstance(msg, code); extra != nil {
+			h.log.Warn("sh: UDR repeats an AVP that needs Notif-Eff (DIAMETER_AVP_OCCURS_TOO_MANY_TIMES)",
+				zap.Uint32("avp", code), zap.String("origin_host", originHostOf(msg)))
+			return failedAVPAnswer(h, msg, udr.SessionID, diam.AVPOccursTooManyTimes, extra), nil
+		}
+	}
+
+	// TS 29.328 §6.1.1.1: "If repository data is requested,
+	// Service-Indication shall be present in the request"; no clause gives
+	// the error. Our choice (operator, Q75): DIAMETER_MISSING_AVP, whose
+	// Failed-AVP "MUST contain an example of the missing AVP complete with
+	// the Vendor-Id if applicable. The value field of the missing AVP should
+	// be of correct minimum length and contain zeroes" (RFC 6733 §7.1.5): an
+	// empty OctetString. The stored ims_subscriber.sh_profile, and the
+	// built profile, are no longer answered to Data-Reference 0.
+	serviceIndication, haveSI := firstServiceIndication(msg)
+	if int32(udr.DataReference) == DataReferenceRepositoryData && !haveSI {
+		h.log.Warn("sh: UDR RepositoryData without Service-Indication (DIAMETER_MISSING_AVP)",
+			zap.String("origin_host", originHostOf(msg)))
+		example := diam.NewAVP(avpServiceIndication, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.OctetString(""))
+		return failedAVPAnswer(h, msg, udr.SessionID, diam.MissingAVP, example), nil
+	}
+
 	// TS 29.328 §6.1.1.1 step 1, before the user is looked up (step 2):
-	// "If one or more Data References in the request are not allowed to be
-	// read, Experimental-Result shall be set to
+	// "check that the requested user data is allowed to be read (Sh-Pull) by
+	// this AS ... If one or more Data References in the request are not
+	// allowed to be read, Experimental-Result shall be set to
 	// DIAMETER_ERROR_USER_DATA_CANNOT_BE_READ". The AS Permissions List the
-	// HSS keeps (§6.2) allows Sh-Pull of the Data References it serves.
+	// HSS keeps (§6.2) allows Sh-Pull of the Data References it serves to the
+	// authorized realms (asAuthorized).
+	if !h.asAuthorized(msg) {
+		h.log.Warn("sh: UDR from a realm not in ShAuthorizedRealms (DIAMETER_ERROR_USER_DATA_CANNOT_BE_READ)",
+			zap.String("origin_host", originHostOf(msg)), zap.String("origin_realm", originRealmOf(msg)))
+		return avputil.ConstructFailureAnswer(msg, udr.SessionID, h.originHost, h.originRealm, DiameterErrorUserDataCannotBeRead), nil
+	}
 	if ref, ok := unreadableDataReference(msg); !ok {
 		h.log.Warn("sh: UDR Data-Reference not allowed to be read (DIAMETER_ERROR_USER_DATA_CANNOT_BE_READ)",
 			zap.Int32("data_reference", ref), zap.String("origin_host", originHostOf(msg)))
@@ -173,8 +224,31 @@ func (h *Handlers) UDR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		return avputil.ConstructBaseFailureAnswer(msg, udr.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
 	}
 
+	// TS 29.328 §6.1.1.1 step 2a: "Check if the Private Identity (if
+	// received) corresponds to IMPU/MSISDN/External Identifier received in
+	// User-Identity. If not, Experimental-Result-Code shall be set to
+	// DIAMETER_ERROR_IDENTITIES_DONT_MATCH."
+	if !privateIdentityMatches(msg, sub) {
+		h.log.Warn("sh: UDR User-Name does not belong to the User-Identity (DIAMETER_ERROR_IDENTITIES_DONT_MATCH)",
+			zap.String("identity", identity))
+		return avputil.ConstructFailureAnswer(msg, udr.SessionID, h.originHost, h.originRealm, DiameterErrorIdentitiesDontMatch), nil
+	}
+
 	// Dispatch on Data-Reference to determine what the AS wants.
 	dataRef := int32(udr.DataReference)
+
+	if dataRef == DataReferenceRepositoryData {
+		// TS 29.328 §6.1.1.1 step 3 and table 7.6.1: the access key of
+		// RepositoryData is "Data Reference + (IMS Public User Identity OR
+		// Public Service Identity) + Service Indication"; an MSISDN "does not
+		// apply ... as access key": DIAMETER_ERROR_OPERATION_NOT_ALLOWED.
+		if byMSISDN {
+			h.log.Warn("sh: UDR RepositoryData keyed by MSISDN (DIAMETER_ERROR_OPERATION_NOT_ALLOWED)",
+				zap.String("identity", identity))
+			return avputil.ConstructFailureAnswer(msg, udr.SessionID, h.originHost, h.originRealm, DiameterErrorOperationNotAllowed), nil
+		}
+		return h.pullRepositoryData(ctx, msg, udr.SessionID, sub, identity, serviceIndication)
+	}
 
 	// Identity-Set is read only for IMSPublicIdentity: TS 29.328 table
 	// 6.1.1.1, "If Data-Reference indicates that IMS Public Identities is
@@ -188,14 +262,23 @@ func (h *Handlers) UDR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 			// More than one Identity Set in one Sh-Pull is the Notif-Eff
 			// feature (TS 29.328 Annex C.1: "If the AS and the HSS both
 			// support the Notif-Eff feature and the AS requires to read more
-			// than one Identity Sets"), which this HSS does not support:
-			// DIAMETER_ERROR_FEATURE_UNSUPPORTED, "the origin host requests
-			// that the command pair would be handled using a feature which
-			// is not supported" (TS 29.329 §6.2.2.8, TS 29.229 §6.2.2.11).
-			// Operator decision (SH-6 Q91).
-			h.log.Warn("sh: UDR with more than one Identity-Set (Notif-Eff not supported)",
+			// than one Identity Sets"), which this HSS does not advertise.
+			// TS 29.229 §7.2: features not indicated in the request's
+			// Supported-Features "shall not be used to construct that
+			// message", and for a request without Supported-Features the
+			// Experimental-Result-Code "shall not be set to
+			// DIAMETER_ERROR_FEATURE_UNSUPPORTED" (§7.2.1). No clause gives
+			// a code for this case; the TS 29.329 §6.1.1 ABNF allows
+			// *[ Identity-Set ]. Our choice (operator, SH-0 / Q79, Q91
+			// revised): DIAMETER_AVP_OCCURS_TOO_MANY_TIMES, whose Failed-AVP
+			// "MUST ... contain a copy of the first instance of the
+			// offending AVP that exceeded the maximum number of occurrences"
+			// (RFC 6733 §7.1.5): the second Identity-Set.
+			h.log.Warn("sh: UDR with more than one Identity-Set without Notif-Eff (DIAMETER_AVP_OCCURS_TOO_MANY_TIMES)",
 				zap.String("identity", identity), zap.Int("identity_sets", len(sets)))
-			return avputil.ConstructFailureAnswer(msg, udr.SessionID, h.originHost, h.originRealm, DiameterErrorFeatureUnsupported), nil
+			ans := avputil.ConstructBaseFailureAnswer(msg, udr.SessionID, h.originHost, h.originRealm, diam.AVPOccursTooManyTimes)
+			ans.NewAVP(avp.FailedAVP, avp.Mbit, 0, &diam.GroupedAVP{AVP: []*diam.AVP{sets[1]}})
+			return ans, nil
 		case len(sets) == 1:
 			identitySet = int32(sets[0].Data.(datatype.Enumerated))
 		}
@@ -222,29 +305,6 @@ func (h *Handlers) UDR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 			ans.NewAVP(avp.FailedAVP, avp.Mbit, 0, &diam.GroupedAVP{AVP: []*diam.AVP{sets[0]}})
 			return ans, nil
 		}
-	}
-
-	switch dataRef {
-	case DataReferenceRepositoryData:
-		// If the AS previously stored an opaque blob via UDU, return it directly.
-		// Otherwise fall through and return the dynamically built IMS profile —
-		// the HSS knows the SCSCF, IMPU, and IMPI from Cx/Rx and should serve them.
-		if sub.ShProfile != nil && *sub.ShProfile != "" {
-			h.log.Debug("sh: UDR RepositoryData (stored blob)", zap.String("identity", identity))
-			ans := avputil.ConstructSuccessAnswer(msg, udr.SessionID, h.originHost, h.originRealm, AppIDSh)
-			ans.NewAVP(avpUserData, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.OctetString(*sub.ShProfile))
-			return ans, nil
-		}
-		// No AS-stored blob — fall through to build profile from HSS data.
-
-	case DataReferenceIMSPublicIdentity,
-		DataReferenceIMSUserState,
-		DataReferenceSCSCFName,
-		DataReferenceInitialFilterCriteria,
-		DataReferenceLocationInformation,
-		DataReferenceUserState,
-		DataReferenceMSISDN:
-		// IMS profile data — fall through to build the Sh User-Data XML.
 	}
 
 	// The public identities come from the user profile the S-CSCF gets
@@ -279,7 +339,7 @@ func (h *Handlers) UDR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	}
 
 	// IFC is only returned when explicitly requested (Data-Reference=13).
-	// For all other references (including RepositoryData=0) it must be omitted
+	// For all other references it must be omitted
 	// per 3GPP TS 29.328 §6.1.2 — data reference types are mutually exclusive.
 	embed := ifc
 	if dataRef != DataReferenceInitialFilterCriteria {
@@ -378,6 +438,64 @@ func unreadableDataReference(msg *diam.Message) (int32, bool) {
 		}
 	}
 	return 0, true
+}
+
+// secondInstance returns the second AVP of a 3GPP code in the request, or nil.
+func secondInstance(msg *diam.Message, code uint32) *diam.AVP {
+	seen := false
+	for _, a := range msg.AVP {
+		if a.Code != code || a.VendorID != Vendor3GPP {
+			continue
+		}
+		if seen {
+			return a
+		}
+		seen = true
+	}
+	return nil
+}
+
+// firstServiceIndication returns the Service-Indication of the request
+// (TS 29.329 §6.3.5, OctetString), if there is one.
+func firstServiceIndication(msg *diam.Message) (string, bool) {
+	for _, a := range msg.AVP {
+		if a.Code != avpServiceIndication || a.VendorID != Vendor3GPP {
+			continue
+		}
+		if o, ok := a.Data.(datatype.OctetString); ok {
+			return string(o), true
+		}
+	}
+	return "", false
+}
+
+// failedAVPAnswer is a base-protocol error answer (Result-Code) with one AVP
+// in Failed-AVP (RFC 6733 §7.5).
+func failedAVPAnswer(h *Handlers, msg *diam.Message, sessionID datatype.UTF8String, code uint32, failed *diam.AVP) *diam.Message {
+	ans := avputil.ConstructBaseFailureAnswer(msg, sessionID, h.originHost, h.originRealm, code)
+	ans.NewAVP(avp.FailedAVP, avp.Mbit, 0, &diam.GroupedAVP{AVP: []*diam.AVP{failed}})
+	return ans
+}
+
+// privateIdentityMatches is the check of TS 29.328 §6.1.1.1 step 2a. One IMS
+// subscriber record is one Private Identity, "<IMSI>@<ims domain>"
+// (TS 23.003 §13.3; the identity Cx sends, ims.BuildCxUserData), matched by
+// its IMSI as Cx UAR does (TS 29.228 §6.1.1.1 step 3). No User-Name: nothing
+// to check ("if received").
+func privateIdentityMatches(msg *diam.Message, sub *models.IMSSubscriber) bool {
+	a, err := msg.FindAVP(avp.UserName, 0)
+	if err != nil || a == nil {
+		return true
+	}
+	name, ok := a.Data.(datatype.UTF8String)
+	if !ok {
+		return false
+	}
+	imsi := string(name)
+	if at := strings.IndexByte(imsi, '@'); at >= 0 {
+		imsi = imsi[:at]
+	}
+	return sub.IMSI != nil && *sub.IMSI != "" && *sub.IMSI == imsi
 }
 
 func originHostOf(msg *diam.Message) string {
