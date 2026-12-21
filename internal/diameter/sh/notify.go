@@ -139,3 +139,16 @@ func (h *Handlers) RemoveUnauthorizedSubscriptions(ctx context.Context) {
 func (h *Handlers) NotifyRepositoryDataRemoved(ctx context.Context, imsSubscriberID int, serviceIndication string, storedSequenceNumber int) {
 	h.notifyRepositoryData(ctx, imsSubscriberID, serviceIndication, nextSequenceNumber(storedSequenceNumber), nil, "")
 }
+
+// NotifyRepositoryDataRestored sends the Sh-Notif for repository data that a
+// restore kept but changed (content or Sequence Number): the restored
+// content with the restored Sequence Number, to every subscribed AS
+// (operator, Q119 a). TS 29.328 §6.1.4: the HSS notifies the AS of changes
+// in the data it subscribed to; §6.1.4.1: "When data repository is updated
+// Service-Indication and Sequence Number shall also be part of the
+// information element User-Data". The AS then holds the number stored in
+// the HSS (TS 29.364 §8.1, "HSS and AS shall use Sequence Number information
+// to ensure data synchronization").
+func (h *Handlers) NotifyRepositoryDataRestored(ctx context.Context, imsSubscriberID int, serviceIndication string, sequenceNumber int, serviceData string) {
+	h.notifyRepositoryData(ctx, imsSubscriberID, serviceIndication, sequenceNumber, &serviceData, "")
+}

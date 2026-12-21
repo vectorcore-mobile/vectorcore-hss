@@ -41,6 +41,9 @@ type ShRepositoryChanger interface {
 	// HSS removes otherwise (subscriber deleted, restore) and deletes the
 	// subscriptions to it.
 	NotifyRepositoryDataRemoved(ctx context.Context, imsSubscriberID int, serviceIndication string, storedSequenceNumber int)
+	// NotifyRepositoryDataRestored sends the Sh-Notif with the restored
+	// content and Sequence Number for data a restore kept but changed.
+	NotifyRepositoryDataRestored(ctx context.Context, imsSubscriberID int, serviceIndication string, sequenceNumber int, serviceData string)
 }
 
 // Errors an ShRepositoryChanger returns.
@@ -189,5 +192,17 @@ func (s *Server) notifyRepositoryDataRemoved(ctx context.Context, rows []models.
 	}
 	for _, r := range rows {
 		s.shRepo.NotifyRepositoryDataRemoved(ctx, r.IMSSubscriberID, r.ServiceIndication, r.SequenceNumber)
+	}
+}
+
+// notifyRepositoryDataRestored sends the Sh-Notif with the restored data for
+// each row a restore kept but changed (operator, Q119 a); without Sh it does
+// nothing.
+func (s *Server) notifyRepositoryDataRestored(ctx context.Context, rows []models.ShRepositoryData) {
+	if s.shRepo == nil {
+		return
+	}
+	for _, r := range rows {
+		s.shRepo.NotifyRepositoryDataRestored(ctx, r.IMSSubscriberID, r.ServiceIndication, r.SequenceNumber, r.ServiceData)
 	}
 }

@@ -73,6 +73,10 @@ func (a shRepositoryAdapter) NotifyRepositoryDataRemoved(ctx context.Context, id
 	a.h.NotifyRepositoryDataRemoved(ctx, id, si, seq)
 }
 
+func (a shRepositoryAdapter) NotifyRepositoryDataRestored(ctx context.Context, id int, si string, seq int, data string) {
+	a.h.NotifyRepositoryDataRestored(ctx, id, si, seq, data)
+}
+
 type cxNotifierAdapter struct{ h *cx.Handlers }
 
 func (a cxNotifierAdapter) IMSSubscriberDeleted(sub models.IMSSubscriber) { a.h.SubscriberDeleted(sub) }

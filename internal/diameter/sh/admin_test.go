@@ -154,3 +154,23 @@ func TestNotifyRepositoryDataRemoved(t *testing.T) {
 		t.Fatalf("subscriptions left %+v", store.subs)
 	}
 }
+
+// Data a restore kept but changed (Q119 a): the Sh-Notif carries the
+// restored content and Sequence Number to every subscribed AS; the
+// subscriptions stay.
+func TestNotifyRepositoryDataRestored(t *testing.T) {
+	store := newRepoStore()
+	h := newShTestHandlers(store)
+	sent := capturePNR(h)
+	for _, host := range []string{"as1.test.net", "as2.test.net"} {
+		requireResultCode(t, snr(t, h, withOriginHost(buildSNR(testTelPlus, SubsReqTypeSubscribe, testSI), host)), diam.Success)
+	}
+	h.NotifyRepositoryDataRestored(context.Background(), testSubID, testSI, 2, "<restored/>")
+	want := `<RepositoryData><ServiceIndication>MMTEL-Services</ServiceIndication><SequenceNumber>2</SequenceNumber><ServiceData><restored/></ServiceData></RepositoryData>`
+	if len(*sent) != 2 || !strings.Contains((*sent)[0].userData, want) || !strings.Contains((*sent)[1].userData, want) {
+		t.Fatalf("Sh-Notifs %+v", *sent)
+	}
+	if len(store.subs) != 2 {
+		t.Fatalf("subscriptions %+v, want both kept", store.subs)
+	}
+}

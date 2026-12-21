@@ -110,7 +110,9 @@ an Sh-Notif to the subscribed Application Servers. Deleting an IMS subscriber
 first sends the subscribed Application Servers a removal Sh-Notif for each
 Service-Indication (RepositoryData without ServiceData). The OAM backup includes
 repository data; subscriptions are not backed up. Data a restore removes gets
-the same removal Sh-Notif before the subscriptions to it are deleted.
+the same removal Sh-Notif before the subscriptions to it are deleted; data a
+restore keeps but changes gets an Sh-Notif with the restored content and
+sequence number.
 
 Sh features (TS 29.329 table 7.1.1): none is supported yet. A request that
 requires one with the M bit (for example Notif-Eff) gets
@@ -200,6 +202,11 @@ Two replication tracks are supported:
 Events are batched by count (default 500) or age (default 10 ms) and delivered
 to each peer with bearer token authentication. Nodes are symmetric - any node
 can accept writes and will replicate to all others.
+
+A backup restore applies only to the node it runs on: run it on every node.
+The resync (periodic or on demand) only adds and updates records, for every
+replicated table, so it does not carry the removals of a restore to the peers;
+data a restore removed on one node can come back from a peer that still holds it.
 
 ---
 
