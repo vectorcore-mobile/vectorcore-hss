@@ -56,7 +56,8 @@ func (h *Handlers) notifyRepositoryData(ctx context.Context, imsSubscriberID int
 	for _, s := range subs {
 		// §6.1.3.1 step 4: "no notification shall be sent to the AS after
 		// the expiration time". An expired subscription is deleted here
-		// (our choice: it can never be notified again).
+		// (our choice: it can never be notified again). Not replicated: a
+		// GeoRed peer skips it by the same replicated Expiry-Time.
 		if s.ExpiryTime != nil && !s.ExpiryTime.After(now) {
 			expired = append(expired, s.ShSubscriptionID)
 			continue
@@ -100,7 +101,7 @@ func (h *Handlers) notifyRepositoryData(ctx context.Context, imsSubscriberID int
 // the required permission, the HSS shall remove all the subscription to
 // notifications for the AS for which required permissions have been
 // prohibited." The list is read at start, so this runs at start (operator,
-// Q74 revised).
+// Q74 revised). Not replicated: each GeoRed node applies its own list.
 func (h *Handlers) RemoveUnauthorizedSubscriptions(ctx context.Context) {
 	if h.repoData == nil {
 		return

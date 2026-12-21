@@ -24,6 +24,7 @@ import (
 
 	"go.uber.org/zap"
 
+	"github.com/svinson1121/vectorcore-hss/internal/geored"
 	"github.com/svinson1121/vectorcore-hss/internal/models"
 	"github.com/svinson1121/vectorcore-hss/internal/repository"
 )
@@ -63,7 +64,7 @@ func nextSequenceNumber(n int) int { return n%65535 + 1 }
 // repository.ErrUpdateInProgress (§6.1.2.1 step 5, through the same store
 // lock as a PUR). It returns the stored data, nil after a removal, and sends
 // the Sh-Notif; the caller checks that the IMS subscriber exists.
-func (h *Handlers) ChangeRepositoryData(ctx context.Context, imsSubscriberID int, serviceIndication string,
+func (h *Handlers) ChangeRepositoryData(ctx context.Context, imsSubscriberID int, msisdn, serviceIndication string,
 	expected int, serviceData *string) (*models.ShRepositoryData, error) {
 	if h.repoData == nil {
 		return nil, errors.New("the store keeps no Sh repository data")
@@ -93,6 +94,7 @@ func (h *Handlers) ChangeRepositoryData(ctx context.Context, imsSubscriberID int
 
 	var out *models.ShRepositoryData
 	seq := 0
+	at := h.now().UTC()
 	err := h.repoData.UpdateShRepositoryData(ctx, imsSubscriberID, serviceIndication,
 		func(cur *models.ShRepositoryData) (repository.ShRepositoryDataDecision, error) {
 			switch {
@@ -112,7 +114,7 @@ func (h *Handlers) ChangeRepositoryData(ctx context.Context, imsSubscriberID int
 				return repository.ShRepositoryDataDecision{Remove: true}, nil
 			}
 			out = &models.ShRepositoryData{IMSSubscriberID: imsSubscriberID, ServiceIndication: serviceIndication,
-				SequenceNumber: seq, ServiceData: *serviceData}
+				SequenceNumber: seq, ServiceData: *serviceData, LastModified: at}
 			return repository.ShRepositoryDataDecision{Store: out}, nil
 		})
 	if err != nil {
@@ -125,6 +127,9 @@ func (h *Handlers) ChangeRepositoryData(ctx context.Context, imsSubscriberID int
 	// A removal carries the Sequence Number of the removal (as D3) and then
 	// deletes the subscriptions (§6.1.2.1 step 6).
 	h.notifyRepositoryData(ctx, imsSubscriberID, serviceIndication, seq, serviceData, "")
+	// SH-5: replicate the change; the peer sends no Sh-Notif for it (Q111).
+	h.pub.PublishShRepositoryData(geored.PayloadShRepositoryData{MSISDN: msisdn,
+		ServiceIndication: serviceIndication, SequenceNumber: seq, ServiceData: serviceData, LastModified: at})
 	if out == nil {
 		return nil, nil
 	}

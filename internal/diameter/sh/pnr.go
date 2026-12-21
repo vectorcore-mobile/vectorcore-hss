@@ -9,6 +9,8 @@ import (
 	"github.com/fiorix/go-diameter/v4/diam/avp"
 	"github.com/fiorix/go-diameter/v4/diam/datatype"
 	"go.uber.org/zap"
+
+	"github.com/svinson1121/vectorcore-hss/internal/geored"
 )
 
 const cmdPNR = uint32(309)
@@ -137,6 +139,9 @@ func (h *Handlers) PNA(conn diam.Conn, msg *diam.Message) {
 				return
 			}
 			h.log.Info("sh: PNA user unknown, subscriptions of the AS removed", append(fields, zap.Int64("removed", n))...)
+			// SH-5: replicate (Q77).
+			h.pub.PublishShSubscriptionsOfAS(geored.PayloadShSubscriptionsOfAS{OriginHost: normalizeRealm(pending.destHost),
+				UserIdentity: pending.publicIdentity})
 		}
 		return
 	}

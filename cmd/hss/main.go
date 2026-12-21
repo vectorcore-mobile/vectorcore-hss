@@ -50,8 +50,8 @@ type multiServicePeerListAdapter struct{ trackers []*peertracker.Tracker }
 // handlers, with their errors mapped to the API's.
 type shRepositoryAdapter struct{ h *sh.Handlers }
 
-func (a shRepositoryAdapter) ChangeRepositoryData(ctx context.Context, id int, si string, expected int, data *string) (*models.ShRepositoryData, error) {
-	row, err := a.h.ChangeRepositoryData(ctx, id, si, expected, data)
+func (a shRepositoryAdapter) ChangeRepositoryData(ctx context.Context, id int, msisdn, si string, expected int, data *string) (*models.ShRepositoryData, error) {
+	row, err := a.h.ChangeRepositoryData(ctx, id, msisdn, si, expected, data)
 	var stale *sh.RepositoryDataStaleError
 	var invalid *sh.RepositoryDataInvalidError
 	switch {

@@ -159,7 +159,7 @@ func (s *repoStore) UpdateShRepositoryData(_ context.Context, id int, si string,
 		delete(s.rows, si)
 	case d.Store != nil:
 		s.rows[si] = &models.ShRepositoryData{IMSSubscriberID: id, ServiceIndication: si,
-			SequenceNumber: d.Store.SequenceNumber, ServiceData: d.Store.ServiceData}
+			SequenceNumber: d.Store.SequenceNumber, ServiceData: d.Store.ServiceData, LastModified: d.Store.LastModified}
 	}
 	return nil
 }

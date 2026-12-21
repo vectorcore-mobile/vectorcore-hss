@@ -30,6 +30,12 @@ const (
 	EventPGWIdentityPut EventType = "pgw_identity_put"
 	EventPGWIdentityDel EventType = "pgw_identity_del"
 
+	// Sh repository data and subscriptions (TS 29.328 §7.6.1, §6.1.3),
+	// fired by the Sh handlers on the node where the change happens.
+	EventShRepositoryData    EventType = "sh_repository_data"
+	EventShSubscription      EventType = "sh_subscription"
+	EventShSubscriptionsOfAS EventType = "sh_subscriptions_of_as_del"
+
 	// OAM events — fired by API write handlers.
 	EventSubscriberPut EventType = "subscriber_put"
 	EventSubscriberDel EventType = "subscriber_del"
@@ -174,6 +180,41 @@ type PayloadGxSessionDel struct {
 	PCRFSessionID string `json:"pcrf_session_id"`
 }
 
+// PayloadShRepositoryData is the repository data of an IMS subscriber
+// (keyed by MSISDN: subscriber IDs are node-local) for one
+// Service-Indication. ServiceData nil: removed, and the subscriptions to it
+// with it. LastModified is the time of the change; the newer one wins.
+type PayloadShRepositoryData struct {
+	MSISDN            string    `json:"msisdn"`
+	ServiceIndication string    `json:"service_indication"`
+	SequenceNumber    int       `json:"sequence_number"`
+	ServiceData       *string   `json:"service_data,omitempty"`
+	LastModified      time.Time `json:"last_modified"`
+}
+
+// PayloadShSubscription is one Sh subscription (models.ShSubscription), keyed
+// by MSISDN, Data-Reference, Service-Indication, Origin-Host and User
+// Identity. Deleted: unsubscribed or expired. The newer LastModified wins.
+type PayloadShSubscription struct {
+	MSISDN            string     `json:"msisdn"`
+	DataReference     int        `json:"data_reference"`
+	ServiceIndication string     `json:"service_indication"`
+	OriginHost        string     `json:"origin_host"`
+	OriginRealm       string     `json:"origin_realm,omitempty"`
+	UserIdentity      string     `json:"user_identity"`
+	UserName          *string    `json:"user_name,omitempty"`
+	ExpiryTime        *time.Time `json:"expiry_time,omitempty"`
+	LastModified      time.Time  `json:"last_modified"`
+	Deleted           bool       `json:"deleted,omitempty"`
+}
+
+// PayloadShSubscriptionsOfAS removes the subscriptions an AS made for one
+// User Identity (a PNA with DIAMETER_ERROR_USER_UNKNOWN, TS 29.328 §6.1.4.1).
+type PayloadShSubscriptionsOfAS struct {
+	OriginHost   string `json:"origin_host"`
+	UserIdentity string `json:"user_identity"`
+}
+
 // OAM payloads carry the full JSON-serialised model object so the peer can
 // upsert or delete it directly. We use json.RawMessage to avoid importing
 // models here (would create a cycle since models has no knowledge of geored).
@@ -216,6 +257,9 @@ type TypedPublisher interface {
 	PublishPGWIdentityDel(imsi, apn string)
 	PublishOAMPut(evType EventType, record interface{})
 	PublishOAMDel(evType EventType, id interface{})
+	PublishShRepositoryData(p PayloadShRepositoryData)
+	PublishShSubscription(p PayloadShSubscription)
+	PublishShSubscriptionsOfAS(p PayloadShSubscriptionsOfAS)
 }
 
 // NoopTypedPublisher silently discards all events.
@@ -236,6 +280,10 @@ func (NoopTypedPublisher) PublishOAMDel(EventType, interface{})    {}
 func (NoopTypedPublisher) PublishServingAAA(PayloadServingAAA)      {}
 func (NoopTypedPublisher) PublishPGWIdentityPut(PayloadPGWIdentity) {}
 func (NoopTypedPublisher) PublishPGWIdentityDel(string, string)     {}
+
+func (NoopTypedPublisher) PublishShRepositoryData(PayloadShRepositoryData)       {}
+func (NoopTypedPublisher) PublishShSubscription(PayloadShSubscription)           {}
+func (NoopTypedPublisher) PublishShSubscriptionsOfAS(PayloadShSubscriptionsOfAS) {}
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 

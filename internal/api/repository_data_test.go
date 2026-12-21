@@ -41,7 +41,7 @@ func (f *fakeShRepo) NotifyRepositoryDataRemoved(_ context.Context, id int, si s
 	}
 }
 
-func (f *fakeShRepo) ChangeRepositoryData(_ context.Context, id int, si string, expected int, data *string) (*models.ShRepositoryData, error) {
+func (f *fakeShRepo) ChangeRepositoryData(_ context.Context, id int, _ string, si string, expected int, data *string) (*models.ShRepositoryData, error) {
 	f.calls = append(f.calls, changeCall{id, si, expected, data})
 	return f.row, f.err
 }

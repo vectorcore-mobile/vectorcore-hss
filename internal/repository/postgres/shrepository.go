@@ -106,7 +106,12 @@ func (s *Store) UpdateShRepositoryData(ctx context.Context, imsSubscriberID int,
 		if err != nil {
 			return err
 		}
+		// The change time the caller gives (Store.LastModified, so GeoRed
+		// replicates the same value), else now.
 		now := time.Now().UTC()
+		if d.Store != nil && !d.Store.LastModified.IsZero() {
+			now = d.Store.LastModified.UTC()
+		}
 		switch {
 		case d.Remove && found:
 			return tx.Delete(&current).Error

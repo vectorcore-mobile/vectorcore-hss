@@ -20,15 +20,15 @@ func TestChangeRepositoryData_SequenceNumbers(t *testing.T) {
 	h := newShTestHandlers(store)
 	ctx := context.Background()
 
-	row, err := h.ChangeRepositoryData(ctx, testSubID, "NEW", -1, ptr("<a/>"))
+	row, err := h.ChangeRepositoryData(ctx, testSubID, testMSISDN, "NEW", -1, ptr("<a/>"))
 	if err != nil || row == nil || row.SequenceNumber != 0 || row.ServiceData != "<a/>" {
 		t.Fatalf("create: %+v, %v", row, err)
 	}
-	if row, err = h.ChangeRepositoryData(ctx, testSubID, "NEW", 0, ptr("<b/>")); err != nil || row.SequenceNumber != 1 {
+	if row, err = h.ChangeRepositoryData(ctx, testSubID, testMSISDN, "NEW", 0, ptr("<b/>")); err != nil || row.SequenceNumber != 1 {
 		t.Fatalf("change: %+v, %v", row, err)
 	}
 	store.rows["NEW"].SequenceNumber = 65535
-	if row, err = h.ChangeRepositoryData(ctx, testSubID, "NEW", 65535, ptr("<c/>")); err != nil || row.SequenceNumber != 1 {
+	if row, err = h.ChangeRepositoryData(ctx, testSubID, testMSISDN, "NEW", 65535, ptr("<c/>")); err != nil || row.SequenceNumber != 1 {
 		t.Fatalf("change after 65535: %+v, %v", row, err)
 	}
 	// An AS still in step with the old number (65535, so it sends 1) is now
@@ -54,7 +54,7 @@ func TestChangeRepositoryData_Stale(t *testing.T) {
 		{"GONE", 3, ptr("<x/>"), false},
 		{"GONE", 3, nil, false},
 	} {
-		_, err := h.ChangeRepositoryData(ctx, testSubID, c.si, c.expected, c.data)
+		_, err := h.ChangeRepositoryData(ctx, testSubID, testMSISDN, c.si, c.expected, c.data)
 		var stale *RepositoryDataStaleError
 		if !errors.As(err, &stale) || (stale.Current != nil) != c.current ||
 			(c.current && stale.Current.SequenceNumber != 3) {
@@ -64,7 +64,7 @@ func TestChangeRepositoryData_Stale(t *testing.T) {
 	if store.rows[testSI].ServiceData != testServiceData {
 		t.Fatal("stale change stored")
 	}
-	if _, err := h.ChangeRepositoryData(ctx, testSubID, "GONE", -1, nil); !errors.Is(err, ErrRepositoryDataNotFound) {
+	if _, err := h.ChangeRepositoryData(ctx, testSubID, testMSISDN, "GONE", -1, nil); !errors.Is(err, ErrRepositoryDataNotFound) {
 		t.Fatalf("removing absent data: %v", err)
 	}
 }
@@ -74,16 +74,16 @@ func TestChangeRepositoryData_Invalid(t *testing.T) {
 	h := newShTestHandlers(newRepoStore())
 	big := "<a>" + strings.Repeat("x", models.MaxShServiceData) + "</a>"
 	for _, data := range []string{"", "text", "<a/><b/>", "<a>", "<p:a/>", "x<a/>", big} {
-		_, err := h.ChangeRepositoryData(context.Background(), testSubID, "NEW", -1, ptr(data))
+		_, err := h.ChangeRepositoryData(context.Background(), testSubID, testMSISDN, "NEW", -1, ptr(data))
 		var invalid *RepositoryDataInvalidError
 		if !errors.As(err, &invalid) {
 			t.Fatalf("%.20q: err %v", data, err)
 		}
 	}
-	if _, err := h.ChangeRepositoryData(context.Background(), testSubID, "", -1, ptr("<a/>")); err == nil {
+	if _, err := h.ChangeRepositoryData(context.Background(), testSubID, testMSISDN, "", -1, ptr("<a/>")); err == nil {
 		t.Fatal("empty Service-Indication accepted")
 	}
-	if _, err := h.ChangeRepositoryData(context.Background(), testSubID, "NEW", -1,
+	if _, err := h.ChangeRepositoryData(context.Background(), testSubID, testMSISDN, "NEW", -1,
 		ptr(`<p:a xmlns:p="urn:example"/>`)); err != nil {
 		t.Fatalf("namespaced element: %v", err)
 	}
@@ -95,7 +95,7 @@ func TestChangeRepositoryData_UpdateInProgress(t *testing.T) {
 	store := newRepoStore()
 	store.busy = true
 	h := newShTestHandlers(store)
-	if _, err := h.ChangeRepositoryData(context.Background(), testSubID, testSI, 3, ptr("<x/>")); !errors.Is(err, repository.ErrUpdateInProgress) {
+	if _, err := h.ChangeRepositoryData(context.Background(), testSubID, testMSISDN, testSI, 3, ptr("<x/>")); !errors.Is(err, repository.ErrUpdateInProgress) {
 		t.Fatalf("err %v", err)
 	}
 }
@@ -111,7 +111,7 @@ func TestChangeRepositoryData_Notifies(t *testing.T) {
 		requireResultCode(t, snr(t, h, withOriginHost(buildSNR(testTelPlus, SubsReqTypeSubscribe, testSI), host)), diam.Success)
 	}
 	ctx := context.Background()
-	if _, err := h.ChangeRepositoryData(ctx, testSubID, testSI, 3, ptr("<new/>")); err != nil {
+	if _, err := h.ChangeRepositoryData(ctx, testSubID, testMSISDN, testSI, 3, ptr("<new/>")); err != nil {
 		t.Fatal(err)
 	}
 	if len(*sent) != 2 {
@@ -123,7 +123,7 @@ func TestChangeRepositoryData_Notifies(t *testing.T) {
 	}
 
 	*sent = nil
-	if row, err := h.ChangeRepositoryData(ctx, testSubID, testSI, 4, nil); err != nil || row != nil {
+	if row, err := h.ChangeRepositoryData(ctx, testSubID, testMSISDN, testSI, 4, nil); err != nil || row != nil {
 		t.Fatalf("remove: %+v, %v", row, err)
 	}
 	want = `<RepositoryData><ServiceIndication>MMTEL-Services</ServiceIndication><SequenceNumber>5</SequenceNumber></RepositoryData>`

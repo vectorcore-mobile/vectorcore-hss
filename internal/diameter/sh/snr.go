@@ -20,6 +20,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/svinson1121/vectorcore-hss/internal/diameter/avputil"
+	"github.com/svinson1121/vectorcore-hss/internal/geored"
 	"github.com/svinson1121/vectorcore-hss/internal/models"
 	"github.com/svinson1121/vectorcore-hss/internal/repository"
 )
@@ -165,6 +166,10 @@ func (h *Handlers) snr(_ diam.Conn, msg *diam.Message) (*diam.Message, error) {
 		if err := h.repoData.DeleteShSubscription(ctx, sub.IMSSubscriberID, int(ref), serviceIndication, asHost, identity); err != nil {
 			return avputil.ConstructBaseFailureAnswer(msg, sid, h.originHost, h.originRealm, diam.UnableToComply), err
 		}
+		// SH-5: replicate (Q77).
+		h.pub.PublishShSubscription(geored.PayloadShSubscription{MSISDN: sub.MSISDN, DataReference: int(ref),
+			ServiceIndication: serviceIndication, OriginHost: normalizeRealm(asHost), UserIdentity: identity,
+			LastModified: h.now().UTC(), Deleted: true})
 		h.log.Info("sh: unsubscribed from repository data", zap.String("identity", identity),
 			zap.String("as", asHost), zap.String("service_indication", serviceIndication))
 	} else {
@@ -185,10 +190,16 @@ func (h *Handlers) snr(_ diam.Conn, msg *diam.Message) (*diam.Message, error) {
 			UserIdentity:      identity,
 			UserName:          userNameOf(msg),
 			ExpiryTime:        expiry,
+			LastModified:      h.now().UTC(),
 		}
 		if err := h.repoData.UpsertShSubscription(ctx, s); err != nil {
 			return avputil.ConstructBaseFailureAnswer(msg, sid, h.originHost, h.originRealm, diam.UnableToComply), err
 		}
+		// SH-5: replicate (Q77); the peer notifies this AS of changes made
+		// there (Q111).
+		h.pub.PublishShSubscription(geored.PayloadShSubscription{MSISDN: sub.MSISDN, DataReference: s.DataReference,
+			ServiceIndication: s.ServiceIndication, OriginHost: normalizeRealm(s.OriginHost), OriginRealm: s.OriginRealm,
+			UserIdentity: s.UserIdentity, UserName: s.UserName, ExpiryTime: s.ExpiryTime, LastModified: s.LastModified})
 		if expiry != nil {
 			ans.NewAVP(avpExpiryTime, avp.Vbit, Vendor3GPP, datatype.Time(*expiry))
 		}

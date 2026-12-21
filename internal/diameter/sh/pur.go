@@ -22,6 +22,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/svinson1121/vectorcore-hss/internal/diameter/avputil"
+	"github.com/svinson1121/vectorcore-hss/internal/geored"
 	"github.com/svinson1121/vectorcore-hss/internal/models"
 	"github.com/svinson1121/vectorcore-hss/internal/repository"
 )
@@ -138,9 +139,13 @@ func (h *Handlers) pur(_ diam.Conn, msg *diam.Message) (*diam.Message, error) {
 	// Steps 5 and 6 in the store (UpdateShRepositoryData: step 5,
 	// DIAMETER_PRIOR_UPDATE_IN_PROGRESS without waiting, D6).
 	var removed bool
+	at := h.now().UTC()
 	err = h.repoData.UpdateShRepositoryData(ctx, sub.IMSSubscriberID, up.ServiceIndication,
 		func(cur *models.ShRepositoryData) (repository.ShRepositoryDataDecision, error) {
 			d, err := repositoryUpdateDecision(cur, up)
+			if d.Store != nil {
+				d.Store.LastModified = at
+			}
 			removed = d.Remove
 			return d, err
 		})
@@ -173,6 +178,9 @@ func (h *Handlers) pur(_ diam.Conn, msg *diam.Message) (*diam.Message, error) {
 		serviceData = up.ServiceData
 	}
 	h.notifyRepositoryData(ctx, sub.IMSSubscriberID, up.ServiceIndication, up.SequenceNumber, serviceData, originHostOf(msg))
+	// SH-5: replicate the change; the peer sends no Sh-Notif for it (Q111).
+	h.pub.PublishShRepositoryData(geored.PayloadShRepositoryData{MSISDN: sub.MSISDN,
+		ServiceIndication: up.ServiceIndication, SequenceNumber: up.SequenceNumber, ServiceData: serviceData, LastModified: at})
 	// "Otherwise, the requested operation shall take place and the HSS shall
 	// return the Result-Code AVP set to DIAMETER_SUCCESS." No
 	// Repository-Data-ID: table 6.1.2.2 has it only for a failed update with

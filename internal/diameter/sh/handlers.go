@@ -9,6 +9,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/svinson1121/vectorcore-hss/internal/config"
+	"github.com/svinson1121/vectorcore-hss/internal/geored"
 	"github.com/svinson1121/vectorcore-hss/internal/models"
 	"github.com/svinson1121/vectorcore-hss/internal/repository"
 )
@@ -42,6 +43,15 @@ type Handlers struct {
 	sendPNR func(pnrRequest)
 	// now is time.Now except in tests.
 	now func() time.Time
+	// pub replicates repository data and subscriptions to the GeoRed peers
+	// (SH-5, Q77 / Q111); a no-op without GeoRed.
+	pub geored.TypedPublisher
+}
+
+// WithGeored attaches a GeoRed publisher to the Sh handlers.
+func (h *Handlers) WithGeored(pub geored.TypedPublisher) *Handlers {
+	h.pub = pub
+	return h
 }
 
 // RepositoryDataStore holds Sh repository data, implemented by the
@@ -81,6 +91,7 @@ func NewHandlers(cfg *config.Config, store repository.Repository, log *zap.Logge
 		authorizedRealms:     cfg.HSS.ShAuthorizedRealms,
 		repoData:             repoDataOf(store),
 		now:                  time.Now,
+		pub:                  geored.NoopTypedPublisher{},
 	}
 	h.sendPNR = h.sendPNRNow
 	return h

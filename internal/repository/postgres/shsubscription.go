@@ -10,12 +10,15 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"github.com/svinson1121/vectorcore-hss/internal/models"
+	"github.com/svinson1121/vectorcore-hss/internal/repository"
 )
 
 // NormalizeDiameterIdentity is the form an AS Origin-Host is stored and
@@ -31,7 +34,11 @@ func NormalizeDiameterIdentity(s string) string {
 // should replace the stored expiration time").
 func (s *Store) UpsertShSubscription(ctx context.Context, sub *models.ShSubscription) error {
 	sub.OriginHost = NormalizeDiameterIdentity(sub.OriginHost)
-	sub.LastModified = time.Now().UTC()
+	// The change time the caller gives (so GeoRed replicates the same
+	// value), else now.
+	if sub.LastModified.IsZero() {
+		sub.LastModified = time.Now().UTC()
+	}
 	return s.db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "ims_subscriber_id"}, {Name: "data_reference"}, {Name: "service_indication"}, {Name: "origin_host"}, {Name: "user_identity"}},
 		DoUpdates: clause.AssignmentColumns([]string{"origin_realm", "user_name", "expiry_time", "last_modified"}),
@@ -85,5 +92,29 @@ func (s *Store) DeleteShSubscriptionsByID(ctx context.Context, ids []int) error 
 func (s *Store) ListAllShSubscriptions(ctx context.Context) ([]models.ShSubscription, error) {
 	var out []models.ShSubscription
 	err := s.db.WithContext(ctx).Order("sh_subscription_id").Find(&out).Error
+	return out, err
+}
+
+// GetShSubscription returns one subscription by its key (repository.ErrNotFound
+// when there is none).
+func (s *Store) GetShSubscription(ctx context.Context, imsSubscriberID, dataReference int, serviceIndication, originHost, userIdentity string) (*models.ShSubscription, error) {
+	var out models.ShSubscription
+	err := s.db.WithContext(ctx).
+		Where("ims_subscriber_id = ? AND data_reference = ? AND service_indication = ? AND origin_host = ? AND user_identity = ?",
+			imsSubscriberID, dataReference, serviceIndication, NormalizeDiameterIdentity(originHost), userIdentity).
+		First(&out).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, repository.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ListAllShRepositoryData returns every repository data row (GeoRed snapshot).
+func (s *Store) ListAllShRepositoryData(ctx context.Context) ([]models.ShRepositoryData, error) {
+	var out []models.ShRepositoryData
+	err := s.db.WithContext(ctx).Order("sh_repository_data_id").Find(&out).Error
 	return out, err
 }

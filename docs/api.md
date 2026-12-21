@@ -1867,6 +1867,9 @@ Events cover:
 | `ims_pcscf` | IMS P-CSCF assignment after Cx |
 | `gx_session_add` | Gx session start (CCR-I) |
 | `gx_session_del` | Gx session end (CCR-T) |
+| `sh_repository_data` | Sh repository data stored, changed or removed (PUR, API/UI); a removal also deletes the subscriptions to it |
+| `sh_subscription` | Sh subscription made, renewed or removed (SNR) |
+| `sh_subscriptions_of_as_del` | Sh subscriptions of an AS removed after a PNA with DIAMETER_ERROR_USER_UNKNOWN |
 | `subscriber_put` | OAM subscriber create/update |
 | `subscriber_del` | OAM subscriber delete |
 | `auc_put` | OAM AUC create/update |
@@ -1877,6 +1880,11 @@ Events cover:
 | `ims_sub_del` | OAM IMS subscriber delete |
 | `eir_put` | OAM EIR entry create/update |
 | `eir_del` | OAM EIR entry delete |
+
+The Sh events are keyed by MSISDN; the newer change time wins, and the full
+snapshot carries the Sh data and subscriptions too. Only the node where an Sh
+change happens sends the Sh-Notif (PNR) to the subscribed application servers;
+a node that receives the change from a peer stores it and sends nothing.
 
 ### Configuration
 

@@ -35,7 +35,7 @@ import (
 type ShRepositoryChanger interface {
 	// ChangeRepositoryData stores serviceData (nil removes) made against
 	// Sequence Number expected (-1: not stored yet).
-	ChangeRepositoryData(ctx context.Context, imsSubscriberID int, serviceIndication string,
+	ChangeRepositoryData(ctx context.Context, imsSubscriberID int, msisdn, serviceIndication string,
 		expected int, serviceData *string) (*models.ShRepositoryData, error)
 	// NotifyRepositoryDataRemoved sends the removal Sh-Notif for data the
 	// HSS removes otherwise (subscriber deleted, restore) and deletes the
@@ -108,18 +108,19 @@ func registerRepositoryDataRoutes(s *Server, api huma.API) {
 		Tags:        []string{"IMS Subscriber"}}, s.deleteIMSSubscriberRepositoryData)
 }
 
-func (s *Server) imsSubscriberExists(ctx context.Context, id int) error {
-	if err := s.db.WithContext(ctx).First(&models.IMSSubscriber{}, id).Error; err != nil {
+func (s *Server) imsSubscriber(ctx context.Context, id int) (*models.IMSSubscriber, error) {
+	var sub models.IMSSubscriber
+	if err := s.db.WithContext(ctx).First(&sub, id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return huma.Error404NotFound("IMS subscriber not found")
+			return nil, huma.Error404NotFound("IMS subscriber not found")
 		}
-		return huma.Error500InternalServerError("db error", err)
+		return nil, huma.Error500InternalServerError("db error", err)
 	}
-	return nil
+	return &sub, nil
 }
 
 func (s *Server) listIMSSubscriberRepositoryData(ctx context.Context, in *IMSSubscriberIDInput) (*RepositoryDataListOutput, error) {
-	if err := s.imsSubscriberExists(ctx, in.ID); err != nil {
+	if _, err := s.imsSubscriber(ctx, in.ID); err != nil {
 		return nil, err
 	}
 	rows := []models.ShRepositoryData{}
@@ -153,10 +154,11 @@ func (s *Server) changeRepositoryData(ctx context.Context, id int, si string, ex
 	if s.shRepo == nil {
 		return nil, huma.Error503ServiceUnavailable("Sh is not running")
 	}
-	if err := s.imsSubscriberExists(ctx, id); err != nil {
+	sub, err := s.imsSubscriber(ctx, id)
+	if err != nil {
 		return nil, err
 	}
-	row, err := s.shRepo.ChangeRepositoryData(ctx, id, si, expected, data)
+	row, err := s.shRepo.ChangeRepositoryData(ctx, id, sub.MSISDN, si, expected, data)
 	var stale *ShRepositoryDataStaleError
 	var invalid *ShRepositoryDataInvalidError
 	switch {

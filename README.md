@@ -193,7 +193,9 @@ replicates changes to its peers over HTTP/2 using batched event streams.
 Two replication tracks are supported:
 
 - **OAM sync** - subscriber, AUC, APN, IMS subscriber, and EIR record changes
-- **State sync** - SQN increments, serving MME/SGSN assignments, Gx sessions
+- **State sync** - SQN increments, serving MME/SGSN assignments, Gx sessions,
+  Sh repository data and Sh subscriptions (the node where an Sh change happens
+  sends the Sh-Notif; a replicated change sends none)
 
 Events are batched by count (default 500) or age (default 10 ms) and delivered
 to each peer with bearer token authentication. Nodes are symmetric - any node
