@@ -15,7 +15,10 @@ Modifications in this fork (itskimffs, 2026-11); each modified file carries a no
   changes (PNR) to the subscribed Application Servers, from PUR and from the
   API (internal/diameter/sh, internal/diameter/server.go, internal/api,
   cmd/hss/main.go)
+- API and web UI: view, change, add and delete Sh repository data, kept with
+  the IMS subscriber on delete, backup and restore (internal/api, web/src)
 
-Here the AS permission list is hss.ShAuthorizedRealms instead, and the
-subscriptions are kept in the database (table sh_subscription); the files of
+Here the AS permission list is hss.ShAuthorizedRealms instead, the
+subscriptions are kept in the database (table sh_subscription), and a change
+in the API gets its sequence number from the HSS; the files of
 this repository that contain code from the fork say so at the top.

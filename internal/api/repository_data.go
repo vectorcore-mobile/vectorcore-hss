@@ -1,0 +1,175 @@
+// Contains code added by itskimffs (2026-11) in itskimffs/vectorcore-hss,
+// see NOTICE: Sh repository data in the API and web UI.
+// This file is part of vectorcore-hss, licensed under the Apache License,
+// Version 2.0 (see LICENSE).
+
+package api
+
+// Sh repository data (TS 29.328 §7.6.1) in the API: list, set and remove the
+// transparent data Application Servers keep in the HSS. TS 29.364 §5: service
+// data may be "configured by the service provider e.g. from its OSS, either
+// directly into the HSS or via an AS"; §8.1: "HSS and AS shall use Sequence
+// Number information to ensure data synchronization". A change here behaves
+// as an Sh-Update from another entity (operator, Q116 a): the HSS assigns the
+// Sequence Number (0 on create, the next one on change or removal) and sends
+// the Sh-Notif to the subscribed ASs. The request names the Sequence Number
+// it was made against; 409 when the data changed since (Q116 a), or while an
+// Sh-Update is in progress (Q117 a), with different messages.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+
+	"github.com/danielgtaylor/huma/v2"
+	"gorm.io/gorm"
+
+	"github.com/svinson1121/vectorcore-hss/internal/models"
+)
+
+// ShRepositoryChanger changes repository data through the Sh application,
+// which assigns the Sequence Number, takes the same lock as an Sh-Update and
+// sends the Sh-Notif (diameter/sh Handlers.ChangeRepositoryData, behind an
+// adapter that maps its errors to the Err... below).
+type ShRepositoryChanger interface {
+	// ChangeRepositoryData stores serviceData (nil removes) made against
+	// Sequence Number expected (-1: not stored yet).
+	ChangeRepositoryData(ctx context.Context, imsSubscriberID int, serviceIndication string,
+		expected int, serviceData *string) (*models.ShRepositoryData, error)
+}
+
+// Errors an ShRepositoryChanger returns.
+var (
+	// ErrShUpdateInProgress: an Sh-Update holds the data (Sh 4101).
+	ErrShUpdateInProgress = errors.New("update in progress")
+	// ErrShRepositoryDataNotFound: removal of data that is not stored.
+	ErrShRepositoryDataNotFound = errors.New("no repository data for this Service-Indication")
+)
+
+// ShRepositoryDataStaleError: the data is no longer the one the change was
+// made against; Current is what is stored now (nil: nothing).
+type ShRepositoryDataStaleError struct{ Current *models.ShRepositoryData }
+
+func (e *ShRepositoryDataStaleError) Error() string { return "repository data changed" }
+
+// ShRepositoryDataInvalidError: refused content, as a PUR would be.
+type ShRepositoryDataInvalidError struct{ Reason string }
+
+func (e *ShRepositoryDataInvalidError) Error() string { return e.Reason }
+
+// The two 409 details start differently so a client can tell them apart
+// (operator, Q117 a).
+const (
+	conflictStalePrefix      = "changed since read, reload"
+	conflictInProgressDetail = "update in progress, retry"
+)
+
+type RepositoryDataListOutput struct{ Body []models.ShRepositoryData }
+
+type RepositoryDataPutBody struct {
+	ServiceIndication string `json:"service_indication" minLength:"1" doc:"The Service-Indication, such as MMTEL-Services (TS 29.364 §7.2.0)"`
+	ServiceData       string `json:"service_data" minLength:"1" doc:"The content of the ServiceData element: one well-formed XML element, namespace prefixes declared inside it, no XML declaration; at most 64 KiB"`
+	// ExpectedSequenceNumber is the Sequence Number the change was made
+	// against; absent or -1: the data must not be stored yet.
+	ExpectedSequenceNumber *int `json:"expected_sequence_number,omitempty" minimum:"-1" maximum:"65535" doc:"The sequence number read before the change; absent or -1 when creating. 409 when the stored data has changed since."`
+}
+
+type RepositoryDataPutInput struct {
+	ID   int `path:"id"`
+	Body RepositoryDataPutBody
+}
+
+type RepositoryDataPutOutput struct{ Body *models.ShRepositoryData }
+
+type RepositoryDataDeleteInput struct {
+	ID                     int    `path:"id"`
+	ServiceIndication      string `query:"service_indication" required:"true" minLength:"1" doc:"The Service-Indication to remove"`
+	ExpectedSequenceNumber int    `query:"expected_sequence_number" required:"true" minimum:"0" maximum:"65535" doc:"The sequence number read before the removal; 409 when the stored data has changed since"`
+}
+
+func registerRepositoryDataRoutes(s *Server, api huma.API) {
+	huma.Register(api, huma.Operation{OperationID: "list-ims-subscriber-repository-data", Method: http.MethodGet,
+		Path: "/ims_subscriber/{id}/repository_data", Summary: "List Sh repository data of an IMS Subscriber",
+		Description: "The transparent data Application Servers keep in the HSS over Sh (TS 29.328 §7.6.1), one entry per Service-Indication.",
+		Tags:        []string{"IMS Subscriber"}}, s.listIMSSubscriberRepositoryData)
+	huma.Register(api, huma.Operation{OperationID: "put-ims-subscriber-repository-data", Method: http.MethodPut,
+		Path: "/ims_subscriber/{id}/repository_data", Summary: "Create or change Sh repository data of an IMS Subscriber",
+		Description: "Creates the data for a Service-Indication (sequence number 0) or changes it (the next sequence number), as an Sh-Update from another entity would (TS 29.364 §5, §8.1). " +
+			"Subscribed Application Servers get an Sh-Notif. 409 when the data changed since it was read (\"" + conflictStalePrefix + "\") or while an Sh-Update is in progress (\"" + conflictInProgressDetail + "\").",
+		Tags: []string{"IMS Subscriber"}}, s.putIMSSubscriberRepositoryData)
+	huma.Register(api, huma.Operation{OperationID: "delete-ims-subscriber-repository-data", Method: http.MethodDelete,
+		Path: "/ims_subscriber/{id}/repository_data", Summary: "Remove Sh repository data of an IMS Subscriber",
+		Description: "Removes the data for a Service-Indication. Subscribed Application Servers get an Sh-Notif without ServiceData, then their subscriptions to it are deleted (TS 29.328 §6.1.2.1 step 6). 409 as for PUT.",
+		Tags:        []string{"IMS Subscriber"}}, s.deleteIMSSubscriberRepositoryData)
+}
+
+func (s *Server) imsSubscriberExists(ctx context.Context, id int) error {
+	if err := s.db.WithContext(ctx).First(&models.IMSSubscriber{}, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return huma.Error404NotFound("IMS subscriber not found")
+		}
+		return huma.Error500InternalServerError("db error", err)
+	}
+	return nil
+}
+
+func (s *Server) listIMSSubscriberRepositoryData(ctx context.Context, in *IMSSubscriberIDInput) (*RepositoryDataListOutput, error) {
+	if err := s.imsSubscriberExists(ctx, in.ID); err != nil {
+		return nil, err
+	}
+	rows := []models.ShRepositoryData{}
+	if err := s.db.WithContext(ctx).Where("ims_subscriber_id = ?", in.ID).Order("service_indication").Find(&rows).Error; err != nil {
+		return nil, huma.Error500InternalServerError("db error", err)
+	}
+	return &RepositoryDataListOutput{Body: rows}, nil
+}
+
+func (s *Server) putIMSSubscriberRepositoryData(ctx context.Context, in *RepositoryDataPutInput) (*RepositoryDataPutOutput, error) {
+	expected := -1
+	if in.Body.ExpectedSequenceNumber != nil {
+		expected = *in.Body.ExpectedSequenceNumber
+	}
+	data := in.Body.ServiceData
+	row, err := s.changeRepositoryData(ctx, in.ID, in.Body.ServiceIndication, expected, &data)
+	if err != nil {
+		return nil, err
+	}
+	return &RepositoryDataPutOutput{Body: row}, nil
+}
+
+func (s *Server) deleteIMSSubscriberRepositoryData(ctx context.Context, in *RepositoryDataDeleteInput) (*struct{}, error) {
+	if _, err := s.changeRepositoryData(ctx, in.ID, in.ServiceIndication, in.ExpectedSequenceNumber, nil); err != nil {
+		return nil, err
+	}
+	return nil, nil
+}
+
+func (s *Server) changeRepositoryData(ctx context.Context, id int, si string, expected int, data *string) (*models.ShRepositoryData, error) {
+	if s.shRepo == nil {
+		return nil, huma.Error503ServiceUnavailable("Sh is not running")
+	}
+	if err := s.imsSubscriberExists(ctx, id); err != nil {
+		return nil, err
+	}
+	row, err := s.shRepo.ChangeRepositoryData(ctx, id, si, expected, data)
+	var stale *ShRepositoryDataStaleError
+	var invalid *ShRepositoryDataInvalidError
+	switch {
+	case err == nil:
+		return row, nil
+	case errors.As(err, &stale):
+		if stale.Current == nil {
+			return nil, huma.Error409Conflict(conflictStalePrefix + ": the repository data is not stored (any more)")
+		}
+		return nil, huma.Error409Conflict(fmt.Sprintf("%s: the sequence number is now %d", conflictStalePrefix, stale.Current.SequenceNumber))
+	case errors.Is(err, ErrShUpdateInProgress):
+		return nil, huma.Error409Conflict(conflictInProgressDetail)
+	case errors.Is(err, ErrShRepositoryDataNotFound):
+		return nil, huma.Error404NotFound(err.Error())
+	case errors.As(err, &invalid):
+		return nil, huma.Error422UnprocessableEntity(invalid.Reason)
+	default:
+		return nil, huma.Error500InternalServerError("db error", err)
+	}
+}

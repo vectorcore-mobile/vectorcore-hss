@@ -102,6 +102,13 @@ bridges that default to Data-Reference 0 (vectorcore-ari-sh-bridge
 Data-Reference they need, for example 10 (IMS Public Identity) or 11 (IMS User
 State).
 
+The IMS Subscribers page (button "Sh repository data") and the API
+(`/api/v1/ims_subscriber/{id}/repository_data`, see api.md) show, change, add
+and remove repository data. Such a change behaves as an Sh-Update from another
+entity (TS 29.364 §5, §8.1): the HSS gives it the next sequence number and sends
+an Sh-Notif to the subscribed Application Servers. The OAM backup includes
+repository data; subscriptions are not backed up.
+
 Sh features (TS 29.329 table 7.1.1): none is supported yet. A request that
 requires one with the M bit (for example Notif-Eff) gets
 `DIAMETER_ERROR_FEATURE_UNSUPPORTED` (5011) with Supported-Features

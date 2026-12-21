@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react'
-import { Plus, Pencil, Trash2, Search, RefreshCw, Phone, ChevronUp, ChevronDown, ChevronsUpDown } from 'lucide-react'
+// Contains code added by itskimffs (2026-11) in itskimffs/vectorcore-hss, see NOTICE: Sh repository data in the web UI.
+import React, { useState, useEffect, lazy, Suspense } from 'react'
+import { Plus, Pencil, Trash2, Search, RefreshCw, Phone, ChevronUp, ChevronDown, ChevronsUpDown, Database } from 'lucide-react'
 import { useSort } from '../hooks/useSort.js'
 import { useInfiniteScroll } from '../hooks/useInfiniteScroll.js'
 import Spinner from '../components/Spinner.jsx'
@@ -11,9 +12,12 @@ import { useDirtyState } from '../hooks/useDirtyState.js'
 import { useConfirmClose } from '../hooks/useConfirmClose.js'
 import {
   getIMSSubscribers, createIMSSubscriber, updateIMSSubscriber, deleteIMSSubscriber,
-  getSubscribers, getIFCProfiles,
+  getSubscribers, getIFCProfiles, getIMSSubscriberRepositoryData,
+  putIMSSubscriberRepositoryData, deleteIMSSubscriberRepositoryData,
 } from '../api/client.js'
 import IFCProfiles from './IFCProfiles.jsx'
+
+const IFCCodeEditor = lazy(() => import('../components/IFCCodeEditor.jsx'))
 
 const TAB_STYLE = (active) => ({
   padding: '6px 16px',
@@ -37,6 +41,223 @@ const SECTION_STYLE = {
   marginTop: 16,
   borderBottom: '1px solid var(--border-subtle)',
   paddingBottom: 4,
+}
+
+// Sh repository data (TS 29.328 §7.6.1). Based on itskimffs/vectorcore-hss
+// commits 85556df and 4b7b608. A change here behaves as an Sh-Update from
+// another entity (TS 29.364 §5, §8.1): the HSS assigns the sequence number
+// and sends the Sh-Notif to the subscribed Application Servers.
+
+// prettyXML indents an XML fragment for reading only; the editor works on the
+// stored text as it is. It returns the text as it is when it does not parse.
+function prettyXML(src) {
+  try {
+    const doc = new DOMParser().parseFromString(`<root>${src}</root>`, 'application/xml')
+    if (doc.getElementsByTagName('parsererror').length) return src
+    const lines = []
+    const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    const walk = (node, depth) => {
+      const pad = '  '.repeat(depth)
+      if (node.nodeType === Node.TEXT_NODE || node.nodeType === Node.CDATA_SECTION_NODE) {
+        const t = node.nodeValue.trim()
+        if (t) lines.push(pad + esc(t))
+        return
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) return
+      const attrs = Array.from(node.attributes).map(a => ` ${a.name}="${esc(a.value).replace(/"/g, '&quot;')}"`).join('')
+      const kids = Array.from(node.childNodes).filter(n => n.nodeType === Node.ELEMENT_NODE || (n.nodeValue || '').trim())
+      if (kids.length === 0) {
+        lines.push(`${pad}<${node.nodeName}${attrs}/>`)
+      } else if (kids.length === 1 && kids[0].nodeType !== Node.ELEMENT_NODE) {
+        lines.push(`${pad}<${node.nodeName}${attrs}>${esc(kids[0].nodeValue.trim())}</${node.nodeName}>`)
+      } else {
+        lines.push(`${pad}<${node.nodeName}${attrs}>`)
+        kids.forEach(k => walk(k, depth + 1))
+        lines.push(`${pad}</${node.nodeName}>`)
+      }
+    }
+    Array.from(doc.documentElement.childNodes).forEach(n => walk(n, 0))
+    return lines.join('\n')
+  } catch {
+    return src
+  }
+}
+
+const MAX_SEQUENCE = 65535
+// TS 29.328 §6.1.2.1 step 6: after n comes (n modulo 65535) + 1.
+const nextSequence = n => (n % MAX_SEQUENCE) + 1
+const MAX_SERVICE_DATA = 64 * 1024
+
+// The 409 details of the API (Q117): data changed since it was read, or an
+// Sh-Update in progress.
+const isStale = err => (err.message || '').startsWith('changed since read, reload')
+const isBusy = err => (err.message || '').startsWith('update in progress, retry')
+
+// validateServiceData mirrors the HSS check (as for an Sh-Update): one
+// well-formed element, namespace prefixes declared inside it, at most 64 KiB.
+function validateServiceData(value) {
+  if (!value.trim()) return { valid: false, message: 'Service data is required.' }
+  if (value.trim().startsWith('<?xml')) return { valid: false, message: 'Leave out the XML declaration.' }
+  if (new TextEncoder().encode(value).length > MAX_SERVICE_DATA) return { valid: false, message: 'Larger than 64 KiB.' }
+  try {
+    const doc = new DOMParser().parseFromString(`<ServiceData>${value}</ServiceData>`, 'application/xml')
+    const err = doc.querySelector('parsererror')
+    if (err) return { valid: false, message: (err.textContent || '').replace(/\s+/g, ' ').trim() || 'The XML is not well-formed.' }
+    const nodes = Array.from(doc.documentElement.childNodes)
+    const elements = nodes.filter(n => n.nodeType === Node.ELEMENT_NODE)
+    const text = nodes.some(n => (n.nodeType === Node.TEXT_NODE || n.nodeType === Node.CDATA_SECTION_NODE) && n.nodeValue.trim())
+    if (elements.length !== 1 || text) return { valid: false, message: 'Service data must be exactly one XML element.' }
+    return { valid: true, message: '' }
+  } catch {
+    return { valid: false, message: 'Unable to check the XML in this browser.' }
+  }
+}
+
+// RepositoryDataEditor changes or adds one Service-Indication. It sends the
+// sequence number it read; a change made since is refused (409), not
+// overwritten.
+function RepositoryDataEditor({ row, entry, existing, onDone, onCancel }) {
+  const toast = useToast()
+  const isNew = !entry
+  const [si, setSi] = useState(isNew ? (existing.includes('MMTEL-Services') ? '' : 'MMTEL-Services') : entry.service_indication)
+  const [data, setData] = useState(isNew ? '' : entry.service_data)
+  const [saving, setSaving] = useState(false)
+  const validation = validateServiceData(data)
+
+  async function save() {
+    if (!si) { toast.error('Validation', 'Service-Indication is required'); return }
+    if (isNew && existing.includes(si)) { toast.error('Validation', `${si} already exists — edit it instead`); return }
+    if (!validation.valid) { toast.error('Validation', validation.message); return }
+    setSaving(true)
+    try {
+      const saved = await putIMSSubscriberRepositoryData(row.ims_subscriber_id, {
+        service_indication: si,
+        service_data: data,
+        expected_sequence_number: isNew ? -1 : entry.sequence_number,
+      })
+      toast.success('Saved', `${si} saved with sequence number ${saved?.sequence_number ?? (isNew ? 0 : nextSequence(entry.sequence_number))}`)
+      onDone()
+    } catch (err) {
+      if (isBusy(err)) {
+        toast.error('Not saved', 'An Application Server is updating this data. Try again.')
+      } else if (isStale(err)) {
+        toast.error('Not saved', `${err.message}. The data has been reloaded.`)
+        onDone()
+      } else {
+        toast.error('Save failed', err.message)
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div style={{ marginBottom: 16 }}>
+      <div style={SECTION_STYLE}>{isNew ? 'Add Service-Indication' : `Edit ${entry.service_indication}`}</div>
+      <div className="form-group">
+        <label className="form-label">Service-Indication</label>
+        <input className="input mono" value={si} onChange={e => setSi(e.target.value)} readOnly={!isNew} placeholder="MMTEL-Services" />
+      </div>
+      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 8 }}>
+        {isNew
+          ? 'Stored with sequence number 0.'
+          : `Now ${entry.sequence_number}; saved as ${nextSequence(entry.sequence_number)}. Subscribed Application Servers are notified; another AS gets out of sync (5105) on its next update and reads the data again.`}
+      </div>
+      <Suspense fallback={<div className="loading-center"><Spinner /></div>}>
+        <IFCCodeEditor value={data} onChange={setData} validation={validation} rows={14} />
+      </Suspense>
+      <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 8 }}>
+        <button type="button" className="btn btn-ghost" onClick={onCancel} disabled={saving}>Cancel</button>
+        <button type="button" className="btn btn-primary" onClick={save} disabled={saving}>
+          {saving ? <Spinner size="sm" /> : null} Save
+        </button>
+      </div>
+    </div>
+  )
+}
+
+// RepositoryDataModal shows the Sh repository data of an IMS subscriber and
+// lets an operator change, add or remove it.
+function RepositoryDataModal({ row, onClose }) {
+  const toast = useToast()
+  const [entries, setEntries] = useState(null)
+  const [error, setError] = useState(null)
+  const [editing, setEditing] = useState(null) // null, 'new' or a Service-Indication
+  const [deleting, setDeleting] = useState(null)
+
+  function load() {
+    setError(null)
+    getIMSSubscriberRepositoryData(row.ims_subscriber_id)
+      .then(d => setEntries(Array.isArray(d) ? d : []))
+      .catch(err => setError(err.message || 'Failed to load'))
+  }
+  useEffect(load, [row.ims_subscriber_id])
+
+  async function remove(e) {
+    try {
+      await deleteIMSSubscriberRepositoryData(row.ims_subscriber_id, e.service_indication, e.sequence_number)
+      toast.success('Deleted', `${e.service_indication} deleted`)
+    } catch (err) {
+      toast.error('Delete failed', isBusy(err) ? 'An Application Server is updating this data. Try again.' : err.message)
+    }
+    setDeleting(null)
+    load()
+  }
+
+  const done = () => { setEditing(null); load() }
+  const existing = (entries || []).map(e => e.service_indication)
+
+  return (
+    <Modal title={`Sh Repository Data — ${row.msisdn}`} onClose={onClose} size="lg">
+      <div className="modal-body">
+        <div style={{ color: 'var(--text-muted)', fontSize: '0.8rem', marginBottom: 12 }}>
+          Transparent data that Application Servers keep in the HSS over Sh (TS 29.328), one entry per Service-Indication.
+          A change here gets the next sequence number and is sent to the subscribed Application Servers.
+        </div>
+        {error && <div className="error-state">{error}</div>}
+        {!error && entries === null && <div className="loading-center"><Spinner /> <span>Loading...</span></div>}
+        {!error && entries !== null && entries.length === 0 && editing !== 'new' && (
+          <div className="empty-state">No repository data stored for this subscriber.</div>
+        )}
+        {!error && entries !== null && entries.map(e => (
+          editing === e.service_indication ? (
+            <RepositoryDataEditor key={e.sh_repository_data_id} row={row} entry={e} existing={existing} onDone={done} onCancel={() => setEditing(null)} />
+          ) : (
+            <div key={e.sh_repository_data_id} style={{ marginBottom: 16 }}>
+              <div style={{ ...SECTION_STYLE, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <span>{e.service_indication}</span>
+                <span style={{ display: 'flex', gap: 4, textTransform: 'none', letterSpacing: 0 }}>
+                  {deleting === e.service_indication ? (<>
+                    <button type="button" className="btn btn-danger" style={{ padding: '2px 10px' }} onClick={() => remove(e)}>Delete {e.service_indication}</button>
+                    <button type="button" className="btn btn-ghost" style={{ padding: '2px 10px' }} onClick={() => setDeleting(null)}>Cancel</button>
+                  </>) : (<>
+                    <button type="button" className="btn-icon" title="Edit" disabled={editing !== null} onClick={() => setEditing(e.service_indication)}><Pencil size={13} /></button>
+                    <button type="button" className="btn-icon danger" title="Delete" disabled={editing !== null} onClick={() => setDeleting(e.service_indication)}><Trash2 size={13} /></button>
+                  </>)}
+                </span>
+              </div>
+              <div style={{ display: 'flex', gap: 24, fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: 8 }}>
+                <span>Sequence number <span className="mono" style={{ color: 'var(--text)' }}>{e.sequence_number}</span></span>
+                <span>Last modified <span style={{ color: 'var(--text)' }}>{e.last_modified ? new Date(e.last_modified).toLocaleString() : '—'}</span></span>
+              </div>
+              <pre className="mono" style={{
+                margin: 0, padding: 10, maxHeight: 360, overflow: 'auto', fontSize: '0.75rem', lineHeight: 1.5,
+                background: 'var(--bg-input)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)',
+                whiteSpace: 'pre', color: 'var(--text)',
+              }}>{prettyXML(e.service_data)}</pre>
+            </div>
+          )
+        ))}
+        {editing === 'new' && <RepositoryDataEditor row={row} existing={existing} onDone={done} onCancel={() => setEditing(null)} />}
+      </div>
+      <div className="modal-footer">
+        <button type="button" className="btn btn-ghost" onClick={() => setEditing('new')} disabled={editing !== null || entries === null}>
+          <Plus size={14} /> Add Service-Indication
+        </button>
+        <button type="button" className="btn btn-ghost" onClick={onClose}>Close</button>
+      </div>
+    </Modal>
+  )
 }
 
 function IMSModal({ row, onClose, onSaved, subscriberList, ifcProfiles }) {
@@ -198,6 +419,7 @@ export default function IMSSubscribers() {
   const [modal, setModal] = useState(null)
   const [delConfirm, setDelConfirm] = useState(null)
   const [deleting, setDeleting] = useState(null)
+  const [repoView, setRepoView] = useState(null)
   const [subscriberList, setSubscriberList] = useState([])
   const [ifcProfiles, setIfcProfiles] = useState([])
 
@@ -314,6 +536,7 @@ export default function IMSSubscribers() {
                     </td>
                     <td>
                       <div style={{ display: 'flex', gap: 4 }}>
+                        <button className="btn-icon" title="Sh repository data" onClick={() => setRepoView(row)}><Database size={13} /></button>
                         <button className="btn-icon" title="Edit" onClick={() => setModal({ row })}><Pencil size={13} /></button>
                         <button className="btn-icon danger" title="Delete" onClick={() => setDelConfirm(row)}><Trash2 size={13} /></button>
                       </div>
@@ -330,10 +553,12 @@ export default function IMSSubscribers() {
         {modal === 'add' && <IMSModal onClose={() => setModal(null)} onSaved={refresh} subscriberList={subscriberList} ifcProfiles={ifcProfiles} />}
         {modal && modal.row && <IMSModal row={modal.row} onClose={() => setModal(null)} onSaved={refresh} subscriberList={subscriberList} ifcProfiles={ifcProfiles} />}
 
+        {repoView && <RepositoryDataModal row={repoView} onClose={() => setRepoView(null)} />}
+
         {delConfirm && (
           <Modal title="Delete IMS Subscriber" onClose={() => setDelConfirm(null)}>
             <div className="modal-body">
-              <p>Delete IMS subscriber <strong>{delConfirm.msisdn}</strong>? This cannot be undone.</p>
+              <p>Delete IMS subscriber <strong>{delConfirm.msisdn}</strong> and its Sh repository data? This cannot be undone.</p>
             </div>
             <div className="modal-footer">
               <button className="btn btn-ghost" onClick={() => setDelConfirm(null)}>Cancel</button>

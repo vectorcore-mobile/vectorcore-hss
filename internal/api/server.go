@@ -108,17 +108,18 @@ type Server struct {
 	db           *gorm.DB
 	log          *zap.Logger
 	cfg          config.APIConfig
-	clr          CLRSender         // nil when CLR is not wired (e.g. Diameter disabled)
-	idr          IDRSender         // nil when S6a subscriber-data push is not wired
-	ppr          PPRSender         // nil when SWx profile push is not wired
-	cx           CxNotifier        // nil when Cx is not wired
-	cache        CacheInvalidator  // nil when Diameter store is not wired
-	tac          *taccache.Cache   // nil when TAC DB is disabled in config
-	geored       GeoredManager     // nil when GeoRed is disabled
-	peers        PeerLister        // nil when Diameter is not wired
-	gsupPeers    ServicePeerLister // nil when GSUP is not wired
-	sbiPeers     ServicePeerLister // nil when SBI is not wired
-	authFailures AuthFailureLister // nil when Diameter is not wired
+	clr          CLRSender           // nil when CLR is not wired (e.g. Diameter disabled)
+	idr          IDRSender           // nil when S6a subscriber-data push is not wired
+	ppr          PPRSender           // nil when SWx profile push is not wired
+	cx           CxNotifier          // nil when Cx is not wired
+	cache        CacheInvalidator    // nil when Diameter store is not wired
+	tac          *taccache.Cache     // nil when TAC DB is disabled in config
+	geored       GeoredManager       // nil when GeoRed is disabled
+	peers        PeerLister          // nil when Diameter is not wired
+	gsupPeers    ServicePeerLister   // nil when GSUP is not wired
+	sbiPeers     ServicePeerLister   // nil when SBI is not wired
+	authFailures AuthFailureLister   // nil when Diameter is not wired
+	shRepo       ShRepositoryChanger // nil when Sh is not wired
 }
 
 // WithTAC attaches the TAC cache so API writes keep the cache in sync.
@@ -153,6 +154,13 @@ func (s *Server) WithSBIPeers(p ServicePeerLister) *Server {
 // WithAuthFailures attaches an auth failure lister so the API can expose recent S6a failures.
 func (s *Server) WithAuthFailures(a AuthFailureLister) *Server {
 	s.authFailures = a
+	return s
+}
+
+// WithShRepository attaches the Sh application for changes of repository
+// data (assigned Sequence Number, Sh-Notif).
+func (s *Server) WithShRepository(r ShRepositoryChanger) *Server {
+	s.shRepo = r
 	return s
 }
 
@@ -238,6 +246,7 @@ func (s *Server) registerRoutes(api huma.API) {
 	registerAlgorithmProfileRoutes(s, api)
 	registerSubscriberRoutes(s, api)
 	registerIMSSubscriberRoutes(s, api)
+	registerRepositoryDataRoutes(s, api)
 	registerIFCProfileRoutes(s, api)
 	registerEIRRoutes(s, api)
 	registerEIRHistoryRoutes(s, api)

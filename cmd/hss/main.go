@@ -24,6 +24,7 @@ import (
 	"github.com/svinson1121/vectorcore-hss/internal/config"
 	"github.com/svinson1121/vectorcore-hss/internal/diameter"
 	"github.com/svinson1121/vectorcore-hss/internal/diameter/cx"
+	"github.com/svinson1121/vectorcore-hss/internal/diameter/sh"
 	"github.com/svinson1121/vectorcore-hss/internal/fivegc"
 	"github.com/svinson1121/vectorcore-hss/internal/geored"
 	"github.com/svinson1121/vectorcore-hss/internal/gsup"
@@ -45,6 +46,29 @@ type servicePeerListAdapter struct{ pt *peertracker.Tracker }
 type multiServicePeerListAdapter struct{ trackers []*peertracker.Tracker }
 
 // cxNotifierAdapter adapts cx.Handlers to the api.CxNotifier interface.
+// shRepositoryAdapter lets the API change Sh repository data through the Sh
+// handlers, with their errors mapped to the API's.
+type shRepositoryAdapter struct{ h *sh.Handlers }
+
+func (a shRepositoryAdapter) ChangeRepositoryData(ctx context.Context, id int, si string, expected int, data *string) (*models.ShRepositoryData, error) {
+	row, err := a.h.ChangeRepositoryData(ctx, id, si, expected, data)
+	var stale *sh.RepositoryDataStaleError
+	var invalid *sh.RepositoryDataInvalidError
+	switch {
+	case err == nil:
+		return row, nil
+	case errors.As(err, &stale):
+		return nil, &api.ShRepositoryDataStaleError{Current: stale.Current}
+	case errors.As(err, &invalid):
+		return nil, &api.ShRepositoryDataInvalidError{Reason: invalid.Reason}
+	case errors.Is(err, repository.ErrUpdateInProgress):
+		return nil, api.ErrShUpdateInProgress
+	case errors.Is(err, sh.ErrRepositoryDataNotFound):
+		return nil, api.ErrShRepositoryDataNotFound
+	}
+	return nil, err
+}
+
 type cxNotifierAdapter struct{ h *cx.Handlers }
 
 func (a cxNotifierAdapter) IMSSubscriberDeleted(sub models.IMSSubscriber) { a.h.SubscriberDeleted(sub) }
@@ -320,7 +344,7 @@ func main() {
 	}
 
 	if cfg.API.Enabled {
-		apiSrv := api.New(db, cfg.API, log).WithCLR(srv).WithIDR(srv).WithPPR(srv).WithCx(cxNotifierAdapter{srv.CxHandlers()}).WithCache(store).WithPeers(&peerListAdapter{srv.Peers()}).WithAuthFailures(&authFailureAdapter{srv})
+		apiSrv := api.New(db, cfg.API, log).WithCLR(srv).WithIDR(srv).WithPPR(srv).WithCx(cxNotifierAdapter{srv.CxHandlers()}).WithShRepository(shRepositoryAdapter{srv.ShHandlers()}).WithCache(store).WithPeers(&peerListAdapter{srv.Peers()}).WithAuthFailures(&authFailureAdapter{srv})
 		if gsupSrv != nil {
 			apiSrv.WithGSUPPeers(&servicePeerListAdapter{gsupSrv.Peers()})
 		}

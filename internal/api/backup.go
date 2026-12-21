@@ -1,3 +1,8 @@
+// Contains code added by itskimffs (2026-11) in itskimffs/vectorcore-hss,
+// see NOTICE: Sh repository data in the API and web UI.
+// This file is part of vectorcore-hss, licensed under the Apache License,
+// Version 2.0 (see LICENSE).
+
 package api
 
 import (
@@ -34,6 +39,10 @@ type BackupDocument struct {
 	SubscriberRouting    []models.SubscriberRouting   `json:"subscriber_routing"`
 	SubscriberAttributes []models.SubscriberAttribute `json:"subscriber_attributes"`
 	IMSSubscribers       []models.IMSSubscriber       `json:"ims_subscribers"`
+	// Sh repository data (TS 29.328 §7.6.1) is provisioning data the ASs keep
+	// in the HSS; the Sh subscriptions (sh_subscription) are runtime state
+	// and are not backed up (operator, Q112).
+	ShRepositoryData []models.ShRepositoryData `json:"sh_repository_data"`
 }
 
 // BackupResponse wraps BackupDocument with a Content-Disposition download header.
@@ -134,6 +143,7 @@ func buildBackup(db *gorm.DB) (*BackupDocument, error) {
 		{"subscriber_routing", &doc.SubscriberRouting},
 		{"subscriber_attributes", &doc.SubscriberAttributes},
 		{"ims_subscribers", &doc.IMSSubscribers},
+		{"sh_repository_data", &doc.ShRepositoryData},
 	} {
 		if err := db.Find(step.dest).Error; err != nil {
 			return nil, fmt.Errorf("%s: %w", step.label, err)
@@ -159,6 +169,7 @@ func applyRestore(db *gorm.DB, doc *BackupDocument) ([]RestoreTableResult, error
 		for _, w := range []wipeStep{
 			{"subscriber_attributes", &models.SubscriberAttribute{}},
 			{"subscriber_routing", &models.SubscriberRouting{}},
+			{"sh_repository_data", &models.ShRepositoryData{}},
 			{"ims_subscriber", &models.IMSSubscriber{}},
 			{"subscriber", &models.Subscriber{}},
 			{"auc", &models.AUC{}},
@@ -196,6 +207,7 @@ func applyRestore(db *gorm.DB, doc *BackupDocument) ([]RestoreTableResult, error
 			{"subscriber_routing", &doc.SubscriberRouting, len(doc.SubscriberRouting)},
 			{"subscriber_attributes", &doc.SubscriberAttributes, len(doc.SubscriberAttributes)},
 			{"ims_subscriber", &doc.IMSSubscribers, len(doc.IMSSubscribers)},
+			{"sh_repository_data", &doc.ShRepositoryData, len(doc.ShRepositoryData)},
 		} {
 			if step.count > 0 {
 				if err := tx.CreateInBatches(step.rows, 500).Error; err != nil {
@@ -209,6 +221,18 @@ func applyRestore(db *gorm.DB, doc *BackupDocument) ([]RestoreTableResult, error
 				}
 			}
 		}
+
+		// Sh subscriptions are not in the backup (Q112). Those to repository
+		// data the restore did not bring back are deleted, as after a removal
+		// (TS 29.328 §6.1.2.1 step 6: "the subscriptions to Notifications for
+		// the removed Repository Data shall be deleted"); no Sh-Notif is sent
+		// for a restore (our choice).
+		res := tx.Where(`sh_subscription.data_reference = 0 AND NOT EXISTS (SELECT 1 FROM sh_repository_data d WHERE d.ims_subscriber_id = sh_subscription.ims_subscriber_id
+			AND d.service_indication = sh_subscription.service_indication)`).Delete(&models.ShSubscription{})
+		if res.Error != nil {
+			return fmt.Errorf("prune sh_subscription: %w", res.Error)
+		}
+		results = append(results, RestoreTableResult{Table: "sh_subscription", Deleted: res.RowsAffected})
 
 		// PostgreSQL only: reset sequences so post-restore API inserts don't
 		// collide with the restored primary key values.
@@ -226,6 +250,7 @@ func applyRestore(db *gorm.DB, doc *BackupDocument) ([]RestoreTableResult, error
 				{"subscriber_routing", "subscriber_routing_id"},
 				{"subscriber_attributes", "subscriber_attributes_id"},
 				{"ims_subscriber", "ims_subscriber_id"},
+				{"sh_repository_data", "sh_repository_data_id"},
 			} {
 				sql := fmt.Sprintf(
 					`SELECT setval(pg_get_serial_sequence('%s','%s'), COALESCE((SELECT MAX(%s) FROM %s), 1))`,

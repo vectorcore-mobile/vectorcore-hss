@@ -56,6 +56,7 @@ type Server struct {
 	s6a   *s6a.Handlers
 	s13   *s13.Handlers
 	cxH   *cx.Handlers
+	shH   *sh.Handlers
 	gxH   *gx.Handlers
 	s6cH  *s6c.Handlers
 	swxH  *swx.Handlers
@@ -95,6 +96,10 @@ func (s *Server) Peers() *PeerTracker { return s.pt }
 
 // CxHandlers returns the Cx handlers (HSS-initiated RTR/PPR).
 func (s *Server) CxHandlers() *cx.Handlers { return s.cxH }
+
+// ShHandlers returns the Sh handlers (repository data changed in the API,
+// with its Sh-Notif).
+func (s *Server) ShHandlers() *sh.Handlers { return s.shH }
 
 // GxSessionTerminated aborts the Rx sessions bound to a Gx session that
 // ended elsewhere: a CCR-T handled by a GeoRed peer (PCRF-5). TS 29.214
@@ -213,6 +218,7 @@ func NewServer(cfg *config.Config, store repository.Repository, log *zap.Logger)
 
 	h := s6aH
 	shH := sh.NewHandlers(cfg, store, log, ct)
+	s.shH = shH
 	{
 		// TS 29.328 §6.2: a realm no longer in ShAuthorizedRealms loses its
 		// subscriptions (operator, Q74 revised).

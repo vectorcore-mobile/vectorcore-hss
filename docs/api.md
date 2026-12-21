@@ -1407,7 +1407,7 @@ IMS (IP Multimedia Subsystem) subscriber profile. Populated when Cx/Sh interface
 | `ifc_profile_id` | int | no | FK -> IFC Profile (Initial Filter Criteria) |
 | `scscf` | string | auto | Serving CSCF URI (set by Cx SAR) |
 | `pcscf` | string | auto | Proxy CSCF URI (set by Cx UAR) |
-| `sh_profile` | string | no | Sh user profile XML blob (optional override) |
+| `sh_profile` | string | no | Legacy Sh profile XML blob, kept but no longer served over Sh (use repository data) |
 | `xcap_profile` | string | no | XCAP profile XML blob |
 | `last_modified` | string | auto | RFC 3339 timestamp (auto-set) |
 
@@ -1433,6 +1433,40 @@ curl -X POST http://localhost:8080/api/v1/ims_subscriber \
     "msisdn":         "447700900001",
     "imsi":           "001010000000001",
     "ifc_profile_id": 1
+  }'
+```
+
+### Sh repository data
+
+Transparent data Application Servers keep in the HSS over Sh (TS 29.328 §7.6.1),
+one entry per Service-Indication (for MMTel data `MMTEL-Services`, TS 29.364).
+A change made here behaves as an Sh-Update from another entity (TS 29.364 §5,
+§8.1): the HSS assigns the sequence number (0 on create, then the next one, 65535
+followed by 1) and sends an Sh-Notif to the subscribed Application Servers. An AS
+that is not subscribed gets `DIAMETER_ERROR_TRANSPARENT_DATA_OUT_OF_SYNC` (5105)
+on its next update and reads the data again.
+
+```
+GET    /api/v1/ims_subscriber/{id}/repository_data       List (sh_repository_data_id, service_indication, sequence_number, service_data, last_modified)
+PUT    /api/v1/ims_subscriber/{id}/repository_data       Create or change one Service-Indication
+DELETE /api/v1/ims_subscriber/{id}/repository_data?service_indication=…&expected_sequence_number=n
+```
+
+PUT body: `service_indication`, `service_data` (one well-formed XML element,
+namespace prefixes declared inside it, no XML declaration, at most 64 KiB) and
+`expected_sequence_number`, the number read before the change (leave out or -1
+to create). Answers: 422 for refused content; 404 for an unknown subscriber or,
+on DELETE, data that is not stored; 409 `changed since read, reload: …` when the
+data changed since it was read; 409 `update in progress, retry` while an
+Application Server's Sh-Update is in progress.
+
+```bash
+curl -X PUT http://localhost:8080/api/v1/ims_subscriber/1/repository_data \
+  -H "Content-Type: application/json" \
+  -d '{
+    "service_indication":       "MMTEL-Services",
+    "service_data":             "<MMTelServices xmlns=\"http://uri.etsi.org/ngn/params/xml/simservs/xcap\"/>",
+    "expected_sequence_number": 3
   }'
 ```
 
