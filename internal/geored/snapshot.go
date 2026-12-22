@@ -94,6 +94,11 @@ func BuildSnapshot(ctx context.Context, store repository.Repository) (*Snapshot,
 					ECI:               s.LastSeenECI,
 					LocationTimestamp:   s.LastLocationUpdateTimestamp,
 					MMEPCSCFRestoration: s.MMEPCSCFRestoration,
+
+					MMENumberForMTSMS:        s.MMENumberForMTSMS,
+					MMERegisteredForSMS:      s.MMERegisteredForSMS,
+					SMSRegisterRequest:       s.SMSRegisterRequest,
+					SMSRegistrationTimestamp: s.SMSRegistrationTimestamp,
 				})
 			}
 			if s.ServingSGSN != nil {
@@ -205,6 +210,11 @@ func applyServingMME(ctx context.Context, store repository.Repository, p Payload
 		ECI:               p.ECI,
 		LocationTimestamp: p.LocationTimestamp,
 		MMEPCSCFRestoration: p.MMEPCSCFRestoration,
+
+		MMENumberForMTSMS:        p.MMENumberForMTSMS,
+		MMERegisteredForSMS:      p.MMERegisteredForSMS,
+		SMSRegisterRequest:       p.SMSRegisterRequest,
+		SMSRegistrationTimestamp: p.SMSRegistrationTimestamp,
 	})
 }
 

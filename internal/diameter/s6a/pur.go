@@ -50,7 +50,7 @@ func (h *Handlers) pur(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		}); err != nil {
 			h.log.Error("s6a: PUR clear serving MME failed", zap.String("imsi", imsi), zap.Error(err))
 		} else {
-			h.pub.PublishServingMME(geored.PayloadServingMME{IMSI: imsi, Timestamp: &ts})
+			h.pub.PublishServingMME(geored.PayloadServingMME{IMSI: imsi, Timestamp: &ts, MMERegisteredForSMS: &smsRegistered})
 		}
 	} else {
 		h.log.Info("s6a: PUR not from the serving MME, registration kept",

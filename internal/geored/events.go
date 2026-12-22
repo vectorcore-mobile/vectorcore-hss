@@ -84,6 +84,13 @@ type PayloadServingMME struct {
 	LocationTimestamp *time.Time `json:"location_timestamp,omitempty"`
 	// MMEPCSCFRestoration, see models.Subscriber.
 	MMEPCSCFRestoration *bool `json:"mme_pcscf_restoration,omitempty"`
+	// The MME's registration for SMS (TS 29.272 §5.2.1.1.3: the HSS "shall
+	// register the MME for SMS, store the "MME number for MT SMS""). It
+	// belongs to the serving MME and is replaced with it: absent means none.
+	MMENumberForMTSMS        *string    `json:"mme_number_for_mt_sms,omitempty"`
+	MMERegisteredForSMS      *bool      `json:"mme_registered_for_sms,omitempty"`
+	SMSRegisterRequest       *int       `json:"sms_register_request,omitempty"`
+	SMSRegistrationTimestamp *time.Time `json:"sms_registration_timestamp,omitempty"`
 }
 
 type PayloadServingSGSN struct {

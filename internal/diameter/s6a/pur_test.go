@@ -74,3 +74,36 @@ func TestPUROnlyFromServingMME(t *testing.T) {
 }
 
 func strPtr(s string) *string { return &s }
+
+// A ULR that registers the MME for SMS replicates the registration with the
+// serving MME (TS 29.272 §5.2.1.1.3).
+func TestULRPublishesSMSRegistration(t *testing.T) {
+	const imsi = "001010000000001"
+	for _, sms := range []bool{true, false} {
+		store := &s6aTestStore{
+			sub: &models.Subscriber{IMSI: imsi, DefaultAPN: 1, APNList: "1"},
+			apn: &models.APN{APNID: 1, APN: "internet"},
+		}
+		pub := &mmeRecPub{}
+		h := newS6aTestHandlers(store)
+		h.WithGeored(pub)
+		number := ""
+		if sms {
+			number = "15550199"
+		}
+		if _, err := h.ULR(nil, decodeMessageForTest(t, buildSMSAwareULR(t, imsi, number, sms))); err != nil {
+			t.Fatal(err)
+		}
+		if len(pub.mme) != 1 {
+			t.Fatalf("published %d entries, want 1", len(pub.mme))
+		}
+		p, u := pub.mme[0], store.lastMMEUpdate
+		if p.MMENumberForMTSMS != u.MMENumberForMTSMS || p.MMERegisteredForSMS != u.MMERegisteredForSMS ||
+			p.SMSRegisterRequest != u.SMSRegisterRequest || p.SMSRegistrationTimestamp != u.SMSRegistrationTimestamp {
+			t.Fatalf("published %+v, stored %+v", p, u)
+		}
+		if got := p.MMERegisteredForSMS != nil && *p.MMERegisteredForSMS; got != sms {
+			t.Fatalf("published registered for SMS = %v, want %v", got, sms)
+		}
+	}
+}
