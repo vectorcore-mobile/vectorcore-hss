@@ -681,8 +681,18 @@ func TestGSUP_UpdateLocation_Timeout(t *testing.T) {
 	expectNoFrame(t, conn, 200*time.Millisecond)
 }
 
+type vlrRecPub struct {
+	geored.NoopTypedPublisher
+	vlr chan geored.PayloadServingVLR
+	msc chan geored.PayloadServingMSC
+}
+
+func (r *vlrRecPub) PublishServingVLR(p geored.PayloadServingVLR) { r.vlr <- p }
+func (r *vlrRecPub) PublishServingMSC(p geored.PayloadServingMSC) { r.msc <- p }
+
 func TestGSUP_PurgeMS(t *testing.T) {
-	addr := newTestServer(t)
+	pub := &vlrRecPub{vlr: make(chan geored.PayloadServingVLR, 1), msc: make(chan geored.PayloadServingMSC, 1)}
+	addr := newTestServer(t, func(s *Server) { s.pub = pub })
 	conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
 	if err != nil {
 		t.Fatalf("dial: %v", err)
@@ -704,6 +714,16 @@ func TestGSUP_PurgeMS(t *testing.T) {
 	}
 	if resp.Type != MsgPurgeMSRes {
 		t.Fatalf("expected PurgeMSRes (0x%02X), got 0x%02X", MsgPurgeMSRes, resp.Type)
+	}
+	// The purge is replicated with its time; it is published before the answer.
+	if len(pub.vlr) != 1 || len(pub.msc) != 1 {
+		t.Fatalf("published VLR %d, MSC %d, want 1 each", len(pub.vlr), len(pub.msc))
+	}
+	if p := <-pub.vlr; p.IMSI != testIMSI || p.ServingVLR != nil || p.Timestamp == nil {
+		t.Fatalf("published VLR %+v", p)
+	}
+	if p := <-pub.msc; p.IMSI != testIMSI || p.ServingMSC != nil || p.Timestamp == nil {
+		t.Fatalf("published MSC %+v", p)
 	}
 	t.Logf("PUA OK")
 }

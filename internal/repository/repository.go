@@ -162,11 +162,31 @@ type GeoredServingAPN struct {
 	PCEFRestoration *bool
 }
 
+// StoredTimestampRule says when an update of replicated state may replace the
+// stored entry, by its timestamp. The store checks it in the UPDATE itself, so
+// a registration handled at the same time is not lost. An entry without a
+// stored timestamp is always replaced; an update without one replaces only
+// such an entry.
+type StoredTimestampRule int
+
+const (
+	// ReplaceAlways is the rule for this node's own changes.
+	ReplaceAlways StoredTimestampRule = iota
+	// ReplaceUnlessNewer keeps a newer stored entry: GeoRed events. Equal
+	// timestamps are applied, as one request can publish more than one event.
+	ReplaceUnlessNewer
+	// ReplaceIfOlder also keeps a stored entry of the same time: GeoRed
+	// snapshots.
+	ReplaceIfOlder
+)
+
 type ServingMMEUpdate struct {
-	ServingMME               *string
-	Realm                    *string
-	Peer                     *string
-	Timestamp                *time.Time
+	ServingMME *string
+	Realm      *string
+	Peer       *string
+	Timestamp  *time.Time
+	// Rule compares Timestamp with the stored one.
+	Rule                     StoredTimestampRule
 	MMENumberForMTSMS        *string
 	MMERegisteredForSMS      *bool
 	MMEPCSCFRestoration      *bool // TS 29.272 table 7.3.10/2 bit 16
@@ -191,16 +211,22 @@ type ServingAAAUpdate struct {
 type ServingSGSNUpdate struct {
 	ServingSGSN *string
 	Timestamp   *time.Time
+	// Rule compares Timestamp with the stored one.
+	Rule StoredTimestampRule
 }
 
 type ServingVLRUpdate struct {
 	ServingVLR *string
 	Timestamp  *time.Time
+	// Rule compares Timestamp with the stored one.
+	Rule StoredTimestampRule
 }
 
 type ServingMSCUpdate struct {
 	ServingMSC *string
 	Timestamp  *time.Time
+	// Rule compares Timestamp with the stored one.
+	Rule StoredTimestampRule
 }
 
 type ServingAMFUpdate struct {
@@ -214,6 +240,8 @@ type IMSSCSCFUpdate struct {
 	Realm     *string
 	Peer      *string
 	Timestamp *time.Time
+	// Rule compares Timestamp with the stored one.
+	Rule StoredTimestampRule
 	// RegState is the Cx registration state (models.IMSRegState*); nil
 	// leaves the stored state unchanged.
 	RegState *int
@@ -236,4 +264,6 @@ type IMSPCSCFUpdate struct {
 	Realm     *string
 	Peer      *string
 	Timestamp *time.Time
+	// Rule compares Timestamp with the stored one.
+	Rule StoredTimestampRule
 }

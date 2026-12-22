@@ -256,6 +256,10 @@ The resync (periodic or on demand) only adds and updates records, for every
 replicated table, so it does not carry the removals of a restore to the peers;
 data a restore removed on one node can come back from a peer that still holds it.
 
+Serving MME/SGSN/VLR/MSC and S-CSCF/P-CSCF entries carry the time of the change,
+and the newer one wins, for events and for the resync. Keep the clocks of all
+nodes synchronised (NTP).
+
 ---
 
 ## Roaming Control

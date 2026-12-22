@@ -185,9 +185,14 @@ func BuildSnapshot(ctx context.Context, store repository.Repository) (*Snapshot,
 }
 
 // ── apply helpers (also used by applySnapshot in manager.go) ─────────────────
+//
+// The serving node and S-CSCF/P-CSCF helpers take the rule that decides
+// whether the peer's entry may replace the stored one: ReplaceUnlessNewer for
+// events, ReplaceIfOlder for snapshots.
 
-func applyServingMME(ctx context.Context, store repository.Repository, p PayloadServingMME) {
+func applyServingMME(ctx context.Context, store repository.Repository, p PayloadServingMME, rule repository.StoredTimestampRule) {
 	_ = store.UpdateServingMME(ctx, p.IMSI, &repository.ServingMMEUpdate{
+		Rule:              rule,
 		ServingMME:        p.ServingMME,
 		Realm:             p.ServingMMERealm,
 		Peer:              p.ServingMMEPeer,
@@ -203,29 +208,33 @@ func applyServingMME(ctx context.Context, store repository.Repository, p Payload
 	})
 }
 
-func applyServingSGSN(ctx context.Context, store repository.Repository, p PayloadServingSGSN) {
+func applyServingSGSN(ctx context.Context, store repository.Repository, p PayloadServingSGSN, rule repository.StoredTimestampRule) {
 	_ = store.UpdateServingSGSN(ctx, p.IMSI, &repository.ServingSGSNUpdate{
+		Rule:        rule,
 		ServingSGSN: p.ServingSGSN,
 		Timestamp:   p.Timestamp,
 	})
 }
 
-func applyServingVLR(ctx context.Context, store repository.Repository, p PayloadServingVLR) {
+func applyServingVLR(ctx context.Context, store repository.Repository, p PayloadServingVLR, rule repository.StoredTimestampRule) {
 	_ = store.UpdateServingVLR(ctx, p.IMSI, &repository.ServingVLRUpdate{
+		Rule:       rule,
 		ServingVLR: p.ServingVLR,
 		Timestamp:  p.Timestamp,
 	})
 }
 
-func applyServingMSC(ctx context.Context, store repository.Repository, p PayloadServingMSC) {
+func applyServingMSC(ctx context.Context, store repository.Repository, p PayloadServingMSC, rule repository.StoredTimestampRule) {
 	_ = store.UpdateServingMSC(ctx, p.IMSI, &repository.ServingMSCUpdate{
+		Rule:       rule,
 		ServingMSC: p.ServingMSC,
 		Timestamp:  p.Timestamp,
 	})
 }
 
-func applyIMSSCSCF(ctx context.Context, store repository.Repository, p PayloadIMSSCSCF) {
+func applyIMSSCSCF(ctx context.Context, store repository.Repository, p PayloadIMSSCSCF, rule repository.StoredTimestampRule) {
 	_ = store.UpdateIMSSCSCF(ctx, p.MSISDN, &repository.IMSSCSCFUpdate{
+		Rule:        rule,
 		SCSCF:       p.SCSCF,
 		Realm:       p.Realm,
 		Peer:        p.Peer,
@@ -272,8 +281,9 @@ func applyGxSessionAdd(ctx context.Context, store repository.Repository, imsi, p
 	})
 }
 
-func applyIMSPCSCF(ctx context.Context, store repository.Repository, p PayloadIMSPCSCF) {
+func applyIMSPCSCF(ctx context.Context, store repository.Repository, p PayloadIMSPCSCF, rule repository.StoredTimestampRule) {
 	_ = store.UpdateIMSPCSCF(ctx, p.MSISDN, &repository.IMSPCSCFUpdate{
+		Rule:      rule,
 		PCSCF:     p.PCSCF,
 		Realm:     p.Realm,
 		Peer:      p.Peer,

@@ -360,14 +360,19 @@ func (s *Server) handlePUR(p *peer, msg *Msg) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	_ = s.store.UpdateServingVLR(ctx, imsi, &repository.ServingVLRUpdate{
-		ServingVLR: nil,
-		Timestamp:  nil,
-	})
-	_ = s.store.UpdateServingMSC(ctx, imsi, &repository.ServingMSCUpdate{
-		ServingMSC: nil,
-		Timestamp:  nil,
-	})
+	// The time of the purge is stored and replicated, so that an older entry
+	// of a GeoRed peer does not bring the VLR/MSC back.
+	ts := time.Now().UTC()
+	if err := s.store.UpdateServingVLR(ctx, imsi, &repository.ServingVLRUpdate{Timestamp: &ts}); err != nil {
+		s.log.Error("gsup: PUR clear serving VLR failed", zap.String("imsi", imsi), zap.Error(err))
+	} else {
+		s.pub.PublishServingVLR(geored.PayloadServingVLR{IMSI: imsi, Timestamp: &ts})
+	}
+	if err := s.store.UpdateServingMSC(ctx, imsi, &repository.ServingMSCUpdate{Timestamp: &ts}); err != nil {
+		s.log.Error("gsup: PUR clear serving MSC failed", zap.String("imsi", imsi), zap.Error(err))
+	} else {
+		s.pub.PublishServingMSC(geored.PayloadServingMSC{IMSI: imsi, Timestamp: &ts})
+	}
 
 	resp := NewMsg(MsgPurgeMSRes).Add(IEIMSITag, encodeIMSI(imsi))
 	if err := p.writeGSUP(resp.Bytes()); err != nil {

@@ -214,22 +214,22 @@ func (m *Manager) applySnapshot(ctx context.Context, snap *Snapshot) error {
 		}
 	}
 	for _, e := range snap.ServingMMEs {
-		applyServingMME(ctx, m.store, e)
+		applyServingMME(ctx, m.store, e, repository.ReplaceIfOlder)
 	}
 	for _, e := range snap.ServingSGSNs {
-		applyServingSGSN(ctx, m.store, e)
+		applyServingSGSN(ctx, m.store, e, repository.ReplaceIfOlder)
 	}
 	for _, e := range snap.ServingVLRs {
-		applyServingVLR(ctx, m.store, e)
+		applyServingVLR(ctx, m.store, e, repository.ReplaceIfOlder)
 	}
 	for _, e := range snap.ServingMSCs {
-		applyServingMSC(ctx, m.store, e)
+		applyServingMSC(ctx, m.store, e, repository.ReplaceIfOlder)
 	}
 	for _, e := range snap.IMSSCSCFs {
-		applyIMSSCSCF(ctx, m.store, e)
+		applyIMSSCSCF(ctx, m.store, e, repository.ReplaceIfOlder)
 	}
 	for _, e := range snap.IMSPCSCFs {
-		applyIMSPCSCF(ctx, m.store, e)
+		applyIMSPCSCF(ctx, m.store, e, repository.ReplaceIfOlder)
 	}
 	for _, e := range snap.GxSessions {
 		applyGxSessionAdd(ctx, m.store, e.IMSI, e.PCRFSessionID, e.APNID, e.APNName, e.PGWIP, e.UEIP, e.PCEFRestoration)

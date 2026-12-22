@@ -2,6 +2,8 @@ package s6a
 
 import (
 	"context"
+	"strings"
+	"time"
 
 	"github.com/fiorix/go-diameter/v4/diam"
 	"github.com/fiorix/go-diameter/v4/diam/avp"
@@ -9,6 +11,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/svinson1121/vectorcore-hss/internal/diameter/avputil"
+	"github.com/svinson1121/vectorcore-hss/internal/geored"
 	"github.com/svinson1121/vectorcore-hss/internal/repository"
 )
 
@@ -23,7 +26,7 @@ func (h *Handlers) pur(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	ctx, cancel := context.WithTimeout(context.Background(), h.timeout)
 	defer cancel()
 
-	_, err := h.store.GetSubscriberByIMSI(ctx, imsi)
+	sub, err := h.store.GetSubscriberByIMSI(ctx, imsi)
 	if err == repository.ErrNotFound {
 		return avputil.ConstructFailureAnswer(msg, pur.SessionID, h.originHost, h.originRealm, avputil.DiameterErrorUserUnknown), err
 	}
@@ -31,14 +34,28 @@ func (h *Handlers) pur(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		return avputil.ConstructBaseFailureAnswer(msg, pur.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
 	}
 
-	smsRegistered := false
-	_ = h.store.UpdateServingMME(ctx, imsi, &repository.ServingMMEUpdate{
-		ServingMME:               nil,
-		MMENumberForMTSMS:        nil,
-		MMERegisteredForSMS:      &smsRegistered,
-		SMSRegisterRequest:       nil,
-		SMSRegistrationTimestamp: nil,
-	})
+	// TS 29.272 §5.2.1.3.3: "compare the received identity in the Origin-Host
+	// with the stored MME-Identity and with the stored SGSN-Identity"; "UE
+	// purged in MME" is set only when it matches the stored MME-identity. A
+	// PUR from a previous MME leaves the current registration, here and on the
+	// GeoRed peers.
+	if sub.ServingMME != nil && strings.EqualFold(*sub.ServingMME, string(pur.OriginHost)) {
+		// The time of the purge is stored and replicated, so that an older
+		// entry of a GeoRed peer does not bring the MME back.
+		ts := time.Now().UTC()
+		smsRegistered := false
+		if err := h.store.UpdateServingMME(ctx, imsi, &repository.ServingMMEUpdate{
+			Timestamp:           &ts,
+			MMERegisteredForSMS: &smsRegistered,
+		}); err != nil {
+			h.log.Error("s6a: PUR clear serving MME failed", zap.String("imsi", imsi), zap.Error(err))
+		} else {
+			h.pub.PublishServingMME(geored.PayloadServingMME{IMSI: imsi, Timestamp: &ts})
+		}
+	} else {
+		h.log.Info("s6a: PUR not from the serving MME, registration kept",
+			zap.String("imsi", imsi), zap.String("origin_host", string(pur.OriginHost)))
+	}
 
 	h.log.Debug("s6a: PUR success", zap.String("imsi", imsi))
 	ans := avputil.ConstructSuccessAnswer(msg, pur.SessionID, h.originHost, h.originRealm, AppIDS6a)
