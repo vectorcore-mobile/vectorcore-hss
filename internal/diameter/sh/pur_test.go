@@ -194,7 +194,7 @@ func TestPUR_SeveralDataReferencesAndUpdateEff(t *testing.T) {
 	}
 	ans = pur(t, h, withSupportedFeatures(buildPUR(testTelPlus, shData(testSI, "4", "<b/>")), true, 1<<1))
 	requireExperimentalResultCode(t, ans, DiameterErrorFeatureUnsupported)
-	requireShFeatureList(t, ans)
+	requireShFeatureList(t, ans, featureNotifEff)
 }
 
 // The ABNF's required User-Data: DIAMETER_MISSING_AVP (RFC 6733 §7.1.5).

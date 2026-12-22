@@ -73,15 +73,16 @@ The ULR handler on S6a detects SMS-in-MME capability from ULR-Flags and the MME-
 
 | Command | Direction | Description |
 |---------|-----------|-------------|
-| UDR / UDA | AS -> HSS | User-Data - returns Sh-Data XML (AVP 702) for a subscriber. Dynamically renders IMPU, IMPI, S-CSCF name, IMS user state, and IFC (IFC only returned for Data-Reference=13). Data-Reference 0 (RepositoryData) returns the repository data stored for the Service-Indication; values 10-17 are built from the subscriber. A User-Identity MSISDN must be bare TBCD (TS 29.329); set `sh.msisdn_encoding: legacy_prefixed` to also accept the `len \| NOA \| TBCD` form of older vectorcore-smsc releases. |
+| UDR / UDA | AS -> HSS | User-Data - returns Sh-Data XML (AVP 702, ShDataType_Rel17.xsd, no namespace) with only the element of the requested Data-Reference (several with Notif-Eff, see below): 0 RepositoryData for the Service-Indication, 10 IMS Public Identities, 11 IMS User State, 12 S-CSCF name, 13 the iFCs of the requesting AS (Server-Name), 17 MSISDN. 14 and 15 are not served (5102). Data that is not available gives DIAMETER_SUCCESS without User-Data. A User-Identity MSISDN must be bare TBCD (TS 29.329); set `sh.msisdn_encoding: legacy_prefixed` to also accept the `len \| NOA \| TBCD` form of older vectorcore-smsc releases. |
 | PUR / PUA | AS -> HSS | Profile-Update (Sh-Update) of repository data (Data-Reference 0): User-Data is an Sh-Data document with one RepositoryData. Sequence number 0 creates, n+1 changes or (without ServiceData) removes, 65535 is followed by 1 (TS 29.328 §6.1.2.1). At most 64 KiB of ServiceData per Service-Indication. |
-| SNR / SNA | AS -> HSS | Subscribe-Notifications (Sh-Subs-Notif) to repository data (Data-Reference 0, one Service-Indication). Subscribe needs the data to exist (5106 otherwise); without Expiry-Time the subscription is unlimited, a requested Expiry-Time is kept and echoed. Send-Data-Indication returns the current data. Other Data-References: 5104. Subscriptions are kept in the database (table `sh_subscription`). |
+| SNR / SNA | AS -> HSS | Subscribe-Notifications (Sh-Subs-Notif) to repository data (Data-Reference 0; one Service-Indication, several with Notif-Eff). Subscribe needs the data to exist (5106 otherwise); without Expiry-Time the subscription is unlimited, a requested Expiry-Time is kept and echoed. Send-Data-Indication returns the current data. Other Data-References: 5104. Subscriptions are kept in the database (table `sh_subscription`). |
 | PNR / PNA | HSS -> AS | Push-Notification (Sh-Notif) - when repository data is changed or removed, sends it to every other subscribed AS (removed data: RepositoryData without ServiceData, then the subscriptions to it are deleted). A PNA with `DIAMETER_ERROR_USER_UNKNOWN` removes that AS's subscriptions for the identity. |
 
 Sh authorizes the Application Server by `Origin-Realm` (compared case
 insensitively, a trailing dot ignored). The HSS's own `OriginRealm` is always
 authorized; `hss.ShAuthorizedRealms` adds others, such as the IMS realm of the
-TAS and the SMS-SC. An authorized realm may use every Data-Reference; any other
+TAS and the SMS-SC. An authorized realm may use every Data-Reference the HSS
+serves (0, 10-13, 17); any other
 realm gets `DIAMETER_ERROR_USER_DATA_CANNOT_BE_READ` (5102),
 `..._CANNOT_BE_MODIFIED` (5103) or `..._CANNOT_BE_NOTIFIED` (5104). At start,
 subscriptions of realms no longer authorized are removed. **When upgrading,
@@ -102,22 +103,71 @@ bridges that default to Data-Reference 0 (vectorcore-ari-sh-bridge
 Data-Reference they need, for example 10 (IMS Public Identity) or 11 (IMS User
 State).
 
+**Sh-Data layout (breaking change for Sh clients, from 1.6.0).** User-Data now
+follows ShDataType_Rel17.xsd (TS 29.328 Annex D): no `xmlns` on `Sh-Data`,
+`Sh-IMS-Data` instead of `ShIMSData`, `IMSUserState` and `SCSCFName` inside
+`Sh-IMS-Data`, the iFCs in `Sh-IMS-Data/IFCs`, and each answer carries only
+the element of the requested Data-Reference (TS 29.328 §6.1.1.1 step 5): for
+example Data-Reference 11 no longer carries the public identities, the MSISDN
+or the S-CSCF name. **The IMS Private Identity is no longer sent in Sh-Data**
+(it was `ShIMSData/IMSPrivateUserIdentity`); vectorcore-ari-sh-bridge reads it
+and must be changed. Data-References 11 (IMS User State), 12 (S-CSCF name) and
+13 (iFCs) must be keyed by an IMS Public User Identity: an MSISDN gets
+`DIAMETER_ERROR_OPERATION_NOT_ALLOWED` (5101, table 7.6.1). Data-Reference 13
+needs the Server-Name AVP of the AS (else `DIAMETER_MISSING_AVP`, 5005) and
+returns only the iFCs whose ServerName is that AS (SIP URI comparison, RFC 3261
+§19.1.4). Data-References 14 (Location Information) and 15 (User State) are no
+longer served (5102). IMS User State 3 (AUTHENTICATION_PENDING) is now sent
+while an authentication is pending. Upgrade vectorcore-smsc to the release
+that reads both layouts **before** upgrading the HSS.
+
 The IMS Subscribers page (button "Sh repository data") and the API
 (`/api/v1/ims_subscriber/{id}/repository_data`, see api.md) show, change, add
 and remove repository data. Such a change behaves as an Sh-Update from another
 entity (TS 29.364 §5, §8.1): the HSS gives it the next sequence number and sends
 an Sh-Notif to the subscribed Application Servers. Deleting an IMS subscriber
 first sends the subscribed Application Servers a removal Sh-Notif for each
-Service-Indication (RepositoryData without ServiceData). The OAM backup includes
+Service-Indication (RepositoryData without ServiceData), which also names the
+identity the AS subscribed with in `Extension/Extension/DeletedIdentities`
+(TS 29.328 §6.1.4.1). The OAM backup includes
 repository data; subscriptions are not backed up. Data a restore removes gets
-the same removal Sh-Notif before the subscriptions to it are deleted.
+the same removal Sh-Notif before the subscriptions to it are deleted (with
+DeletedIdentities when the restore drops the subscriber's MSISDN); data a
+restore keeps but changes gets an Sh-Notif with the restored content and
+sequence number.
 
-Sh features (TS 29.329 table 7.1.1): none is supported yet. A request that
-requires one with the M bit (for example Notif-Eff) gets
-`DIAMETER_ERROR_FEATURE_UNSUPPORTED` (5011) with Supported-Features
-Feature-List-ID 1, Feature-List 0. Without Notif-Eff, a UDR with several
-Data-References, Service-Indications or Identity-Sets gets
-`DIAMETER_AVP_OCCURS_TOO_MANY_TIMES` (5009).
+Sh features (TS 29.329 table 7.1.1): Notif-Eff (bit 0) is supported, so every
+UDA, PUA and SNA carries Supported-Features Feature-List-ID 1, Feature-List 1.
+A PUR that requires Notif-Eff is processed: the feature has no effect on a PUR
+(TS 29.229 §7.2). A request that requires Update-Eff, Update-Eff-Enhance or
+Additional-MSISDN with the M bit gets `DIAMETER_ERROR_FEATURE_UNSUPPORTED`
+(5011) with that list.
+
+Notif-Eff is in use when the AS sets bit 0 in its Supported-Features (with or
+without the M bit). Then:
+
+- A UDR may carry several Data-References, Service-Indications and
+  Identity-Sets. The access-key check applies to all of them (TS 29.328
+  §6.1.1.1 step 3). The answer is one Sh-Data with all the requested data, in
+  schema order. Data that is not available takes its empty form: a
+  RepositoryData with Sequence Number 0 and no ServiceData, an empty
+  PublicIdentifiers, SCSCFName or IFCs. There is no User-Data only when none
+  of the data is available.
+- A UDR with several Identity-Sets gets them in
+  Sh-Data/Extension (RegisteredIdentities, ImplicitIdentities, AllIdentities,
+  AliasIdentities; an empty set is an empty element). PublicIdentifiers then
+  carries only the MSISDN (Annex C.1).
+- An SNR may carry several Service-Indications. They are all subscribed, or
+  unsubscribed, or none of them is: one absent Service-Indication (5106) or
+  one Data-Reference other than 0 (5104) changes nothing (§6.1.3.1 steps 7–8).
+  Send-Data-Indication returns one RepositoryData per Service-Indication.
+- The same value given twice counts once. Service-Indications are only read
+  for Data-Reference 0.
+- Sh-Notifs are not combined: one per change.
+
+Without Notif-Eff, a UDR or SNR with several Data-References,
+Service-Indications or Identity-Sets gets `DIAMETER_AVP_OCCURS_TOO_MANY_TIMES`
+(5009). A UDR without a Data-Reference gets `DIAMETER_MISSING_AVP` (5005).
 
 ### Gx - PCRF <-> PGW (3GPP TS 29.212)
 
@@ -200,6 +250,11 @@ Two replication tracks are supported:
 Events are batched by count (default 500) or age (default 10 ms) and delivered
 to each peer with bearer token authentication. Nodes are symmetric - any node
 can accept writes and will replicate to all others.
+
+A backup restore applies only to the node it runs on: run it on every node.
+The resync (periodic or on demand) only adds and updates records, for every
+replicated table, so it does not carry the removals of a restore to the peers;
+data a restore removed on one node can come back from a peer that still holds it.
 
 ---
 
@@ -462,7 +517,7 @@ OsmoMSC / OsmoSGSN (GSUP)
   +-- internal/gsup/                     SendAuthInfo, UpdateLocation, PurgeMS over IPA+GSUP
 
 internal/crypto/auth.go                  Milenage: EUTRAN vectors, EAP-AKA, 2G/3G triplets/quintuplets
-internal/ims/shprofile.go                3GPP TS 29.328 Sh-Data XML renderer (IMPU, IMPI, SCSCF, IFC)
+internal/ims/shprofile.go                3GPP TS 29.328 Sh-Data XML per Data-Reference (IMPU, IMS user state, S-CSCF, iFCs, MSISDN)
 internal/ims/cxprofile.go                3GPP TS 29.228 Cx User-Data XML renderer
 internal/repository/postgres/store.go   Repository: PostgreSQL via GORM + sync.Map cache (60s TTL)
 internal/geored/                         Active-active N-node replication over HTTP/2

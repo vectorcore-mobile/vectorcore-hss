@@ -37,7 +37,9 @@ func TestBuildCxUserDataPadsTwoDigitMNCInDomainAndIFCTemplate(t *testing.T) {
 	}
 }
 
-func TestBuildShUserDataPadsTwoDigitMNCInDomainAndIFCTemplate(t *testing.T) {
+// The Sh identities and iFCs come from the rendered Cx profile, so they use
+// the padded MNC too; Sh-Data carries no IMS Private Identity (HSS-29).
+func TestShDataPadsTwoDigitMNCInIFCTemplate(t *testing.T) {
 	imsi := "999990000000001"
 	sub := &models.IMSSubscriber{
 		IMSI:   &imsi,
@@ -51,17 +53,16 @@ func TestBuildShUserDataPadsTwoDigitMNCInDomainAndIFCTemplate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	got := BuildShUserData(sub, ifc, NonBarred(ids), ids, "999", "99")
-
-	if !strings.Contains(got, "<IMSPrivateUserIdentity>999990000000001@ims.mnc099.mcc999.3gppnetwork.org</IMSPrivateUserIdentity>") {
-		t.Fatalf("private identity did not use padded MNC: %s", got)
-	}
+	got := ShDataPublicIdentifiers(NonBarred(ids))
 	if !strings.Contains(got, "<IMSPublicIdentity>sip:+15551234567@ims.mnc099.mcc999.3gppnetwork.org</IMSPublicIdentity>") {
 		t.Fatalf("public identity did not use padded MNC: %s", got)
 	}
-	if !strings.Contains(got, "sip:tas.ims.mnc099.mcc999.3gppnetwork.org") {
-		t.Fatalf("IFC template did not use padded MNC: %s", got)
+	ifcs, err := CxInitialFilterCriteria(sub, ifc, "999", "99")
+	if err != nil || len(ifcs) != 1 || ifcs[0].ServerName != "sip:tas.ims.mnc099.mcc999.3gppnetwork.org" {
+		t.Fatalf("iFCs %+v, %v", ifcs, err)
+	}
+	if got := ShDataIFCs(ifcs); strings.Contains(got, "IMSPrivateUserIdentity") || strings.Contains(got, "xmlns") {
+		t.Fatalf("Sh-Data: %s", got)
 	}
 }
 
@@ -130,12 +131,8 @@ func TestCxPublicIdentitiesWithoutTemplate(t *testing.T) {
 	if err != nil || len(ids) != 0 {
 		t.Fatalf("identities = %+v, %v; want none", ids, err)
 	}
-	got := BuildShUserData(sub, nil, NonBarred(ids), ids, "001", "01")
-	if strings.Contains(got, "<IMSPublicIdentity>") || strings.Contains(got, "<PublicIdentity>") {
-		t.Fatalf("Sh-Data names identities without a profile:\n%s", got)
-	}
-	if !strings.Contains(got, "<MSISDN>15550100</MSISDN>") {
-		t.Fatalf("Sh-Data lost the MSISDN:\n%s", got)
+	if ifcs, err := CxInitialFilterCriteria(sub, nil, "001", "01"); err != nil || len(ifcs) != 0 {
+		t.Fatalf("iFCs = %+v, %v; want none", ifcs, err)
 	}
 }
 
@@ -146,64 +143,61 @@ func TestCxPublicIdentitiesBadTemplate(t *testing.T) {
 	}
 }
 
-// The ServiceProfile carries each PublicIdentity once: from the identities,
-// or, for Data-Reference 13 (ifc given), from the template itself.
-func TestBuildShUserDataServiceProfileIdentitiesOnce(t *testing.T) {
+// CxInitialFilterCriteria returns the iFCs of the ServiceProfile verbatim,
+// with their ServerName; PublicIdentity elements are not iFCs.
+func TestCxInitialFilterCriteria(t *testing.T) {
 	imsi := "001010000000001"
 	sub := &models.IMSSubscriber{MSISDN: "15550100", IMSI: &imsi}
-	ifc := &models.IFCProfile{XMLData: testTemplate}
-	ids, err := CxPublicIdentities(sub, ifc, "001", "01")
+	ifcs, err := CxInitialFilterCriteria(sub, &models.IFCProfile{XMLData: testTemplate}, "001", "01")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct {
-		name string
-		ifc  *models.IFCProfile
-	}{{"no iFC", nil}, {"with iFC", ifc}} {
-		t.Run(tc.name, func(t *testing.T) {
-			got := BuildShUserData(sub, tc.ifc, NonBarred(ids), ids, "001", "01")
-			if n := strings.Count(got, "<Identity>tel:+15550100</Identity>"); n != 1 {
-				t.Fatalf("tel identity %d times in ServiceProfile:\n%s", n, got)
-			}
-			if n := strings.Count(got, "sip:barred-15550100@"); n != 1 {
-				t.Fatalf("barred identity %d times (want only in ServiceProfile):\n%s", n, got)
-			}
-			if strings.Contains(got, "<IMSPublicIdentity>sip:barred-") {
-				t.Fatalf("barred identity in PublicIdentifiers:\n%s", got)
-			}
-			if hasIFC := strings.Contains(got, "<InitialFilterCriteria>"); hasIFC != (tc.ifc != nil) {
-				t.Fatalf("InitialFilterCriteria present = %v:\n%s", hasIFC, got)
-			}
-		})
+	want := `<InitialFilterCriteria>
+    <Priority>10</Priority>
+    <ApplicationServer><ServerName>sip:as.example.invalid</ServerName><DefaultHandling>0</DefaultHandling></ApplicationServer>
+</InitialFilterCriteria>`
+	if len(ifcs) != 1 || ifcs[0].ServerName != "sip:as.example.invalid" || ifcs[0].XML != want {
+		t.Fatalf("iFCs %+v", ifcs)
+	}
+	if _, err := CxInitialFilterCriteria(sub, &models.IFCProfile{XMLData: "<InitialFilterCriteria>"}, "001", "01"); err == nil {
+		t.Fatal("no error for a template that does not parse")
 	}
 }
 
-func TestBuildShUserDataIMSUserState(t *testing.T) {
+func TestShIMSUserState(t *testing.T) {
 	scscf := "sip:scscf.ims.mnc001.mcc001.3gppnetwork.org:6060"
 	empty := ""
+	yes, no := true, false
 	reg, unreg, notReg := models.IMSRegStateRegistered, models.IMSRegStateUnregistered, models.IMSRegStateNotRegistered
 	for _, tc := range []struct {
-		name  string
-		scscf *string
-		state *int
-		want  string
+		name    string
+		scscf   *string
+		state   *int
+		pending *bool
+		want    int
 	}{
-		// TS 29.328 tIMSUserState: 0 NOT_REGISTERED, 1 REGISTERED,
-		// 2 REGISTERED_UNREG_SERVICES.
-		{"registered", &scscf, &reg, "<IMSUserState>1</IMSUserState>"},
-		{"unregistered", &scscf, &unreg, "<IMSUserState>2</IMSUserState>"},
-		{"not registered", nil, &notReg, "<IMSUserState>0</IMSUserState>"},
+		// TS 29.328 §7.6.3 / tIMSUserState: 0 NOT_REGISTERED, 1 REGISTERED,
+		// 2 REGISTERED_UNREG_SERVICES, 3 AUTHENTICATION_PENDING, in this
+		// order of precedence.
+		{"registered", &scscf, &reg, nil, 1},
+		{"registered, authentication pending", &scscf, &reg, &yes, 1},
+		{"unregistered", &scscf, &unreg, &yes, 2},
+		{"not registered, authentication pending", nil, &notReg, &yes, 3},
+		{"not registered", nil, &notReg, &no, 0},
 		// Rows without a stored state: an S-CSCF name means registered.
-		{"no state, S-CSCF stored", &scscf, nil, "<IMSUserState>1</IMSUserState>"},
-		{"no state, no S-CSCF", nil, nil, "<IMSUserState>0</IMSUserState>"},
-		{"no state, empty S-CSCF", &empty, nil, "<IMSUserState>0</IMSUserState>"},
+		{"no state, S-CSCF stored", &scscf, nil, nil, 1},
+		{"no state, no S-CSCF", nil, nil, nil, 0},
+		{"no state, empty S-CSCF", &empty, nil, nil, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			sub := &models.IMSSubscriber{MSISDN: "15551234567", SCSCF: tc.scscf, SCSCFRegState: tc.state}
-			if got := BuildShUserData(sub, nil, nil, nil, "001", "01"); !strings.Contains(got, tc.want) {
-				t.Fatalf("Sh-Data missing %s: %s", tc.want, got)
+			sub := &models.IMSSubscriber{MSISDN: "15551234567", SCSCF: tc.scscf, SCSCFRegState: tc.state, SCSCFAuthPending: tc.pending}
+			if got := ShIMSUserState(sub); got != tc.want {
+				t.Fatalf("state %d, want %d", got, tc.want)
 			}
 		})
+	}
+	if got := ShDataIMSUserState(3); got != `<?xml version="1.0" encoding="UTF-8"?><Sh-Data><Sh-IMS-Data><IMSUserState>3</IMSUserState></Sh-IMS-Data></Sh-Data>` {
+		t.Fatalf("Sh-Data %s", got)
 	}
 }
 

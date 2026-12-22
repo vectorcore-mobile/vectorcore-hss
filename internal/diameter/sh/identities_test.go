@@ -130,19 +130,6 @@ func TestUDR_PublicIdentitiesFromIFCTemplate(t *testing.T) {
 	}
 }
 
-// Other Data-References carry the same identities (ALL); the SMSC asks for
-// IMSUserState (11) by MSISDN.
-func TestUDR_IMSUserStateByMSISDNNamesTemplateIdentities(t *testing.T) {
-	reg := models.IMSRegStateRegistered
-	h := newShTestHandlers(identityStore(&reg, true))
-	ans, err := h.UDR(nil, wire(t, buildUDRByMSISDN([]byte{0x51, 0x55, 0x10, 0x00}, DataReferenceIMSUserState)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	requireResultCode(t, ans, diam.Success)
-	requireIdentities(t, publicIdentifiers(t, ans), allNonBarred)
-}
-
 // TS 29.328 §7.6.2 REGISTERED_IDENTITIES: only identities "whose state is
 // registered"; none, so no User-Data (§6.1.1.1 step 5, no Notif-Eff).
 func TestUDR_RegisteredIdentitiesNotRegistered(t *testing.T) {
@@ -161,7 +148,8 @@ func TestUDR_RegisteredIdentitiesNotRegistered(t *testing.T) {
 }
 
 // No iFC profile: no identities (SH-6 Q88), so IMSPublicIdentity has no
-// User-Data (§6.1.1.1 step 5); other Data-References keep the MSISDN.
+// User-Data (§6.1.1.1 step 5); IMSUserState still answers, with only its own
+// element (HSS-29).
 func TestUDR_NoIFCProfileNoIdentities(t *testing.T) {
 	h := newShTestHandlers(identityStore(nil, false))
 	ans, err := h.UDR(nil, wire(t, buildUDRByPublicIdentity(testTelPlus, DataReferenceIMSPublicIdentity)))
@@ -178,9 +166,9 @@ func TestUDR_NoIFCProfileNoIdentities(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireResultCode(t, ans, diam.Success)
-	requireIdentities(t, publicIdentifiers(t, ans), nil)
-	if doc := string(findAVPDirect(ans, avpUserData, Vendor3GPP).Data.(datatype.OctetString)); !strings.Contains(doc, "<MSISDN>15550100</MSISDN>") {
-		t.Fatalf("MSISDN missing:\n%s", doc)
+	want := `<?xml version="1.0" encoding="UTF-8"?><Sh-Data><Sh-IMS-Data><IMSUserState>0</IMSUserState></Sh-IMS-Data></Sh-Data>`
+	if doc := string(findAVPDirect(ans, avpUserData, Vendor3GPP).Data.(datatype.OctetString)); doc != want {
+		t.Fatalf("User-Data:\n%s\nwant\n%s", doc, want)
 	}
 }
 

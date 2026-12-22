@@ -26,16 +26,23 @@ type changeCall struct {
 }
 
 type fakeShRepo struct {
-	calls   []changeCall
-	err     error
-	row     *models.ShRepositoryData
-	removed []string // "id/si/seq", in call order
+	calls    []changeCall
+	err      error
+	row      *models.ShRepositoryData
+	removed  []string // "id/si/seq", in call order
+	restored []string // "id/si/seq/data", in call order
+	deleted  []bool   // identitiesDeleted of each removal, in call order
 	// onRemoved, when set, runs at each removal Sh-Notif.
 	onRemoved func(id int, si string)
 }
 
-func (f *fakeShRepo) NotifyRepositoryDataRemoved(_ context.Context, id int, si string, seq int) {
+func (f *fakeShRepo) NotifyRepositoryDataRestored(_ context.Context, id int, si string, seq int, data string) {
+	f.restored = append(f.restored, fmt.Sprintf("%d/%s/%d/%s", id, si, seq, data))
+}
+
+func (f *fakeShRepo) NotifyRepositoryDataRemoved(_ context.Context, id int, si string, seq int, identitiesDeleted bool) {
 	f.removed = append(f.removed, fmt.Sprintf("%d/%s/%d", id, si, seq))
+	f.deleted = append(f.deleted, identitiesDeleted)
 	if f.onRemoved != nil {
 		f.onRemoved(id, si)
 	}
@@ -152,6 +159,13 @@ func TestBackupRestoreShRepositoryData(t *testing.T) {
 	if len(fake.removed) != 1 || fake.removed[0] != fmt.Sprintf("%d/NEW/7", sub.IMSSubscriberID) {
 		t.Fatalf("removal Sh-Notifs %v", fake.removed)
 	}
+	// The subscriber is restored: its identities are not deleted.
+	if len(fake.deleted) != 1 || fake.deleted[0] {
+		t.Fatalf("identities deleted %v, want false", fake.deleted)
+	}
+	if len(fake.restored) != 0 {
+		t.Fatalf("Sh-Notifs for unchanged data %v", fake.restored)
+	}
 	var rows []models.ShRepositoryData
 	s.db.Find(&rows)
 	var subs []models.ShSubscription
@@ -160,15 +174,32 @@ func TestBackupRestoreShRepositoryData(t *testing.T) {
 		t.Fatalf("after restore: data %+v, subscriptions %+v", rows, subs)
 	}
 
+	// Kept data changed after the backup: the restore puts the backed-up
+	// content and Sequence Number back and notifies them (Q119 a).
+	s.db.Model(&models.ShRepositoryData{}).Where("service_indication = ?", "KEPT").
+		Updates(map[string]interface{}{"sequence_number": 9, "service_data": "<changed/>"})
+	fake.removed = nil
+	if _, err := s.restore(ctx, doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.removed) != 0 || len(fake.restored) != 1 || fake.restored[0] != fmt.Sprintf("%d/KEPT/2/<k/>", sub.IMSSubscriberID) {
+		t.Fatalf("removed %v, restored %v", fake.removed, fake.restored)
+	}
+	fake.restored = nil
+
 	// The subscriber ID now names another subscriber: its data counts as
 	// removed for the ASs subscribed to the old one.
 	doc.IMSSubscribers[0].MSISDN = "15550199"
-	fake.removed = nil
+	fake.removed, fake.deleted = nil, nil
 	if _, err := s.restore(ctx, doc); err != nil {
 		t.Fatal(err)
 	}
 	if len(fake.removed) != 1 || fake.removed[0] != fmt.Sprintf("%d/KEPT/2", sub.IMSSubscriberID) {
 		t.Fatalf("removal Sh-Notifs %v", fake.removed)
+	}
+	// The MSISDN is not in the backup: its identities are deleted (Q124 a).
+	if len(fake.deleted) != 1 || !fake.deleted[0] {
+		t.Fatalf("identities deleted %v, want true", fake.deleted)
 	}
 }
 
@@ -196,6 +227,9 @@ func TestDeleteIMSSubscriberNotifiesRepositoryDataRemoval(t *testing.T) {
 	}
 	if len(fake.removed) != 2 || fake.removed[0] != fmt.Sprintf("%d/A/65535", sub.IMSSubscriberID) {
 		t.Fatalf("removal Sh-Notifs %v", fake.removed)
+	}
+	if len(fake.deleted) != 2 || !fake.deleted[0] || !fake.deleted[1] {
+		t.Fatalf("identities deleted %v, want true for both", fake.deleted)
 	}
 	var n int64
 	s.db.Model(&models.ShRepositoryData{}).Count(&n)

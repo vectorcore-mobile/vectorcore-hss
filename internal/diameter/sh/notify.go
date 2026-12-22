@@ -12,6 +12,7 @@ package sh
 import (
 	"bytes"
 	"context"
+	"encoding/xml"
 
 	"go.uber.org/zap"
 )
@@ -19,12 +20,15 @@ import (
 // notifyRepositoryData sends the Sh-Notif for a change of one IMS
 // subscriber's repository data to the subscribed ASs. serviceData nil is a
 // removal. exceptHost is the AS that made the change (a PUR), "" for a
-// change made in the HSS itself.
+// change made in the HSS itself. identitiesDeleted: the subscriber's Public
+// Identities are deleted with the data (IMS subscriber deleted), so each
+// AS's Sh-Notif also names the identity it subscribed with in
+// DeletedIdentities.
 //
 // Run on the node where the change happens, never for a change replicated
 // in (operator, Q111).
 func (h *Handlers) notifyRepositoryData(ctx context.Context, imsSubscriberID int, serviceIndication string,
-	sequenceNumber int, serviceData *string, exceptHost string) {
+	sequenceNumber int, serviceData *string, exceptHost string, identitiesDeleted bool) {
 	if h.repoData == nil {
 		return
 	}
@@ -43,10 +47,8 @@ func (h *Handlers) notifyRepositoryData(ctx context.Context, imsSubscriberID int
 	// ServiceData element"; §6.1.2.1 step 6: "with that Service Indication
 	// and Sequence Number to be deleted" - the removing PUR's (D3).
 	var b bytes.Buffer
-	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?><Sh-Data>`)
 	writeRepositoryData(&b, serviceIndication, sequenceNumber, serviceData)
-	b.WriteString(`</Sh-Data>`)
-	data := b.String()
+	repository := b.String()
 
 	now := h.now()
 	// Stored Origin-Hosts are lower case without a trailing dot
@@ -75,7 +77,7 @@ func (h *Handlers) notifyRepositoryData(ctx context.Context, imsSubscriberID int
 			userName:       s.UserName,
 			destHost:       s.OriginHost,
 			destRealm:      s.OriginRealm,
-			userData:       data,
+			userData:       notifyDocument(repository, s.UserIdentity, identitiesDeleted),
 		})
 	}
 	if len(expired) > 0 {
@@ -92,6 +94,31 @@ func (h *Handlers) notifyRepositoryData(ctx context.Context, imsSubscriberID int
 				zap.String("service_indication", serviceIndication), zap.Error(err))
 		}
 	}
+}
+
+// notifyDocument is the Sh-Data of one Sh-Notif: the RepositoryData element
+// and, when the Public Identities are deleted, DeletedIdentities with the
+// identity the AS subscribed with. TS 29.328 §6.1.4.1: "Removal of Public
+// Identity for which the AS has any active subscription shall be indicated
+// in the DeletedIdentities element"; Annex C.1: "If Public Identity(ies) are
+// deleted and the AS has any subscription active for the deleted
+// identity(ies), the HSS shall notify the AS of the deletion of the
+// identity(ies) using the class DeletedIdentities". ShDataType_Rel17.xsd:
+// tSh-Data has RepositoryData before Extension (tSh-Data-Extension), whose
+// Extension (tSh-Data-Extension2) holds DeletedIdentities (tPublicIdentity:
+// IMSPublicIdentity). One document per Service-Indication, the removal and
+// the deleted identity together (operator, Q124 a).
+func notifyDocument(repository, userIdentity string, identitiesDeleted bool) string {
+	var b bytes.Buffer
+	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?><Sh-Data>`)
+	b.WriteString(repository)
+	if identitiesDeleted {
+		b.WriteString(`<Extension><Extension><DeletedIdentities><IMSPublicIdentity>`)
+		_ = xml.EscapeText(&b, []byte(userIdentity))
+		b.WriteString(`</IMSPublicIdentity></DeletedIdentities></Extension></Extension>`)
+	}
+	b.WriteString(`</Sh-Data>`)
+	return b.String()
 }
 
 // RemoveUnauthorizedSubscriptions deletes the subscriptions of ASs whose
@@ -136,6 +163,23 @@ func (h *Handlers) RemoveUnauthorizedSubscriptions(ctx context.Context) {
 // subscriptions to Notifications for the removed Repository Data shall be
 // deleted". The Sequence Number is that of a removal from another entity,
 // the stored one plus one (Q116 a). Every subscribed AS is told.
-func (h *Handlers) NotifyRepositoryDataRemoved(ctx context.Context, imsSubscriberID int, serviceIndication string, storedSequenceNumber int) {
-	h.notifyRepositoryData(ctx, imsSubscriberID, serviceIndication, nextSequenceNumber(storedSequenceNumber), nil, "")
+//
+// identitiesDeleted: the IMS subscriber, and so its Public Identities, is
+// deleted (or gone after a restore); each Sh-Notif then also carries
+// DeletedIdentities (§6.1.4.1; operator, Q118 c, Q124 a).
+func (h *Handlers) NotifyRepositoryDataRemoved(ctx context.Context, imsSubscriberID int, serviceIndication string, storedSequenceNumber int, identitiesDeleted bool) {
+	h.notifyRepositoryData(ctx, imsSubscriberID, serviceIndication, nextSequenceNumber(storedSequenceNumber), nil, "", identitiesDeleted)
+}
+
+// NotifyRepositoryDataRestored sends the Sh-Notif for repository data that a
+// restore kept but changed (content or Sequence Number): the restored
+// content with the restored Sequence Number, to every subscribed AS
+// (operator, Q119 a). TS 29.328 §6.1.4: the HSS notifies the AS of changes
+// in the data it subscribed to; §6.1.4.1: "When data repository is updated
+// Service-Indication and Sequence Number shall also be part of the
+// information element User-Data". The AS then holds the number stored in
+// the HSS (TS 29.364 §8.1, "HSS and AS shall use Sequence Number information
+// to ensure data synchronization").
+func (h *Handlers) NotifyRepositoryDataRestored(ctx context.Context, imsSubscriberID int, serviceIndication string, sequenceNumber int, serviceData string) {
+	h.notifyRepositoryData(ctx, imsSubscriberID, serviceIndication, sequenceNumber, &serviceData, "", false)
 }

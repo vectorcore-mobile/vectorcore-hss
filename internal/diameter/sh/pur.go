@@ -37,9 +37,10 @@ func (r shResult) Error() string { return fmt.Sprintf("experimental result %d", 
 
 // PUR handles a Profile-Update-Request (Sh-Update), under the Sh feature
 // negotiation of TS 29.229 §7.2.1: Update-Eff or Update-Eff-Enhance required
-// with the M bit gets DIAMETER_ERROR_FEATURE_UNSUPPORTED (Q79).
+// with the M bit gets DIAMETER_ERROR_FEATURE_UNSUPPORTED (Q79). Notif-Eff,
+// which has no effect on a PUR, is accepted (TS 29.229 §7.2; Q133).
 func (h *Handlers) PUR(conn diam.Conn, msg *diam.Message) (*diam.Message, error) {
-	return h.withFeatures(conn, msg, h.pur)
+	return h.withFeatures(conn, msg, shFeatures, h.pur)
 }
 
 func (h *Handlers) pur(_ diam.Conn, msg *diam.Message) (*diam.Message, error) {
@@ -177,7 +178,7 @@ func (h *Handlers) pur(_ diam.Conn, msg *diam.Message) (*diam.Message, error) {
 	if !removed {
 		serviceData = up.ServiceData
 	}
-	h.notifyRepositoryData(ctx, sub.IMSSubscriberID, up.ServiceIndication, up.SequenceNumber, serviceData, originHostOf(msg))
+	h.notifyRepositoryData(ctx, sub.IMSSubscriberID, up.ServiceIndication, up.SequenceNumber, serviceData, originHostOf(msg), false)
 	// SH-5: replicate the change; the peer sends no Sh-Notif for it (Q111).
 	h.pub.PublishShRepositoryData(geored.PayloadShRepositoryData{MSISDN: sub.MSISDN,
 		ServiceIndication: up.ServiceIndication, SequenceNumber: up.SequenceNumber, ServiceData: serviceData, LastModified: at})

@@ -148,8 +148,10 @@ func shDataByKey(ctx context.Context, db *gorm.DB) (map[shDataKey]models.ShRepos
 // restore applies a backup (applyRestore), then handles the Sh repository
 // data it removed: each subscribed AS gets the removal Sh-Notif and the
 // subscriptions to it are deleted (TS 29.328 §6.1.4.1, §6.1.2.1 step 6;
-// operator, Q118 c), not a silent delete. Subscriptions themselves are not
-// in the backup (Q112); any left without data are deleted.
+// operator, Q118 c), not a silent delete. Data it kept but changed (content
+// or Sequence Number) gets the Sh-Notif with the restored data (Q119 a).
+// Subscriptions themselves are not in the backup (Q112); any left without
+// data are deleted. A restore applies to this node only (Q120 a).
 func (s *Server) restore(ctx context.Context, doc *BackupDocument) ([]RestoreTableResult, error) {
 	before, err := shDataByKey(ctx, s.db)
 	if err != nil {
@@ -163,13 +165,36 @@ func (s *Server) restore(ctx context.Context, doc *BackupDocument) ([]RestoreTab
 	if err != nil {
 		return nil, fmt.Errorf("read sh_repository_data: %w", err)
 	}
-	var removed []models.ShRepositoryData
+	var removed, changed []models.ShRepositoryData
+	type rowKey struct {
+		sub int
+		si  string
+	}
+	gone := map[rowKey]bool{} // a removed row whose MSISDN is not restored
+	var kept []string
+	if err := s.db.WithContext(ctx).Model(&models.IMSSubscriber{}).Pluck("msisdn", &kept).Error; err != nil {
+		return nil, fmt.Errorf("read ims_subscriber: %w", err)
+	}
+	restored := make(map[string]bool, len(kept))
+	for _, m := range kept {
+		restored[m] = true
+	}
 	for k, r := range before {
-		if a, ok := after[k]; !ok || a.IMSSubscriberID != r.IMSSubscriberID {
+		a, ok := after[k]
+		switch {
+		case !ok || a.IMSSubscriberID != r.IMSSubscriberID:
 			removed = append(removed, r)
+			// The IMS subscriber (by MSISDN) is not in the backup: its Public
+			// Identities are deleted too (Q118 c "same rule", Q124 a).
+			gone[rowKey{r.IMSSubscriberID, r.ServiceIndication}] = !restored[k.msisdn]
+		case a.SequenceNumber != r.SequenceNumber || a.ServiceData != r.ServiceData:
+			changed = append(changed, a)
 		}
 	}
-	s.notifyRepositoryDataRemoved(ctx, removed)
+	s.notifyRepositoryDataRemoved(ctx, removed, func(r models.ShRepositoryData) bool {
+		return gone[rowKey{r.IMSSubscriberID, r.ServiceIndication}]
+	})
+	s.notifyRepositoryDataRestored(ctx, changed)
 	// Without Sh (no notifier), and for anything else left without data.
 	res := s.db.WithContext(ctx).Where(`sh_subscription.data_reference = 0 AND NOT EXISTS (SELECT 1 FROM sh_repository_data d
 		WHERE d.ims_subscriber_id = sh_subscription.ims_subscriber_id AND d.service_indication = sh_subscription.service_indication)`).
