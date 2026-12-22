@@ -175,7 +175,12 @@ func applyEvent(ctx context.Context, store repository.Repository, e Event, log *
 			log.Warn("geored: bad serving_aaa payload", zap.Error(err))
 			return
 		}
-		applyServingAAA(ctx, store, p)
+		rule := repository.ReplaceUnlessNewer
+		if p.ServingAAA == nil && p.Timestamp == nil {
+			// A clear from a node that does not send its time yet.
+			rule = repository.ReplaceAlways
+		}
+		applyServingAAA(ctx, store, p, rule)
 
 	case EventPGWIdentityPut:
 		var p PayloadPGWIdentity

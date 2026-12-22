@@ -304,9 +304,10 @@ func (s *Store) UpdateServingAAA(ctx context.Context, imsi string, update *repos
 	updates := map[string]interface{}{
 		"serving_aaa":           update.ServingAAA,
 		"serving_aaa_realm":     update.Realm,
-		"serving_aaa_timestamp": update.Timestamp,
+		"serving_aaa_timestamp": utcTime(update.Timestamp),
 	}
-	return s.db.WithContext(ctx).Model(&models.Subscriber{}).Where("imsi = ?", imsi).Updates(updates).Error
+	return replaceRule(s.db.WithContext(ctx).Model(&models.Subscriber{}).Where("imsi = ?", imsi),
+		"serving_aaa_timestamp", update.Rule, update.Timestamp).Updates(updates).Error
 }
 
 func (s *Store) UpdateServingVLR(ctx context.Context, imsi string, update *repository.ServingVLRUpdate) error {

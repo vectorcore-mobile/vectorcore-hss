@@ -46,9 +46,12 @@ func (h *Handlers) setServingAAA(ctx context.Context, sub *models.Subscriber, ho
 	h.applyServingAAA(ctx, sub, update, host)
 }
 
-// clearServingAAA removes the 3GPP AAA Server name for sub.
+// clearServingAAA removes the 3GPP AAA Server name for sub. The time of the
+// removal is stored and replicated, so that an older entry of a GeoRed peer
+// does not bring the name back.
 func (h *Handlers) clearServingAAA(ctx context.Context, sub *models.Subscriber, host string) {
-	h.applyServingAAA(ctx, sub, &repository.ServingAAAUpdate{}, host)
+	now := time.Now().UTC()
+	h.applyServingAAA(ctx, sub, &repository.ServingAAAUpdate{Timestamp: &now}, host)
 }
 
 func (h *Handlers) applyServingAAA(ctx context.Context, sub *models.Subscriber, update *repository.ServingAAAUpdate, host string) {

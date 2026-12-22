@@ -33,6 +33,20 @@ type Snapshot struct {
 	// nodes.
 	ShRepositoryData []PayloadShRepositoryData `json:"sh_repository_data,omitempty"`
 	ShSubscriptions  []PayloadShSubscription   `json:"sh_subscriptions,omitempty"`
+	// Cleared: absent in snapshots from older nodes, ignored by them.
+	Cleared SnapshotCleared `json:"cleared"`
+}
+
+// SnapshotCleared holds the entries that were cleared (purge, deregistration):
+// no name, and the time they were cleared, for a peer that missed the event.
+// They are apart from the lists of Snapshot because older nodes apply those
+// without comparing timestamps, and would lose current registrations.
+type SnapshotCleared struct {
+	ServingMMEs []PayloadServingMME `json:"serving_mmes,omitempty"`
+	ServingVLRs []PayloadServingVLR `json:"serving_vlrs,omitempty"`
+	ServingMSCs []PayloadServingMSC `json:"serving_mscs,omitempty"`
+	ServingAAAs []PayloadServingAAA `json:"serving_aaas,omitempty"`
+	IMSSCSCFs   []PayloadIMSSCSCF   `json:"ims_scscfs,omitempty"`
 }
 
 type SnapshotSQN struct {
@@ -70,6 +84,7 @@ func BuildSnapshot(ctx context.Context, store repository.Repository) (*Snapshot,
 	if err == nil {
 		for _, s := range subs {
 			imsiByID[s.SubscriberID] = s.IMSI
+			addCleared(&snap.Cleared, &s)
 			if s.ServingAAA != nil {
 				snap.ServingAAAs = append(snap.ServingAAAs, PayloadServingAAA{
 					IMSI:            s.IMSI,
@@ -154,6 +169,19 @@ func BuildSnapshot(ctx context.Context, store repository.Repository) (*Snapshot,
 					RestorationInfo: restorationOf(s.SCSCFRestorationInfo),
 				})
 			}
+			if s.SCSCF == nil && s.SCSCFTimestamp != nil {
+				// TS 29.228 §6.1.2.1: "set the registration state of the
+				// Public User Identity to Not Registered and clear the S-CSCF
+				// name and any S-CSCF Restoration Information".
+				snap.Cleared.IMSSCSCFs = append(snap.Cleared.IMSSCSCFs, PayloadIMSSCSCF{
+					MSISDN:          s.MSISDN,
+					Timestamp:       s.SCSCFTimestamp,
+					RegState:        s.SCSCFRegState,
+					AuthPending:     s.SCSCFAuthPending,
+					ReassignPending: s.SCSCFReassignPending,
+					RestorationInfo: restorationOf(s.SCSCFRestorationInfo),
+				})
+			}
 			if s.PCSCF != nil {
 				ts := ptrTime(s.PCSCFTimestamp)
 				snap.IMSPCSCFs = append(snap.IMSPCSCFs, PayloadIMSPCSCF{
@@ -187,6 +215,44 @@ func BuildSnapshot(ctx context.Context, store repository.Repository) (*Snapshot,
 	addShSnapshot(ctx, store, imsSubs, snap)
 
 	return snap, nil
+}
+
+// addCleared adds the serving nodes of s that were cleared. One that never was
+// set has no timestamp. Nothing clears a serving SGSN or a P-CSCF.
+func addCleared(c *SnapshotCleared, s *models.Subscriber) {
+	if s.ServingMME == nil && s.ServingMMETimestamp != nil {
+		c.ServingMMEs = append(c.ServingMMEs, PayloadServingMME{IMSI: s.IMSI, Timestamp: s.ServingMMETimestamp,
+			MMERegisteredForSMS: s.MMERegisteredForSMS})
+	}
+	if s.ServingVLR == nil && s.ServingVLRTimestamp != nil {
+		c.ServingVLRs = append(c.ServingVLRs, PayloadServingVLR{IMSI: s.IMSI, Timestamp: s.ServingVLRTimestamp})
+	}
+	if s.ServingMSC == nil && s.ServingMSCTimestamp != nil {
+		c.ServingMSCs = append(c.ServingMSCs, PayloadServingMSC{IMSI: s.IMSI, Timestamp: s.ServingMSCTimestamp})
+	}
+	if s.ServingAAA == nil && s.ServingAAATimestamp != nil {
+		c.ServingAAAs = append(c.ServingAAAs, PayloadServingAAA{IMSI: s.IMSI, Timestamp: s.ServingAAATimestamp})
+	}
+}
+
+// applyCleared clears the stored entries that are older than the peer's
+// cleared ones. Store-only: the node that cleared them did the signalling.
+func applyCleared(ctx context.Context, store repository.Repository, c *SnapshotCleared) {
+	for _, e := range c.ServingMMEs {
+		applyServingMME(ctx, store, e, repository.ReplaceIfOlder)
+	}
+	for _, e := range c.ServingVLRs {
+		applyServingVLR(ctx, store, e, repository.ReplaceIfOlder)
+	}
+	for _, e := range c.ServingMSCs {
+		applyServingMSC(ctx, store, e, repository.ReplaceIfOlder)
+	}
+	for _, e := range c.ServingAAAs {
+		applyServingAAA(ctx, store, e, repository.ReplaceIfOlder)
+	}
+	for _, e := range c.IMSSCSCFs {
+		applyIMSSCSCF(ctx, store, e, repository.ReplaceIfOlder)
+	}
 }
 
 // ── apply helpers (also used by applySnapshot in manager.go) ─────────────────
@@ -390,8 +456,9 @@ func pgwIdentityPayload(imsi string, p *models.PGWIdentity) PayloadPGWIdentity {
 
 // applyServingAAA stores (or clears) the serving AAA received from a peer.
 // Store-only: no SWx/S6a signalling is triggered on this node.
-func applyServingAAA(ctx context.Context, store repository.Repository, p PayloadServingAAA) {
+func applyServingAAA(ctx context.Context, store repository.Repository, p PayloadServingAAA, rule repository.StoredTimestampRule) {
 	_ = store.UpdateServingAAA(ctx, p.IMSI, &repository.ServingAAAUpdate{
+		Rule:       rule,
 		ServingAAA: p.ServingAAA,
 		Realm:      p.ServingAAARealm,
 		Timestamp:  p.Timestamp,
@@ -430,18 +497,11 @@ func applyPGWIdentityDel(ctx context.Context, store repository.Repository, p Pay
 
 // applySnapshotNon3GPP applies serving AAA and PGW identities from a peer's
 // snapshot. Newer timestamp wins, so a resync never overwrites fresher local
-// state. Like the rest of the snapshot it only adds/updates: entries missing
-// from the peer are not deleted here (deletions travel as events).
+// state. PGW identities missing from the peer are not deleted here (their
+// deletions travel as events only); a cleared AAA is in Snapshot.Cleared.
 func applySnapshotNon3GPP(ctx context.Context, store repository.Repository, snap *Snapshot) {
 	for _, e := range snap.ServingAAAs {
-		sub, err := store.GetSubscriberByIMSI(ctx, e.IMSI)
-		if err != nil {
-			continue
-		}
-		if sub.ServingAAATimestamp != nil && (e.Timestamp == nil || !e.Timestamp.After(*sub.ServingAAATimestamp)) {
-			continue
-		}
-		applyServingAAA(ctx, store, e)
+		applyServingAAA(ctx, store, e, repository.ReplaceIfOlder)
 	}
 	for _, e := range snap.PGWIdentities {
 		sub, err := store.GetSubscriberByIMSI(ctx, e.IMSI)

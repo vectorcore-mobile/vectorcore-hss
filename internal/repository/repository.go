@@ -206,6 +206,8 @@ type ServingAAAUpdate struct {
 	ServingAAA *string
 	Realm      *string
 	Timestamp  *time.Time
+	// Rule compares Timestamp with the stored one.
+	Rule StoredTimestampRule
 }
 
 type ServingSGSNUpdate struct {
