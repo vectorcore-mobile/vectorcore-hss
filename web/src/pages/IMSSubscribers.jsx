@@ -401,7 +401,7 @@ function IMSModal({ row, onClose, onSaved, subscriberList, ifcProfiles }) {
             </select>
           </div>
           <div className="form-group">
-            <label className="form-label">Display Name (Caller ID Name)</label>
+            <label className="form-label">Caller ID Name</label>
             <input
               className="input"
               value={form.display_name}
