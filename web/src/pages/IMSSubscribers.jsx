@@ -269,10 +269,12 @@ function IMSModal({ row, onClose, onSaved, subscriberList, ifcProfiles }) {
     imsi: row.imsi || '',
     msisdn: row.msisdn || '',
     ifc_profile_id: row.ifc_profile_id != null ? String(row.ifc_profile_id) : '',
+    display_name: row.display_name || '',
   } : {
     imsi: '',
     msisdn: '',
     ifc_profile_id: '',
+    display_name: '',
   })
   const [saving, setSaving] = useState(false)
   const { requestClose: guardedClose, confirming, confirmDiscard, cancelDiscard } = useConfirmClose(dirty, onClose)
@@ -333,6 +335,7 @@ function IMSModal({ row, onClose, onSaved, subscriberList, ifcProfiles }) {
         msisdn: form.msisdn,
         imsi: form.imsi,
         ...(form.ifc_profile_id !== '' && { ifc_profile_id: parseInt(form.ifc_profile_id, 10) }),
+        display_name: form.display_name.trim(),
       }
       if (isEdit) {
         await updateIMSSubscriber(row.ims_subscriber_id, payload)
@@ -396,6 +399,21 @@ function IMSModal({ row, onClose, onSaved, subscriberList, ifcProfiles }) {
                 <option key={p.ifc_profile_id} value={String(p.ifc_profile_id)}>{p.name}</option>
               ))}
             </select>
+          </div>
+          <div className="form-group">
+            <label className="form-label">Display Name</label>
+            <input
+              className="input"
+              value={form.display_name}
+              onChange={e => set('display_name', e.target.value)}
+              maxLength={15}
+              pattern="[ -~]*"
+              title="Up to 15 letters, digits, spaces and punctuation (ASCII)"
+              placeholder="Name shown to called users"
+            />
+            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 4 }}>
+              Used where the IFC profile has {'{display_name}'}. A change applies at the phone's next re-registration.
+            </div>
           </div>
 
         </div>

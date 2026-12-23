@@ -1438,6 +1438,7 @@ IMS (IP Multimedia Subsystem) subscriber profile. Populated when Cx/Sh interface
 | `msisdn_list` | string | no | Semicolon-separated additional MSISDNs |
 | `imsi` | string | no | Associated IMSI |
 | `ifc_profile_id` | int | no | FK -> IFC Profile (Initial Filter Criteria) |
+| `display_name` | string | no | Caller name, placed in the user profile by `{display_name}` in the IFC profile. At most 15 printable ASCII characters. A PUT without it clears it. A change is pushed to the S-CSCF (Cx PPR) and reaches calls at the phone's next re-registration |
 | `scscf` | string | auto | Serving CSCF URI (set by Cx SAR) |
 | `pcscf` | string | auto | Proxy CSCF URI (set by Cx UAR) |
 | `sh_profile` | string | no | Legacy Sh profile XML blob, kept but no longer served over Sh (use repository data) |
@@ -1531,6 +1532,7 @@ The HSS substitutes the following placeholders in `xml_data` at serve time:
 |-------------|---------------|--------|
 | `{msisdn}` | Subscriber MSISDN | IMS subscriber record |
 | `{imsi}` | Subscriber IMSI | IMS subscriber record |
+| `{display_name}` | Subscriber display name, XML-escaped; empty if none is set | IMS subscriber record |
 | `{mcc}` | Mobile Country Code | `hss.MCC` in config.yaml |
 | `{mnc}` | Mobile Network Code | `hss.MNC` in config.yaml |
 
@@ -1538,6 +1540,20 @@ Use these to write one profile that works for any subscriber:
 ```xml
 <Identity>sip:+{msisdn}@ims.mnc{mnc}.mcc{mcc}.3gppnetwork.org</Identity>
 <ServerName>sip:tas.ims.mnc{mnc}.mcc{mcc}.3gppnetwork.org</ServerName>
+```
+
+To send the caller name, put `DisplayName` in each `<PublicIdentity>`, before `AliasIdentityGroupID` if present (3GPP TS 29.228 Annex E). IFC profiles are not replicated by GeoRed: change them on each node.
+```xml
+<PublicIdentity>
+  <Identity>tel:+{msisdn}</Identity>
+  <Extension>
+    <IdentityType>0</IdentityType>
+    <Extension>
+      <DisplayName>{display_name}</DisplayName>
+      <AliasIdentityGroupID>1</AliasIdentityGroupID>
+    </Extension>
+  </Extension>
+</PublicIdentity>
 ```
 
 #### Endpoints

@@ -424,6 +424,10 @@ type IMSSubscriber struct {
 	PCSCFActiveSession *string    `gorm:"column:pcscf_active_session;size:512"               json:"pcscf_active_session,omitempty"`
 	PCSCFTimestamp     *time.Time `gorm:"column:pcscf_timestamp"                             json:"pcscf_timestamp,omitempty"`
 	PCSCFPeer          *string    `gorm:"column:pcscf_peer;size:512"                         json:"pcscf_peer,omitempty"`
+	// DisplayName "allows a name to be associated with a Public Identity"
+	// (TS 29.228 Annex B.2.1). One name for all identities of the subscriber;
+	// the iFC profile places it with {display_name}.
+	DisplayName        *string    `gorm:"column:display_name;size:15"                        json:"display_name,omitempty" doc:"Caller name for {display_name} in the iFC profile; at most 15 printable ASCII characters"`
 	XCAPProfile        *string    `gorm:"column:xcap_profile;type:text"                      json:"xcap_profile,omitempty"`
 	ShProfile          *string    `gorm:"column:sh_profile;type:text"                        json:"sh_profile,omitempty"`
 	SCSCF              *string    `gorm:"column:scscf;size:512"                              json:"scscf,omitempty"`

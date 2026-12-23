@@ -12,7 +12,7 @@ import { getIFCProfiles, createIFCProfile, updateIFCProfile, deleteIFCProfile, g
 
 // TS 23.003 §13.4: the canonical Tel URI of a Public User Identity is "tel:+<CC><NDC><SN>"
 // (a global number). {msisdn} is stored without the "+", so the template adds it.
-const DEFAULT_IFC_TEMPLATE = `<!--VectorCore iFC Template. Variables: {imsi} {msisdn} {mnc} {mcc}-->
+const DEFAULT_IFC_TEMPLATE = `<!--VectorCore iFC Template. Variables: {imsi} {msisdn} {mnc} {mcc} {display_name}-->
 <PublicIdentity>
     <Identity>sip:+{msisdn}@ims.mnc{mnc}.mcc{mcc}.3gppnetwork.org</Identity>
     <Extension>
