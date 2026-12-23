@@ -401,7 +401,7 @@ function IMSModal({ row, onClose, onSaved, subscriberList, ifcProfiles }) {
             </select>
           </div>
           <div className="form-group">
-            <label className="form-label">Display Name</label>
+            <label className="form-label">Display Name (Caller ID Name)</label>
             <input
               className="input"
               value={form.display_name}
@@ -412,7 +412,7 @@ function IMSModal({ row, onClose, onSaved, subscriberList, ifcProfiles }) {
               placeholder="Name shown to called users"
             />
             <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 4 }}>
-              Used where the IFC profile has {'{display_name}'}. A change applies at the phone's next re-registration.
+              The caller ID name shown to the people this subscriber calls. Used where the IFC profile has {'{display_name}'}. A change applies at the phone's next re-registration.
             </div>
           </div>
 
