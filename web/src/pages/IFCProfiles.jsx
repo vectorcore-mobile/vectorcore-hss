@@ -12,12 +12,15 @@ import { getIFCProfiles, createIFCProfile, updateIFCProfile, deleteIFCProfile, g
 
 // TS 23.003 §13.4: the canonical Tel URI of a Public User Identity is "tel:+<CC><NDC><SN>"
 // (a global number). {msisdn} is stored without the "+", so the template adds it.
+// TS 29.228 Annex E, tPublicIdentityExtension2: DisplayName comes before
+// AliasIdentityGroupID; it is empty for a subscriber without a display name.
 const DEFAULT_IFC_TEMPLATE = `<!--VectorCore iFC Template. Variables: {imsi} {msisdn} {mnc} {mcc} {display_name}-->
 <PublicIdentity>
     <Identity>sip:+{msisdn}@ims.mnc{mnc}.mcc{mcc}.3gppnetwork.org</Identity>
     <Extension>
         <IdentityType>0</IdentityType>
         <Extension>
+            <DisplayName>{display_name}</DisplayName>
             <AliasIdentityGroupID>1</AliasIdentityGroupID>
         </Extension>
     </Extension>
@@ -27,6 +30,7 @@ const DEFAULT_IFC_TEMPLATE = `<!--VectorCore iFC Template. Variables: {imsi} {ms
     <Extension>
         <IdentityType>0</IdentityType>
         <Extension>
+            <DisplayName>{display_name}</DisplayName>
             <AliasIdentityGroupID>1</AliasIdentityGroupID>
         </Extension>
     </Extension>
@@ -35,6 +39,9 @@ const DEFAULT_IFC_TEMPLATE = `<!--VectorCore iFC Template. Variables: {imsi} {ms
      <Identity>sip:{imsi}@ims.mnc{mnc}.mcc{mcc}.3gppnetwork.org</Identity> 
      <Extension>
           <IdentityType>0</IdentityType> 
+          <Extension>
+              <DisplayName>{display_name}</DisplayName>
+          </Extension>
      </Extension>
  </PublicIdentity>
 
