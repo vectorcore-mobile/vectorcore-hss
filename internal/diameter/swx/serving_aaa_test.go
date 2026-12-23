@@ -236,6 +236,9 @@ func TestSARDeregistrationClearsServingAAA(t *testing.T) {
 	if store.sub.ServingAAA != nil || store.sub.ServingAAARealm != nil {
 		t.Fatalf("serving AAA not cleared: %v", store.sub.ServingAAA)
 	}
+	if u := store.aaaUpdates[len(store.aaaUpdates)-1]; u.Timestamp == nil {
+		t.Fatal("serving AAA cleared without the time")
+	}
 	// A second deregistration finds no AAA on record: UNABLE_TO_COMPLY, no write.
 	n := len(store.aaaUpdates)
 	if code, _ := sarResult(t, h, sarWithType(pgwTestIMSI, sarAdministrativeDeregistration)); code != diam.UnableToComply {

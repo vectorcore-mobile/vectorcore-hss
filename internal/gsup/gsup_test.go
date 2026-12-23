@@ -681,31 +681,84 @@ func TestGSUP_UpdateLocation_Timeout(t *testing.T) {
 	expectNoFrame(t, conn, 200*time.Millisecond)
 }
 
+type vlrRecPub struct {
+	geored.NoopTypedPublisher
+	vlr chan geored.PayloadServingVLR
+	msc chan geored.PayloadServingMSC
+}
+
+func (r *vlrRecPub) PublishServingVLR(p geored.PayloadServingVLR) { r.vlr <- p }
+func (r *vlrRecPub) PublishServingMSC(p geored.PayloadServingMSC) { r.msc <- p }
+
+// A purge from the serving VLR/MSC (the test peer, "osmomsc-test") is
+// replicated with its time. One from another VLR is acknowledged and changes
+// nothing (TS 23.012 §4.4.2.1); an unknown IMSI is an error (TS 29.002
+// §8.1.6.3, Unknown Subscriber).
 func TestGSUP_PurgeMS(t *testing.T) {
-	addr := newTestServer(t)
-	conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
-	if err != nil {
-		t.Fatalf("dial: %v", err)
-	}
-	defer conn.Close()
+	self, other := "osmomsc-test", "osmomsc-other"
+	for _, tc := range []struct {
+		name     string
+		imsi     string
+		vlr, msc *string
+		answer   byte
+		purged   bool
+	}{
+		{"serving VLR", testIMSI, &self, &self, MsgPurgeMSRes, true},
+		{"other VLR", testIMSI, &other, &other, MsgPurgeMSRes, false},
+		{"none stored", testIMSI, nil, nil, MsgPurgeMSRes, false},
+		{"unknown IMSI", "001019999999999", &self, &self, MsgPurgeMSErr, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pub := &vlrRecPub{vlr: make(chan geored.PayloadServingVLR, 1), msc: make(chan geored.PayloadServingMSC, 1)}
+			addr := newTestServer(t, func(s *Server) {
+				s.pub = pub
+				sub := s.store.(*mockStore).sub
+				sub.ServingVLR, sub.ServingMSC = tc.vlr, tc.msc
+			})
+			conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
+			if err != nil {
+				t.Fatalf("dial: %v", err)
+			}
+			defer conn.Close()
+			doHandshake(t, conn)
 
-	doHandshake(t, conn)
+			clientWriteGSUP(t, conn, NewMsg(MsgPurgeMSReq).Add(IEIMSITag, encodeIMSI(tc.imsi)).Bytes())
+			proto, ext, payload := clientReadIPA(t, conn)
+			if proto != ipaProtoOSMO || ext != ipaExtGSUP {
+				t.Fatalf("expected GSUP answer, got proto=0x%02X ext=0x%02X", proto, ext)
+			}
+			resp, err := Decode(payload)
+			if err != nil {
+				t.Fatalf("decode answer: %v", err)
+			}
+			if resp.Type != tc.answer {
+				t.Fatalf("answer 0x%02X, want 0x%02X", resp.Type, tc.answer)
+			}
+			if tc.answer == MsgPurgeMSErr {
+				if c := resp.Get(IECause); c == nil || len(c.Data) != 1 || c.Data[0] != CauseIMSIUnknown {
+					t.Fatalf("cause = %+v, want IMSI unknown", c)
+				}
+			}
 
-	pur := NewMsg(MsgPurgeMSReq).Add(IEIMSITag, encodeIMSI(testIMSI))
-	clientWriteGSUP(t, conn, pur.Bytes())
-
-	proto, ext, payload := clientReadIPA(t, conn)
-	if proto != ipaProtoOSMO || ext != ipaExtGSUP {
-		t.Fatalf("expected GSUP PUA, got proto=0x%02X ext=0x%02X", proto, ext)
+			// Published before the answer.
+			want := 0
+			if tc.purged {
+				want = 1
+			}
+			if len(pub.vlr) != want || len(pub.msc) != want {
+				t.Fatalf("published VLR %d, MSC %d, want %d each", len(pub.vlr), len(pub.msc), want)
+			}
+			if !tc.purged {
+				return
+			}
+			if p := <-pub.vlr; p.IMSI != testIMSI || p.ServingVLR != nil || p.Timestamp == nil {
+				t.Fatalf("published VLR %+v", p)
+			}
+			if p := <-pub.msc; p.IMSI != testIMSI || p.ServingMSC != nil || p.Timestamp == nil {
+				t.Fatalf("published MSC %+v", p)
+			}
+		})
 	}
-	resp, err := Decode(payload)
-	if err != nil {
-		t.Fatalf("decode PUA: %v", err)
-	}
-	if resp.Type != MsgPurgeMSRes {
-		t.Fatalf("expected PurgeMSRes (0x%02X), got 0x%02X", MsgPurgeMSRes, resp.Type)
-	}
-	t.Logf("PUA OK")
 }
 
 func TestGSUP_Ping(t *testing.T) {

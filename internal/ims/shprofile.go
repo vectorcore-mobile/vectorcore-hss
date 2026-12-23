@@ -46,6 +46,20 @@ func BuildCxUserData(sub *models.IMSSubscriber, ifc *models.IFCProfile, mcc, mnc
 		if sub.IMSI != nil {
 			ifcContent = strings.ReplaceAll(ifcContent, "{imsi}", *sub.IMSI)
 		}
+		// TS 29.228 Annex B.2.1: "The attribute DisplayName allows a name to
+		// be associated with a Public Identity." The iFC profile holds the
+		// element (Annex E, tPublicIdentityExtension2, before
+		// AliasIdentityGroupID). Without a name it is empty, which
+		// tDisplayName allows (CxDataType XSD: minLength 0). Free text, so it
+		// is escaped, and replaced last so that a name is never itself read
+		// as a placeholder. "-" is written as a character reference: the
+		// template may name the placeholder in a comment, where "--" is not
+		// well-formed XML.
+		name := ""
+		if sub.DisplayName != nil {
+			name = *sub.DisplayName
+		}
+		ifcContent = strings.ReplaceAll(ifcContent, "{display_name}", strings.ReplaceAll(escapeXML(name), "-", "&#45;"))
 	}
 
 	// TS 29.228 Annex E: IMSSubscription is PrivateID, ServiceProfile (1 to

@@ -106,7 +106,7 @@ func applyEvent(ctx context.Context, store repository.Repository, e Event, log *
 			log.Warn("geored: bad serving_mme payload", zap.Error(err))
 			return
 		}
-		applyServingMME(ctx, store, p)
+		applyServingMME(ctx, store, p, repository.ReplaceUnlessNewer)
 
 	case EventServingSGSN:
 		var p PayloadServingSGSN
@@ -114,7 +114,7 @@ func applyEvent(ctx context.Context, store repository.Repository, e Event, log *
 			log.Warn("geored: bad serving_sgsn payload", zap.Error(err))
 			return
 		}
-		applyServingSGSN(ctx, store, p)
+		applyServingSGSN(ctx, store, p, repository.ReplaceUnlessNewer)
 
 	case EventServingVLR:
 		var p PayloadServingVLR
@@ -122,7 +122,7 @@ func applyEvent(ctx context.Context, store repository.Repository, e Event, log *
 			log.Warn("geored: bad serving_vlr payload", zap.Error(err))
 			return
 		}
-		applyServingVLR(ctx, store, p)
+		applyServingVLR(ctx, store, p, repository.ReplaceUnlessNewer)
 
 	case EventServingMSC:
 		var p PayloadServingMSC
@@ -130,7 +130,7 @@ func applyEvent(ctx context.Context, store repository.Repository, e Event, log *
 			log.Warn("geored: bad serving_msc payload", zap.Error(err))
 			return
 		}
-		applyServingMSC(ctx, store, p)
+		applyServingMSC(ctx, store, p, repository.ReplaceUnlessNewer)
 
 	case EventIMSSCSCF:
 		var p PayloadIMSSCSCF
@@ -138,7 +138,7 @@ func applyEvent(ctx context.Context, store repository.Repository, e Event, log *
 			log.Warn("geored: bad ims_scscf payload", zap.Error(err))
 			return
 		}
-		applyIMSSCSCF(ctx, store, p)
+		applyIMSSCSCF(ctx, store, p, repository.ReplaceUnlessNewer)
 
 	case EventIMSPCSCF:
 		var p PayloadIMSPCSCF
@@ -146,7 +146,7 @@ func applyEvent(ctx context.Context, store repository.Repository, e Event, log *
 			log.Warn("geored: bad ims_pcscf payload", zap.Error(err))
 			return
 		}
-		applyIMSPCSCF(ctx, store, p)
+		applyIMSPCSCF(ctx, store, p, repository.ReplaceUnlessNewer)
 
 	case EventGxSessionAdd:
 		var p PayloadGxSessionAdd
@@ -175,7 +175,12 @@ func applyEvent(ctx context.Context, store repository.Repository, e Event, log *
 			log.Warn("geored: bad serving_aaa payload", zap.Error(err))
 			return
 		}
-		applyServingAAA(ctx, store, p)
+		rule := repository.ReplaceUnlessNewer
+		if p.ServingAAA == nil && p.Timestamp == nil {
+			// A clear from a node that does not send its time yet.
+			rule = repository.ReplaceAlways
+		}
+		applyServingAAA(ctx, store, p, rule)
 
 	case EventPGWIdentityPut:
 		var p PayloadPGWIdentity

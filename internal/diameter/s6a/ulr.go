@@ -153,6 +153,11 @@ func (h *Handlers) ulr(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 			CellID:              mmeUpdate.CellID,
 			ECI:                 mmeUpdate.ECI,
 			LocationTimestamp:   mmeUpdate.LocationTimestamp,
+
+			MMENumberForMTSMS:        mmeUpdate.MMENumberForMTSMS,
+			MMERegisteredForSMS:      mmeUpdate.MMERegisteredForSMS,
+			SMSRegisterRequest:       mmeUpdate.SMSRegisterRequest,
+			SMSRegistrationTimestamp: mmeUpdate.SMSRegistrationTimestamp,
 		})
 	}
 

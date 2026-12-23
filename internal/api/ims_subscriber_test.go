@@ -155,3 +155,56 @@ func TestDeregisterIMSSubscriberReasons(t *testing.T) {
 		t.Fatal("refusal not reported")
 	}
 }
+
+// A changed display name is part of the user profile: it is stored and pushed
+// (TS 29.228 §6.2.2, Annex B.2.1). A blank name clears it.
+func TestUpdateIMSSubscriberDisplayName(t *testing.T) {
+	s := newTestServer(t)
+	cx := &cxRecorder{}
+	s.WithCx(cx)
+	sub, p1, _ := assignedIMSSub(t, s)
+	for i, c := range []struct {
+		name *string
+		want string
+		pprs int
+	}{
+		{sptr(" Test Name "), "Test Name", 1},
+		{sptr("Test Name"), "Test Name", 1},
+		{sptr("Other Name"), "Other Name", 2},
+		{sptr("  "), "", 3},
+		{nil, "", 3},
+	} {
+		body := &models.IMSSubscriber{MSISDN: sub.MSISDN, IMSI: sub.IMSI, IFCProfileID: &p1.IFCProfileID, DisplayName: c.name}
+		if _, err := s.updateIMSSubscriber(context.Background(), &IMSSubscriberUpdateInput{ID: sub.IMSSubscriberID, Body: body}); err != nil {
+			t.Fatalf("step %d: %v", i, err)
+		}
+		var got models.IMSSubscriber
+		if err := s.db.First(&got, sub.IMSSubscriberID).Error; err != nil {
+			t.Fatal(err)
+		}
+		name := ""
+		if got.DisplayName != nil {
+			name = *got.DisplayName
+		}
+		if name != c.want || len(cx.profiles) != c.pprs {
+			t.Errorf("step %d: name %q, %d PPRs; want %q, %d", i, name, len(cx.profiles), c.want, c.pprs)
+		}
+	}
+}
+
+func TestIMSSubscriberDisplayNameRefused(t *testing.T) {
+	s := newTestServer(t)
+	ctx := context.Background()
+	sub, _, _ := assignedIMSSub(t, s)
+	for _, name := range []string{"1234567890123456", "a\r\nb", "a\tb", "a\x7f", "Jos\u00e9"} {
+		if _, err := s.createIMSSubscriber(ctx, &IMSSubscriberCreateInput{Body: &models.IMSSubscriber{MSISDN: "15551230001", DisplayName: sptr(name)}}); err == nil {
+			t.Errorf("create accepted %q", name)
+		}
+		if _, err := s.updateIMSSubscriber(ctx, &IMSSubscriberUpdateInput{ID: sub.IMSSubscriberID, Body: &models.IMSSubscriber{MSISDN: sub.MSISDN, DisplayName: sptr(name)}}); err == nil {
+			t.Errorf("update accepted %q", name)
+		}
+	}
+	if _, err := s.createIMSSubscriber(ctx, &IMSSubscriberCreateInput{Body: &models.IMSSubscriber{MSISDN: "15551230001", DisplayName: sptr("123456789012345")}}); err != nil {
+		t.Errorf("15 characters refused: %v", err)
+	}
+}

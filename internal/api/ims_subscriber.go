@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -130,6 +131,9 @@ func (s *Server) createIMSSubscriber(ctx context.Context, input *IMSSubscriberCr
 		return nil, huma.Error422UnprocessableEntity(err.Error(), err)
 	}
 	input.Body.MSISDN = msisdn
+	if err := normalizeDisplayName(&input.Body.DisplayName); err != nil {
+		return nil, huma.Error422UnprocessableEntity(err.Error(), err)
+	}
 	input.Body.LastModified = time.Now().UTC().Format(time.RFC3339)
 	if err := s.db.WithContext(ctx).Create(input.Body).Error; err != nil {
 		return nil, huma.Error500InternalServerError("db error", err)
@@ -175,6 +179,9 @@ func (s *Server) updateIMSSubscriber(ctx context.Context, input *IMSSubscriberUp
 		return nil, huma.Error422UnprocessableEntity(err.Error(), err)
 	}
 	input.Body.MSISDN = msisdn
+	if err := normalizeDisplayName(&input.Body.DisplayName); err != nil {
+		return nil, huma.Error422UnprocessableEntity(err.Error(), err)
+	}
 	input.Body.LastModified = time.Now().UTC().Format(time.RFC3339)
 	input.Body.IMSSubscriberID = input.ID
 	keepNetworkState(input.Body, &existing)
@@ -222,6 +229,35 @@ func (s *Server) deleteIMSSubscriber(ctx context.Context, input *IMSSubscriberID
 	return nil, nil
 }
 
+// maxDisplayName is the operator's limit, the length of a CNAM name. The Cx
+// schema sets none (TS 29.228 Annex E, tDisplayName: string).
+const maxDisplayName = 15
+
+// normalizeDisplayName trims the name, makes a blank one nil and refuses one
+// that is too long or not printable ASCII (operator). The S-CSCF copies the
+// name into the P-Associated-URI header field (TS 24.229 §5.4.1.2.2F b), so a
+// line break must not get into it.
+func normalizeDisplayName(name **string) error {
+	if *name == nil {
+		return nil
+	}
+	n := strings.Trim(**name, " ")
+	if n == "" {
+		*name = nil
+		return nil
+	}
+	for _, r := range n {
+		if r < 0x20 || r > 0x7e {
+			return errors.New("display_name must contain only printable ASCII characters")
+		}
+	}
+	if len(n) > maxDisplayName {
+		return fmt.Errorf("display_name must be at most %d characters", maxDisplayName)
+	}
+	*name = &n
+	return nil
+}
+
 // keepNetworkState copies the fields the HSS maintains from Cx and Rx
 // signalling (S-CSCF assignment and Cx registration state, TS 29.228
 // §6.1.2.1; P-CSCF) from the stored row into an update body. An update
@@ -239,11 +275,12 @@ func keepNetworkState(body, stored *models.IMSSubscriber) {
 
 // pushIMSProfileIfChanged sends a PPR (TS 29.228 §6.2.2) when an update
 // changed the user profile the S-CSCF holds: the iFC profile (service
-// profile, implicit set, barring) or the MSISDN (the public identities built
-// from it). Only for a subscriber with an S-CSCF name stored. Not when the
-// IMSI changed: §6.2.2 "The Push-Profile-Request shall not be used by the
-// HSS to add, delete, or update the value of the IMSI", and the profile
-// carries the IMSI (Annex E, tIMSSubscriptionExtension).
+// profile, implicit set, barring), the MSISDN (the public identities built
+// from it) or the display name (Annex B.2.1). Only for a subscriber with an
+// S-CSCF name stored. Not when the IMSI changed: §6.2.2 "The
+// Push-Profile-Request shall not be used by the HSS to add, delete, or update
+// the value of the IMSI", and the profile carries the IMSI (Annex E,
+// tIMSSubscriptionExtension).
 func (s *Server) pushIMSProfileIfChanged(before, after *models.IMSSubscriber) {
 	if s.cx == nil || before.SCSCF == nil || *before.SCSCF == "" {
 		return
@@ -255,7 +292,7 @@ func (s *Server) pushIMSProfileIfChanged(before, after *models.IMSSubscriber) {
 			zap.String("msisdn", after.MSISDN))
 		return
 	}
-	if eqi(before.IFCProfileID, after.IFCProfileID) && before.MSISDN == after.MSISDN {
+	if eqi(before.IFCProfileID, after.IFCProfileID) && before.MSISDN == after.MSISDN && eqs(before.DisplayName, after.DisplayName) {
 		return
 	}
 	s.cx.IMSProfileChanged(after.MSISDN)

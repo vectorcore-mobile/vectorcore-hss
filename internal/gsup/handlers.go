@@ -360,14 +360,49 @@ func (s *Server) handlePUR(p *peer, msg *Msg) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	_ = s.store.UpdateServingVLR(ctx, imsi, &repository.ServingVLRUpdate{
-		ServingVLR: nil,
-		Timestamp:  nil,
-	})
-	_ = s.store.UpdateServingMSC(ctx, imsi, &repository.ServingMSCUpdate{
-		ServingMSC: nil,
-		Timestamp:  nil,
-	})
+	sub, err := s.store.GetSubscriberByIMSI(ctx, imsi)
+	if err == repository.ErrNotFound {
+		// TS 29.002 §8.1.6.3, User error: "Unknown Subscriber".
+		s.log.Warn("gsup: PUR unknown IMSI", zap.String("imsi", imsi), zap.String("peer", p.name))
+		sendError(p, MsgPurgeMSErr, imsi, CauseIMSIUnknown)
+		return
+	}
+	if err != nil {
+		s.log.Error("gsup: PUR db error", zap.String("imsi", imsi), zap.Error(err))
+		sendError(p, MsgPurgeMSErr, imsi, CauseNetworkFailure)
+		return
+	}
+
+	// TS 23.012 §4.4.2.1: "If the received VLR number and the stored VLR number
+	// do not match, the HLR sends Purge MS ack containing an empty result to
+	// indicate successful outcome", as the MS "is known by the HLR to be in a
+	// different VLR area". The registration is kept, here and on the GeoRed
+	// peers. The peer name stands for the VLR and MSC number, as in the ULR.
+	//
+	// The time of the purge is stored and replicated, so that an older entry
+	// of a GeoRed peer does not bring the VLR/MSC back.
+	ts := time.Now().UTC()
+	purged := false
+	if sub.ServingVLR != nil && *sub.ServingVLR == p.name {
+		purged = true
+		if err := s.store.UpdateServingVLR(ctx, imsi, &repository.ServingVLRUpdate{Timestamp: &ts}); err != nil {
+			s.log.Error("gsup: PUR clear serving VLR failed", zap.String("imsi", imsi), zap.Error(err))
+		} else {
+			s.pub.PublishServingVLR(geored.PayloadServingVLR{IMSI: imsi, Timestamp: &ts})
+		}
+	}
+	if sub.ServingMSC != nil && *sub.ServingMSC == p.name {
+		purged = true
+		if err := s.store.UpdateServingMSC(ctx, imsi, &repository.ServingMSCUpdate{Timestamp: &ts}); err != nil {
+			s.log.Error("gsup: PUR clear serving MSC failed", zap.String("imsi", imsi), zap.Error(err))
+		} else {
+			s.pub.PublishServingMSC(geored.PayloadServingMSC{IMSI: imsi, Timestamp: &ts})
+		}
+	}
+	if !purged {
+		s.log.Info("gsup: PUR not from the serving VLR/MSC, registration kept",
+			zap.String("imsi", imsi), zap.String("peer", p.name))
+	}
 
 	resp := NewMsg(MsgPurgeMSRes).Add(IEIMSITag, encodeIMSI(imsi))
 	if err := p.writeGSUP(resp.Bytes()); err != nil {

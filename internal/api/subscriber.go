@@ -151,6 +151,29 @@ func (s *Server) getSubscriberByIMSI(ctx context.Context, input *SubscriberIMSII
 	return &SubscriberOutput{Body: &item}, nil
 }
 
+// keepSubscriberNetworkState keeps what the HSS stores from signalling: the
+// serving nodes, the MME's registration for SMS and its features, and the last
+// seen location. A PUT provisions the subscriber and must not erase it. The
+// network ends it: a new registration or a purge (TS 29.272 §5.2.1.1.3,
+// §5.2.1.3.3), or the deregistration from the 3GPP AAA Server (TS 29.273
+// §8.1.2.2.2.2).
+func keepSubscriberNetworkState(body, stored *models.Subscriber) {
+	body.ServingMME, body.ServingMMERealm = stored.ServingMME, stored.ServingMMERealm
+	body.ServingMMEPeer, body.ServingMMETimestamp = stored.ServingMMEPeer, stored.ServingMMETimestamp
+	body.MMENumberForMTSMS, body.MMERegisteredForSMS = stored.MMENumberForMTSMS, stored.MMERegisteredForSMS
+	body.SMSRegisterRequest, body.SMSRegistrationTimestamp = stored.SMSRegisterRequest, stored.SMSRegistrationTimestamp
+	body.MMEPCSCFRestoration = stored.MMEPCSCFRestoration
+	body.ServingAMF, body.ServingAMFTimestamp = stored.ServingAMF, stored.ServingAMFTimestamp
+	body.ServingAMFInstanceID = stored.ServingAMFInstanceID
+	body.ServingMSC, body.ServingMSCTimestamp = stored.ServingMSC, stored.ServingMSCTimestamp
+	body.ServingVLR, body.ServingVLRTimestamp = stored.ServingVLR, stored.ServingVLRTimestamp
+	body.ServingSGSN, body.ServingSGSNTimestamp = stored.ServingSGSN, stored.ServingSGSNTimestamp
+	body.ServingAAA, body.ServingAAARealm, body.ServingAAATimestamp = stored.ServingAAA, stored.ServingAAARealm, stored.ServingAAATimestamp
+	body.LastSeenECI, body.LastSeenENodeBID, body.LastSeenCellID = stored.LastSeenECI, stored.LastSeenENodeBID, stored.LastSeenCellID
+	body.LastSeenTAC, body.LastSeenMCC, body.LastSeenMNC = stored.LastSeenTAC, stored.LastSeenMCC, stored.LastSeenMNC
+	body.LastLocationUpdateTimestamp = stored.LastLocationUpdateTimestamp
+}
+
 func (s *Server) updateSubscriber(ctx context.Context, input *SubscriberUpdateInput) (*SubscriberOutput, error) {
 	var old models.Subscriber
 	if err := s.db.WithContext(ctx).First(&old, input.ID).Error; err != nil {
@@ -170,21 +193,7 @@ func (s *Server) updateSubscriber(ctx context.Context, input *SubscriberUpdateIn
 	}
 	input.Body.LastModified = time.Now().UTC().Format(time.RFC3339)
 	input.Body.SubscriberID = input.ID
-	// Preserve internal network-node state — written by Diameter/5G layers,
-	// must not be zeroed out by a user-facing PUT that omits them.
-	input.Body.ServingMME = old.ServingMME
-	input.Body.ServingMMERealm = old.ServingMMERealm
-	input.Body.ServingMMEPeer = old.ServingMMEPeer
-	input.Body.ServingMMETimestamp = old.ServingMMETimestamp
-	input.Body.ServingAMF = old.ServingAMF
-	input.Body.ServingAMFTimestamp = old.ServingAMFTimestamp
-	input.Body.ServingAMFInstanceID = old.ServingAMFInstanceID
-	input.Body.ServingMSC = old.ServingMSC
-	input.Body.ServingMSCTimestamp = old.ServingMSCTimestamp
-	input.Body.ServingVLR = old.ServingVLR
-	input.Body.ServingVLRTimestamp = old.ServingVLRTimestamp
-	input.Body.ServingSGSN = old.ServingSGSN
-	input.Body.ServingSGSNTimestamp = old.ServingSGSNTimestamp
+	keepSubscriberNetworkState(input.Body, &old)
 	// subscriptionDataChanged tracks fields carried in S6a Subscription-Data
 	// (Access-Restriction-Data, Subscriber-Status, Operator-Determined-Barring)
 	// so an in-session subscriber can be updated via IDR without a fresh ULR.

@@ -262,13 +262,41 @@ func (s *Store) GetSubscriberByMSISDN(ctx context.Context, msisdn string) (*mode
 	return &sub, nil
 }
 
+// replaceRule limits an update of replicated state to a row whose timestamp
+// column allows it (repository.StoredTimestampRule). A row that is kept is not
+// an error.
+func replaceRule(q *gorm.DB, column string, rule repository.StoredTimestampRule, ts *time.Time) *gorm.DB {
+	if rule == repository.ReplaceAlways {
+		return q
+	}
+	if ts == nil {
+		return q.Where(column + " IS NULL")
+	}
+	op := "<"
+	if rule == repository.ReplaceUnlessNewer {
+		op = "<="
+	}
+	return q.Where("("+column+" IS NULL OR "+column+" "+op+" ?)", ts.UTC())
+}
+
+// utcTime returns t in UTC: SQLite compares timestamps as text, so all must be
+// stored with the same offset.
+func utcTime(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	u := t.UTC()
+	return &u
+}
+
 func (s *Store) UpdateServingSGSN(ctx context.Context, imsi string, update *repository.ServingSGSNUpdate) error {
 	s.InvalidateCache(imsi)
 	updates := map[string]interface{}{
 		"serving_sgsn":           update.ServingSGSN,
-		"serving_sgsn_timestamp": update.Timestamp,
+		"serving_sgsn_timestamp": utcTime(update.Timestamp),
 	}
-	return s.db.WithContext(ctx).Model(&models.Subscriber{}).Where("imsi = ?", imsi).Updates(updates).Error
+	return replaceRule(s.db.WithContext(ctx).Model(&models.Subscriber{}).Where("imsi = ?", imsi),
+		"serving_sgsn_timestamp", update.Rule, update.Timestamp).Updates(updates).Error
 }
 
 func (s *Store) UpdateServingAAA(ctx context.Context, imsi string, update *repository.ServingAAAUpdate) error {
@@ -276,27 +304,30 @@ func (s *Store) UpdateServingAAA(ctx context.Context, imsi string, update *repos
 	updates := map[string]interface{}{
 		"serving_aaa":           update.ServingAAA,
 		"serving_aaa_realm":     update.Realm,
-		"serving_aaa_timestamp": update.Timestamp,
+		"serving_aaa_timestamp": utcTime(update.Timestamp),
 	}
-	return s.db.WithContext(ctx).Model(&models.Subscriber{}).Where("imsi = ?", imsi).Updates(updates).Error
+	return replaceRule(s.db.WithContext(ctx).Model(&models.Subscriber{}).Where("imsi = ?", imsi),
+		"serving_aaa_timestamp", update.Rule, update.Timestamp).Updates(updates).Error
 }
 
 func (s *Store) UpdateServingVLR(ctx context.Context, imsi string, update *repository.ServingVLRUpdate) error {
 	s.InvalidateCache(imsi)
 	updates := map[string]interface{}{
 		"serving_vlr":           update.ServingVLR,
-		"serving_vlr_timestamp": update.Timestamp,
+		"serving_vlr_timestamp": utcTime(update.Timestamp),
 	}
-	return s.db.WithContext(ctx).Model(&models.Subscriber{}).Where("imsi = ?", imsi).Updates(updates).Error
+	return replaceRule(s.db.WithContext(ctx).Model(&models.Subscriber{}).Where("imsi = ?", imsi),
+		"serving_vlr_timestamp", update.Rule, update.Timestamp).Updates(updates).Error
 }
 
 func (s *Store) UpdateServingMSC(ctx context.Context, imsi string, update *repository.ServingMSCUpdate) error {
 	s.InvalidateCache(imsi)
 	updates := map[string]interface{}{
 		"serving_msc":           update.ServingMSC,
-		"serving_msc_timestamp": update.Timestamp,
+		"serving_msc_timestamp": utcTime(update.Timestamp),
 	}
-	return s.db.WithContext(ctx).Model(&models.Subscriber{}).Where("imsi = ?", imsi).Updates(updates).Error
+	return replaceRule(s.db.WithContext(ctx).Model(&models.Subscriber{}).Where("imsi = ?", imsi),
+		"serving_msc_timestamp", update.Rule, update.Timestamp).Updates(updates).Error
 }
 
 func (s *Store) UpdateServingAMF(ctx context.Context, imsi string, update *repository.ServingAMFUpdate) error {
@@ -363,7 +394,7 @@ func (s *Store) UpdateServingMME(ctx context.Context, imsi string, update *repos
 		"serving_mme":                update.ServingMME,
 		"serving_mme_realm":          update.Realm,
 		"serving_mme_peer":           update.Peer,
-		"serving_mme_timestamp":      update.Timestamp,
+		"serving_mme_timestamp":      utcTime(update.Timestamp),
 		"mme_number_for_mt_sms":      update.MMENumberForMTSMS,
 		"mme_registered_for_sms":     update.MMERegisteredForSMS,
 		"mme_pcscf_restoration":      update.MMEPCSCFRestoration,
@@ -379,7 +410,8 @@ func (s *Store) UpdateServingMME(ctx context.Context, imsi string, update *repos
 		updates["last_seen_eci"] = update.ECI
 		updates["last_location_update_timestamp"] = update.LocationTimestamp
 	}
-	return s.db.WithContext(ctx).Model(&models.Subscriber{}).Where("imsi = ?", imsi).Updates(updates).Error
+	return replaceRule(s.db.WithContext(ctx).Model(&models.Subscriber{}).Where("imsi = ?", imsi),
+		"serving_mme_timestamp", update.Rule, update.Timestamp).Updates(updates).Error
 }
 
 func (s *Store) GetIMSSubscriberByMSISDN(ctx context.Context, msisdn string) (*models.IMSSubscriber, error) {
@@ -409,7 +441,7 @@ func (s *Store) UpdateIMSSCSCF(ctx context.Context, msisdn string, update *repos
 		"scscf":            update.SCSCF,
 		"scscf_realm":      update.Realm,
 		"scscf_peer":       update.Peer,
-		"scscf_timestamp":  update.Timestamp,
+		"scscf_timestamp":  utcTime(update.Timestamp),
 		"scscf_private_id": update.PrivateID,
 	}
 	if update.RegState != nil {
@@ -428,7 +460,8 @@ func (s *Store) UpdateIMSSCSCF(ctx context.Context, msisdn string, update *repos
 			updates["scscf_restoration_info"] = *update.RestorationInfo
 		}
 	}
-	return s.db.WithContext(ctx).Model(&models.IMSSubscriber{}).Where("msisdn = ?", msisdn).Updates(updates).Error
+	return replaceRule(s.db.WithContext(ctx).Model(&models.IMSSubscriber{}).Where("msisdn = ?", msisdn),
+		"scscf_timestamp", update.Rule, update.Timestamp).Updates(updates).Error
 }
 
 func (s *Store) UpdateIMSPCSCF(ctx context.Context, msisdn string, update *repository.IMSPCSCFUpdate) error {
@@ -436,9 +469,10 @@ func (s *Store) UpdateIMSPCSCF(ctx context.Context, msisdn string, update *repos
 		"pcscf":           update.PCSCF,
 		"pcscf_realm":     update.Realm,
 		"pcscf_peer":      update.Peer,
-		"pcscf_timestamp": update.Timestamp,
+		"pcscf_timestamp": utcTime(update.Timestamp),
 	}
-	return s.db.WithContext(ctx).Model(&models.IMSSubscriber{}).Where("msisdn = ?", msisdn).Updates(updates).Error
+	return replaceRule(s.db.WithContext(ctx).Model(&models.IMSSubscriber{}).Where("msisdn = ?", msisdn),
+		"pcscf_timestamp", update.Rule, update.Timestamp).Updates(updates).Error
 }
 
 func (s *Store) GetIFCProfileByID(ctx context.Context, id int) (*models.IFCProfile, error) {
@@ -829,7 +863,7 @@ func (s *Store) UpsertIMSSubscriber(ctx context.Context, rec *models.IMSSubscrib
 	return s.db.WithContext(ctx).
 		Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "msisdn"}},
-			DoUpdates: clause.AssignmentColumns([]string{"imsi", "ifc_profile_id", "xcap_profile", "sh_profile", "sh_template_path", "last_modified"}),
+			DoUpdates: clause.AssignmentColumns([]string{"imsi", "ifc_profile_id", "display_name", "xcap_profile", "sh_profile", "sh_template_path", "last_modified"}),
 		}).
 		Create(rec).Error
 }

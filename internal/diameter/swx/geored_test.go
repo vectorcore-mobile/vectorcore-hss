@@ -45,7 +45,7 @@ func TestSARPublishesGeoredOnChangeOnly(t *testing.T) {
 	// Deregistration from the AAA on record publishes a clear.
 	store.sub.ServingAAA = strPtr(testAAA)
 	runSAR(t, h, sarWithType(pgwTestIMSI, sarUserDeregistration))
-	if len(pub.aaa) != 1 || pub.aaa[0].ServingAAA != nil {
+	if len(pub.aaa) != 1 || pub.aaa[0].ServingAAA != nil || pub.aaa[0].Timestamp == nil {
 		t.Fatalf("deregistration should publish a clear: %+v", pub.aaa)
 	}
 }

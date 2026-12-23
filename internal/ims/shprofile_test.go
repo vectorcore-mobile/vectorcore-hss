@@ -234,3 +234,27 @@ func TestBuildCxUserDataIMSIExtension(t *testing.T) {
 		t.Fatalf("Extension present without an IMSI:\n%s", noIMSI)
 	}
 }
+
+// {display_name} is the DisplayName of the public identities (TS 29.228 Annex
+// B.2.1): escaped, empty without a name, and never read as a placeholder.
+func TestBuildCxUserDataDisplayName(t *testing.T) {
+	ifc := &models.IFCProfile{XMLData: `<!-- Variables: {display_name}--><PublicIdentity><Identity>tel:+{msisdn}</Identity><Extension><Extension>` +
+		`<DisplayName>{display_name}</DisplayName></Extension></Extension></PublicIdentity>`}
+	imsi := "001010000000001"
+	for _, name := range []string{"", "Test Name", `A&B <"O'Neil">`, "{imsi}{msisdn}", "A--B-"} {
+		sub := &models.IMSSubscriber{IMSI: &imsi, MSISDN: "15551234567"}
+		if name != "" {
+			sub.DisplayName = &name
+		}
+		var p struct {
+			Name *string `xml:"ServiceProfile>PublicIdentity>Extension>Extension>DisplayName"`
+		}
+		doc := BuildCxUserData(sub, ifc, "001", "01")
+		if err := xml.Unmarshal([]byte(doc), &p); err != nil {
+			t.Fatalf("%q: %v\n%s", name, err, doc)
+		}
+		if p.Name == nil || *p.Name != name {
+			t.Errorf("DisplayName = %v, want %q\n%s", p.Name, name, doc)
+		}
+	}
+}
