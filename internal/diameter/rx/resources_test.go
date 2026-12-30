@@ -2,6 +2,7 @@ package rx
 
 import (
 	"bytes"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
@@ -437,5 +438,103 @@ func TestPSToCSHandoverAbortCause(t *testing.T) {
 				t.Fatalf("command %d Abort-Cause %v, want an ASR with %d", asr.Header.CommandCode, a, c.want)
 			}
 		})
+	}
+}
+
+// mediaStatuses reads a RAR from the wire: Media-Component-Number to
+// Media-Component-Status, -1 without one (TS 29.214 §5.3.10, §5.3.48).
+func mediaStatuses(t *testing.T, m *diam.Message) map[uint32]int {
+	t.Helper()
+	raw, err := m.Serialize()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m, err = diam.ReadMessage(bytes.NewReader(raw), dict.Default); err != nil {
+		t.Fatal(err)
+	}
+	out := map[uint32]int{}
+	flows, _ := m.FindAVPs(avpFlows, Vendor3GPP)
+	for _, f := range flows {
+		mc, status := uint32(0), -1
+		for _, c := range f.Data.(*diam.GroupedAVP).AVP {
+			switch c.Code {
+			case 518:
+				mc = uint32(c.Data.(datatype.Unsigned32))
+			case 549:
+				status = int(c.Data.(datatype.Unsigned32))
+				// Table 5.3.0.1: V must be set, M must not.
+				if c.Flags&avp.Vbit == 0 || c.Flags&avp.Mbit != 0 || c.VendorID != Vendor3GPP {
+					t.Fatalf("Media-Component-Status flags %#x vendor %d", c.Flags, c.VendorID)
+				}
+			}
+		}
+		out[mc] = status
+	}
+	return out
+}
+
+// TS 29.214 §4.4.2 NOTE 6, §5.3.48: 0 is ACTIVE, 1 is INACTIVE, and none
+// counts as inactive.
+func TestFailedAllocationMediaStatus(t *testing.T) {
+	const active, inactive, none = 0, 1, -1
+	sub := subscribe(SpecificActionReleaseOfBearer, SpecificActionFailedResourcesAllocation)
+	for _, tc := range []struct {
+		name    string
+		reports []*diam.AVP
+		want    map[uint32]int
+	}{
+		{"failed change, rule kept", []*diam.AVP{report(0, 10, rule2)}, map[uint32]int{2: active}},
+		{"rule gone", []*diam.AVP{report(1, 10, rule2)}, map[uint32]int{2: inactive}},
+		{"one kept, one gone", []*diam.AVP{report(0, 10, rule1), report(1, 10, rule2)}, map[uint32]int{1: active, 2: inactive}},
+		{"no status from the PCEF", []*diam.AVP{report(-1, 10, rule2)}, map[uint32]int{2: none}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rt := newResTest(t, true, raaWith(diam.Success))
+			rt.aar(t, nil, append([]*diam.AVP{audio, video}, sub...)...)
+			rt.h.applyRuleReports(imsGx, gx.RuleReports(ccrU(tc.reports...)))
+			sent := rt.toAF()
+			if len(sent) != 1 {
+				t.Fatalf("%d requests to the AF, want 1", len(sent))
+			}
+			if got := mediaStatuses(t, sent[0]); !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("status %v, want %v", got, tc.want)
+			}
+		})
+	}
+	t.Run("the Gx RAR of a change is refused", func(t *testing.T) {
+		rt := newResTest(t, true, raaWith(diam.Success))
+		rt.aar(t, nil, append([]*diam.AVP{audio}, sub...)...)
+		rt.pgw.raa = raaWith(diam.UnableToComply)
+		rt.aar(t, nil, audio, video) // audio stays as it was, video is new
+		sent := rt.toAF()
+		if len(sent) != 1 {
+			t.Fatalf("%d requests to the AF, want 1", len(sent))
+		}
+		if got, want := mediaStatuses(t, sent[0]), map[uint32]int{1: active, 2: inactive}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("status %v, want %v", got, want)
+		}
+	})
+	t.Run("a released bearer has no status", func(t *testing.T) {
+		rt := newResTest(t, true, raaWith(diam.Success))
+		rt.aar(t, nil, append([]*diam.AVP{audio, video}, sub...)...)
+		rt.h.applyRuleReports(imsGx, gx.RuleReports(ccrU(report(0, -1, rule1, rule2))))
+		rt.h.applyRuleReports(imsGx, gx.RuleReports(ccrU(report(1, 10, rule2))))
+		sent := rt.toAF()
+		if len(sent) != 1 {
+			t.Fatalf("%d requests to the AF, want 1", len(sent))
+		}
+		if got, want := mediaStatuses(t, sent[0]), map[uint32]int{2: none}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("status %v, want %v", got, want)
+		}
+	})
+}
+
+// A media component can have more than one rule.
+func TestAddMedia(t *testing.T) {
+	for _, tc := range []struct{ a, b, want int }{{0, 0, 0}, {0, 1, 1}, {1, 0, 1}, {1, 1, 1}, {0, -1, -1}, {-1, 1, 1}} {
+		media := addMedia(addMedia(nil, ruleEvent{9, 1, tc.a}), ruleEvent{9, 1, tc.b})
+		if len(media) != 1 || media[0].status != tc.want {
+			t.Errorf("status %d and %d: %v, want one component with %d", tc.a, tc.b, media, tc.want)
+		}
 	}
 }
