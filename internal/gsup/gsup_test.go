@@ -244,7 +244,7 @@ func (m *mockStore) UpsertEIR(_ context.Context, _ *models.EIR) error           
 func (m *mockStore) DeleteEIRByID(_ context.Context, _ int) error                         { return nil }
 
 // UDM methods — not exercised by GSUP tests.
-func (m *mockStore) SetServingAMFPurged(_ context.Context, _, _ string, _ bool) error {
+func (m *mockStore) ModifyServingAMF(_ context.Context, _, _ string, _ *bool, _ *string) error {
 	return nil
 }
 

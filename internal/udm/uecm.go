@@ -13,6 +13,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -79,6 +80,18 @@ func (g *guami) sameAMFSet(stored string) bool {
 	return errA == nil && errB == nil && a>>6 == b>>6
 }
 
+// checkMembers writes the answer for the first of the mandatory members that is
+// missing.
+func checkMembers(w http.ResponseWriter, members map[string]json.RawMessage, names ...string) bool {
+	for _, name := range names {
+		if raw := members[name]; raw == nil || string(raw) == "null" || string(raw) == `""` {
+			badParam(w, causeMandatoryIEMissing, "/"+name, "missing")
+			return false
+		}
+	}
+	return true
+}
+
 // checkGUAMI writes the answer for a GUAMI that is missing or not one. It is
 // mandatory in both bodies (TS 29.503 tables 6.2.6.2.2-1 and 6.2.6.2.7-1).
 func checkGUAMI(w http.ResponseWriter, g *guami) bool {
@@ -142,7 +155,8 @@ func (s *Server) handleAMFRegistrationPut(w http.ResponseWriter, r *http.Request
 
 	var reg amfRegistration
 	members, ok := readRegistration(w, r, &reg)
-	if !ok || !checkGUAMI(w, reg.GUAMI) {
+	// TS 29.503 table 6.2.6.2.2-1: these are mandatory.
+	if !ok || !checkMembers(w, members, "amfInstanceId", "deregCallbackUri", "guami", "ratType") || !checkGUAMI(w, reg.GUAMI) {
 		return
 	}
 
@@ -155,10 +169,18 @@ func (s *Server) handleAMFRegistrationPut(w http.ResponseWriter, r *http.Request
 	if err == nil {
 		ts := time.Now().UTC()
 		amfAddr := reg.GUAMI.String()
+		stored := maps.Clone(members)
+		if old := readStored(deref(sub.ServingAMFRegistration)); members["pei"] == nil && old["pei"] != nil {
+			// Table 6.2.6.2.2-1: without a PEI "the UDM/UDR shall not delete
+			// the PEI value stored from a previous registration".
+			stored["pei"] = old["pei"]
+		}
+		doc := storedJSON(stored)
 		err = s.store.UpdateServingAMF(ctx, imsi, &repository.ServingAMFUpdate{
 			ServingAMF:    &amfAddr,
 			AMFInstanceID: &reg.AMFInstanceID,
 			Timestamp:     &ts,
+			Registration:  &doc,
 		})
 	}
 	if err == repository.ErrNotFound {
@@ -195,7 +217,8 @@ func (s *Server) handleAMFRegistrationPatch(w http.ResponseWriter, r *http.Reque
 		PurgeFlag *bool  `json:"purgeFlag"`
 		PEI       string `json:"pei"`
 	}
-	if _, ok := readRegistration(w, r, &mod); !ok || !checkGUAMI(w, mod.GUAMI) {
+	members, ok := readRegistration(w, r, &mod)
+	if !ok || !checkGUAMI(w, mod.GUAMI) {
 		return
 	}
 
@@ -222,8 +245,14 @@ func (s *Server) handleAMFRegistrationPatch(w http.ResponseWriter, r *http.Reque
 	// §5.3.2.4.2 step 2a: "The UDM shall check whether the received GUAMI
 	// matches the stored GUAMI. If so, the UDM shall set the PurgeFlag."
 	match := mod.GUAMI.sameAMFSet(stored)
-	if match && mod.PurgeFlag != nil {
-		err = s.store.SetServingAMFPurged(ctx, imsi, stored, *mod.PurgeFlag)
+	if match {
+		var doc *string
+		if old := readStored(deref(sub.ServingAMFRegistration)); old != nil {
+			modifyRegistration(old, members)
+			merged := storedJSON(old)
+			doc = &merged
+		}
+		err = s.store.ModifyServingAMF(ctx, imsi, stored, mod.PurgeFlag, doc)
 		if err == repository.ErrNotFound { // another AMF registered just now
 			match, err = false, nil
 		}
@@ -271,30 +300,114 @@ func (s *Server) handleAMFRegistrationDelete(w http.ResponseWriter, r *http.Requ
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// ── The stored registrations ─────────────────────────────────────────────────
+
+// notStored are the members that say something about the request only: "Not
+// applicable for Nudr and Nudm_UECM GET operation", "Shall be absent on Nudm",
+// or in "request messages" (TS 29.503 tables 6.2.6.2.2-1 and 6.2.6.2.4-1). The
+// purge flag has its own column.
+var notStored = []string{"initialRegistrationInd", "emergencyRegistrationInd", "drFlag", "contextInfo", "udrRestartInd", "supportedFeatures", "purgeFlag"}
+
+func storedJSON(members map[string]json.RawMessage) string {
+	out := maps.Clone(members)
+	for _, name := range notStored {
+		delete(out, name)
+	}
+	b, _ := json.Marshal(out)
+	return string(b)
+}
+
+// readStored returns nil if there is none: the registration is of an older
+// version, which did not store it.
+func readStored(doc string) (members map[string]json.RawMessage) {
+	json.Unmarshal([]byte(doc), &members)
+	return members
+}
+
+// modifyRegistration applies a PATCH to the members that may change (TS 29.503
+// table 6.2.6.2.7-1), as a JSON Merge Patch (RFC 7396).
+func modifyRegistration(doc, patch map[string]json.RawMessage) {
+	for _, name := range []string{"pei", "imsVoPs", "backupAmfInfo", "epsInterworkingInfo", "ueSrvccCapability", "ueMINTCapability"} {
+		raw, ok := patch[name]
+		if !ok {
+			continue // NOTE: "Absence of optional attributes indicates: no modification."
+		}
+		var target, change any
+		json.Unmarshal(doc[name], &target)
+		json.Unmarshal(raw, &change)
+		merged := mergeJSON(target, change)
+		if list, isList := merged.([]any); merged == nil || isList && len(list) == 0 {
+			// "An empty array indicates that the complete backupAmfInfo shall
+			// be deleted."
+			delete(doc, name)
+			continue
+		}
+		doc[name], _ = json.Marshal(merged)
+	}
+}
+
+// mergeJSON is MergePatch of RFC 7396 §2.
+func mergeJSON(target, patch any) any {
+	p, ok := patch.(map[string]any)
+	if !ok {
+		return patch
+	}
+	t, ok := target.(map[string]any)
+	if !ok {
+		t = map[string]any{}
+	}
+	for name, value := range p {
+		if value == nil {
+			delete(t, name)
+		} else {
+			t[name] = mergeJSON(t[name], value)
+		}
+	}
+	return t
+}
+
 // ── GET /registrations ───────────────────────────────────────────────────────
 
-type registrations struct {
-	AMF3GPPAccess *amfRegistrationResp     `json:"amf3GppAccessRegistration,omitempty"`
-	PDUSessions   []pduSessionRegistration `json:"smfRegistrations,omitempty"`
+// registrationDataSets is TS 29.503 table 6.2.6.2.19-1, with what we have.
+type registrationDataSets struct {
+	AMF3GPP map[string]json.RawMessage `json:"amf3Gpp,omitempty"`
+	SMF     *smfRegistrationInfo       `json:"smfRegistration,omitempty"`
 }
 
-type amfRegistrationResp struct {
-	AMFInstanceID string `json:"amfInstanceId"`
-	PurgeFlag     bool   `json:"purgeFlag,omitempty"`
+type smfRegistrationInfo struct {
+	List []map[string]json.RawMessage `json:"smfRegistrationList"`
 }
 
-type pduSessionRegistration struct {
-	SMFInstanceID string `json:"smfInstanceId"`
-	PDUSessionID  int    `json:"pduSessionId"`
-	DNN           string `json:"dnn,omitempty"`
-	SNSSAI        string `json:"singleNssai,omitempty"`
-}
-
+// handleGetRegistrations is TS 29.503 §5.3.2.5.10.
 func (s *Server) handleGetRegistrations(w http.ResponseWriter, r *http.Request) {
 	imsi, err := resolveIMSI(r)
 	if err != nil {
 		identityError(w, "{supi}", err)
 		return
+	}
+	// Table 6.2.3.9.3.1-1 has the names as optional, the OpenAPI file as
+	// required. Without them the answer has all data sets.
+	query := r.URL.Query()
+	wantAMF, wantSMF, filter := true, true, false
+	if values := query["registration-dataset-names"]; len(values) > 0 {
+		names, detail := parseDatasetNames(values)
+		if detail != "" {
+			badParam(w, "OPTIONAL_QUERY_PARAM_INCORRECT", "query: registration-dataset-names", "registration-"+detail)
+			return
+		}
+		wantAMF, wantSMF = slices.Contains(names, "AMF_3GPP"), slices.Contains(names, "SMF_PDU_SESSIONS")
+		filter = wantSMF // "Only applicable if registration-dataset-names contains SMF_PDU_SESSIONS"
+	}
+	var nssai *snssai
+	if v := query.Get("single-nssai"); v != "" && filter {
+		if err := json.Unmarshal([]byte(v), &nssai); err != nil || nssai == nil {
+			badParam(w, "OPTIONAL_QUERY_PARAM_INCORRECT", "query: single-nssai", "not an S-NSSAI")
+			return
+		}
+	}
+	dnn := ""
+	if filter {
+		dnn = normalizeDNN(query.Get("dnn"))
 	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
@@ -305,29 +418,49 @@ func (s *Server) handleGetRegistrations(w http.ResponseWriter, r *http.Request) 
 		userNotFound(w)
 		return
 	}
+	var sessions []models.ServingPDUSession
+	if err == nil && wantSMF {
+		sessions, err = s.store.ListServingPDUSessions(ctx, imsi)
+	}
 	if err != nil {
+		s.log.Error("udm: get registrations db error", zap.String("imsi", imsi), zap.Error(err))
 		systemFailure(w)
 		return
 	}
 
-	resp := registrations{}
-	if sub.ServingAMFInstanceID != nil && *sub.ServingAMFInstanceID != "" {
-		resp.AMF3GPPAccess = &amfRegistrationResp{
-			AMFInstanceID: *sub.ServingAMFInstanceID,
-			PurgeFlag:     sub.ServingAMFPurged != nil && *sub.ServingAMFPurged,
+	var resp registrationDataSets
+	if doc := readStored(deref(sub.ServingAMFRegistration)); wantAMF && doc != nil {
+		if sub.ServingAMFPurged != nil && *sub.ServingAMFPurged {
+			doc["purgeFlag"] = json.RawMessage("true")
 		}
+		resp.AMF3GPP = doc
 	}
-
-	sessions, _ := s.store.ListServingPDUSessions(ctx, imsi)
+	var list []map[string]json.RawMessage
 	for _, sess := range sessions {
-		resp.PDUSessions = append(resp.PDUSessions, pduSessionRegistration{
-			SMFInstanceID: sess.SMFInstanceID,
-			PDUSessionID:  sess.PDUSessionID,
-			DNN:           sess.DNN,
-			SNSSAI:        sess.SNSSAI,
-		})
+		doc := readStored(sess.Registration)
+		if doc == nil || dnn != "" && normalizeDNN(sess.DNN) != dnn {
+			continue
+		}
+		if nssai != nil {
+			// "When present without Slice Differentiator (sd), all slices
+			// identified by the given Slice/Service Type (sst) and any sd
+			// value (if any) shall be considered matching".
+			var n snssai
+			json.Unmarshal(doc["singleNssai"], &n)
+			if n.SST != nssai.SST || nssai.SD != "" && !strings.EqualFold(n.SD, nssai.SD) {
+				continue
+			}
+		}
+		list = append(list, doc)
 	}
-
+	if list != nil {
+		resp.SMF = &smfRegistrationInfo{List: list}
+	}
+	if resp.AMF3GPP == nil && resp.SMF == nil {
+		// Table 6.2.3.9.3.1-3.
+		problemJSON(w, http.StatusNotFound, "CONTEXT_NOT_FOUND", "no such registration")
+		return
+	}
 	jsonOK(w, resp)
 }
 
@@ -357,7 +490,8 @@ func (s *Server) handleSMFRegistrationPut(w http.ResponseWriter, r *http.Request
 
 	var reg smfPDURegistration
 	members, ok := readRegistration(w, r, &reg)
-	if !ok {
+	// TS 29.503 table 6.2.6.2.4-1: these are mandatory.
+	if !ok || !checkMembers(w, members, "smfInstanceId", "pduSessionId", "singleNssai", "plmnId") {
 		return
 	}
 
@@ -390,6 +524,7 @@ func (s *Server) handleSMFRegistrationPut(w http.ResponseWriter, r *http.Request
 		DNN:           reg.DNN,
 		SNSSAI:        canonicalJSON(reg.SingleNSSAI),
 		PLMNIDStr:     canonicalPLMN(reg.PLMNId),
+		Registration:  storedJSON(members),
 	}
 	if err := s.store.UpsertServingPDUSession(ctx, rec); err != nil {
 		s.log.Error("udm: smf reg db error", append(metaFields, zap.String("imsi", imsi), zap.Error(err))...)

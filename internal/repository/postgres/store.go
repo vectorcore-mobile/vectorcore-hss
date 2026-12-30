@@ -350,10 +350,11 @@ func (s *Store) UpdateServingMSC(ctx context.Context, imsi string, update *repos
 func (s *Store) UpdateServingAMF(ctx context.Context, imsi string, update *repository.ServingAMFUpdate) error {
 	defer s.InvalidateCache(imsi) // after the write, so that no old copy stays
 	updates := map[string]interface{}{
-		"serving_amf":             update.ServingAMF,
-		"serving_amf_timestamp":   update.Timestamp,
-		"serving_amf_instance_id": update.AMFInstanceID,
-		"serving_amf_purged":      nil,
+		"serving_amf":              update.ServingAMF,
+		"serving_amf_timestamp":    update.Timestamp,
+		"serving_amf_instance_id":  update.AMFInstanceID,
+		"serving_amf_purged":       nil,
+		"serving_amf_registration": update.Registration,
 	}
 	res := s.db.WithContext(ctx).Model(&models.Subscriber{}).Where("imsi = ?", imsi).Updates(updates)
 	if res.Error == nil && res.RowsAffected == 0 {
@@ -362,10 +363,17 @@ func (s *Store) UpdateServingAMF(ctx context.Context, imsi string, update *repos
 	return res.Error
 }
 
-func (s *Store) SetServingAMFPurged(ctx context.Context, imsi, servingAMF string, purged bool) error {
+func (s *Store) ModifyServingAMF(ctx context.Context, imsi, servingAMF string, purged *bool, registration *string) error {
+	updates := map[string]any{"serving_amf": servingAMF} // so that there is always one
+	if purged != nil {
+		updates["serving_amf_purged"] = *purged
+	}
+	if registration != nil {
+		updates["serving_amf_registration"] = *registration
+	}
 	res := s.db.WithContext(ctx).Model(&models.Subscriber{}).
 		Where("imsi = ? AND serving_amf = ?", imsi, servingAMF).
-		Update("serving_amf_purged", purged)
+		Updates(updates)
 	s.InvalidateCache(imsi)
 	if res.Error == nil && res.RowsAffected == 0 {
 		return repository.ErrNotFound

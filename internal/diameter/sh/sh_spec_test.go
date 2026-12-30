@@ -333,7 +333,7 @@ func (s *shStore) UpdateServingVLR(_ context.Context, _ string, _ *repository.Se
 func (s *shStore) UpdateServingMSC(_ context.Context, _ string, _ *repository.ServingMSCUpdate) error {
 	return nil
 }
-func (s *shStore) SetServingAMFPurged(_ context.Context, _, _ string, _ bool) error {
+func (s *shStore) ModifyServingAMF(_ context.Context, _, _ string, _ *bool, _ *string) error {
 	return nil
 }
 

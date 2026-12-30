@@ -269,7 +269,7 @@ func (s *s6cStore) UpdateServingVLR(_ context.Context, _ string, _ *repository.S
 func (s *s6cStore) UpdateServingMSC(_ context.Context, _ string, _ *repository.ServingMSCUpdate) error {
 	return nil
 }
-func (s *s6cStore) SetServingAMFPurged(_ context.Context, _, _ string, _ bool) error {
+func (s *s6cStore) ModifyServingAMF(_ context.Context, _, _ string, _ *bool, _ *string) error {
 	return nil
 }
 

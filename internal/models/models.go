@@ -258,6 +258,9 @@ type Subscriber struct {
 	ServingAMFTimestamp  *time.Time `gorm:"column:serving_amf_timestamp"                    json:"serving_amf_timestamp,omitempty"`
 	ServingAMFInstanceID *string    `gorm:"column:serving_amf_instance_id;size:64"          json:"serving_amf_instance_id,omitempty"`
 	ServingAMFPurged     *bool      `gorm:"column:serving_amf_purged"                       json:"serving_amf_purged,omitempty"`
+	// ServingAMFRegistration is the Amf3GppAccessRegistration (TS 29.503) as
+	// the AMF sent it, for the NFs that ask for it.
+	ServingAMFRegistration *string `gorm:"column:serving_amf_registration;type:text" json:"-"`
 
 	// 3GPP AAA Server serving the subscriber on non-3GPP access (TS 29.273
 	// §8.1.2.2): Origin-Host/Realm of its SWx SAR. Target of SWx PPR/RTR.
@@ -301,6 +304,7 @@ type ServingPDUSession struct {
 	SNSSAI        string    `gorm:"column:snssai;type:text"             json:"snssai,omitempty"`
 	PLMNIDStr     string    `gorm:"column:plmn_id;size:16"              json:"plmn_id,omitempty"`
 	Timestamp     time.Time `gorm:"column:timestamp;autoCreateTime"     json:"timestamp,omitempty"`
+	Registration  string    `gorm:"column:registration;type:text"       json:"-"` // the SmfRegistration (TS 29.503)
 }
 
 func (ServingPDUSession) TableName() string { return "serving_pdu_session" }

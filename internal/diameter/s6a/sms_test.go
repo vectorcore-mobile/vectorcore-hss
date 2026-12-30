@@ -76,7 +76,7 @@ func (s *s6aTestStore) UpdateServingMSC(_ context.Context, _ string, _ *reposito
 	return nil
 }
 
-func (s *s6aTestStore) SetServingAMFPurged(_ context.Context, _, _ string, _ bool) error {
+func (s *s6aTestStore) ModifyServingAMF(_ context.Context, _, _ string, _ *bool, _ *string) error {
 	return nil
 }
 

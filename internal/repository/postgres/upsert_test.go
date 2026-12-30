@@ -78,7 +78,7 @@ func TestUpsertUpdatesEveryProvisionedField(t *testing.T) {
 		checkUpsert(t, "IMSI", s.UpsertSubscriber, s, "SubscriberID",
 			"ServingMME", "ServingMMERealm", "ServingMMEPeer", "MMENumberForMTSMS", "MMERegisteredForSMS",
 			"MMEPCSCFRestoration", "SMSRegisterRequest", "ServingMSC", "ServingVLR", "ServingSGSN",
-			"ServingAMF", "ServingAMFInstanceID", "ServingAMFPurged", "ServingAAA", "ServingAAARealm",
+			"ServingAMF", "ServingAMFInstanceID", "ServingAMFPurged", "ServingAMFRegistration", "ServingAAA", "ServingAAARealm",
 			"LastSeenECI", "LastSeenENodeBID", "LastSeenCellID", "LastSeenTAC", "LastSeenMCC", "LastSeenMNC")
 	})
 	t.Run("auc", func(t *testing.T) {

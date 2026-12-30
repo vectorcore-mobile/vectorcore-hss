@@ -2059,7 +2059,7 @@ curl -s -X POST $BASE/subscriber \
 | PUT | `/nudm-uecm/v1/{supi}/registrations/amf-3gpp-access` | **5G N8** — AMF registration: `201` with `Location`, or `200` if there was one |
 | PATCH | `/nudm-uecm/v1/{supi}/registrations/amf-3gpp-access` | **5G N8** — AMF deregistration (`purgeFlag`) or update: `204`; `403 INVALID_GUAMI` if another AMF is registered |
 | DELETE | `/nudm-uecm/v1/{supi}/registrations/amf-3gpp-access` | **5G N8** — AMF deregistration |
-| GET | `/nudm-uecm/v1/{supi}/registrations` | **5G N8** — Get UE registrations |
+| GET | `/nudm-uecm/v1/{supi}/registrations` | **5G N8** — Get UE registrations: `amf3Gpp`, `smfRegistration`, or those in `registration-dataset-names` |
 | PUT | `/nudm-uecm/v1/{supi}/registrations/smf-registrations/{pduSessionId}` | **5G N10** — SMF PDU session registration: `201` with `Location`, or `200` if there was one |
 | DELETE | `/nudm-uecm/v1/{supi}/registrations/smf-registrations/{pduSessionId}` | **5G N10** — SMF PDU session deregistration |
 | GET | `/nudr-dr/v{1,2}/policy-data/ues/{ueId}/am-data` | **5G N36** — PCF: AM policy data |

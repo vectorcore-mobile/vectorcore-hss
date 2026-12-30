@@ -55,9 +55,9 @@ type Repository interface {
 	// UpdateServingAMF returns ErrNotFound for an unknown subscriber.
 	// It is a new registration (or none): the purge flag is cleared.
 	UpdateServingAMF(ctx context.Context, imsi string, update *ServingAMFUpdate) error
-	// SetServingAMFPurged sets the purge flag of the registration of servingAMF.
-	// ErrNotFound: another AMF has registered.
-	SetServingAMFPurged(ctx context.Context, imsi, servingAMF string, purged bool) error
+	// ModifyServingAMF changes the purge flag and the stored registration of
+	// servingAMF; nil is no change. ErrNotFound: another AMF has registered.
+	ModifyServingAMF(ctx context.Context, imsi, servingAMF string, purged *bool, registration *string) error
 
 	// PutAuthEvent stores the authentication status of a UE in a serving
 	// network, and replaces the one before it (Nudm_UEAuthentication).
@@ -263,6 +263,7 @@ type ServingAMFUpdate struct {
 	ServingAMF    *string
 	AMFInstanceID *string
 	Timestamp     *time.Time
+	Registration  *string // JSON
 }
 
 type IMSSCSCFUpdate struct {

@@ -69,7 +69,7 @@ func TestAMFPurge(t *testing.T) {
 	}
 	register := func() {
 		t.Helper()
-		if rec := call(h, "PUT", amf, amfBody("020040", `,"amfInstanceId":"amf-1"`)); rec.Code/100 != 2 {
+		if rec := call(h, "PUT", amf, amfBody("020040", `,"amfInstanceId":"amf-1","ratType":"NR","deregCallbackUri":"http://amf.example.org/x"`)); rec.Code/100 != 2 {
 			t.Fatal(rec.Code, rec.Body)
 		}
 	}
@@ -128,4 +128,64 @@ func TestHTTPErrors(t *testing.T) {
 		h.ServeHTTP(rec, req)
 		wantCause(t, c.method+" "+c.path+" "+c.contentType, rec, c.status, c.cause, "")
 	}
+}
+
+// TS 29.503 §5.3.2.5.10: the data sets as in table 6.2.6.2.19-1, with what the
+// AMF and the SMF sent.
+func TestGetRegistrations(t *testing.T) {
+	h, _ := newAuthTest(t)
+	put := func(path, body string) {
+		t.Helper()
+		if rec := call(h, "PUT", regURL+path, body); rec.Code/100 != 2 {
+			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body)
+		}
+	}
+	get := func(query, want string) {
+		t.Helper()
+		rec := call(h, "GET", regURL+query, "")
+		var got, exp any
+		json.Unmarshal(rec.Body.Bytes(), &got)
+		if err := json.Unmarshal([]byte(want), &exp); err != nil {
+			t.Fatal(err)
+		}
+		g, _ := json.Marshal(got)
+		e, _ := json.Marshal(exp)
+		if rec.Code != 200 || string(g) != string(e) {
+			t.Errorf("GET %s: %d\n got %s\nwant %s", query, rec.Code, g, e)
+		}
+	}
+	const guami = `"guami":{"plmnId":{"mcc":"001","mnc":"01"},"amfId":"020040"}`
+	const amfReg = `"amfInstanceId":"amf-1",` + guami + `,"ratType":"NR","deregCallbackUri":"http://amf.example.org/x"`
+	smf := func(id, slice, dnn string) string {
+		return `{"smfInstanceId":"smf-1","pduSessionId":` + id + `,"singleNssai":` + slice + `,"dnn":"` + dnn + `","plmnId":{"mcc":"001","mnc":"01"}}`
+	}
+	s1, s2 := smf("1", `{"sst":1}`, "internet"), smf("2", `{"sst":1,"sd":"00000A"}`, "ims")
+	put("/amf-3gpp-access", `{`+amfReg+`,"pei":"imei-356175060123456","initialRegistrationInd":true,"supportedFeatures":"1","backupAmfInfo":[{"backupAmf":"b"}]}`)
+	get("", `{"amf3Gpp":{`+amfReg+`,"pei":"imei-356175060123456","backupAmfInfo":[{"backupAmf":"b"}]}}`)
+	put("/smf-registrations/1", s1)
+	put("/smf-registrations/2", s2)
+
+	// Without a PEI the stored one stays; the rest is replaced.
+	put("/amf-3gpp-access", `{`+amfReg+`}`)
+	amf := `{` + amfReg + `,"pei":"imei-356175060123456"}`
+	get("", `{"amf3Gpp":`+amf+`,"smfRegistration":{"smfRegistrationList":[`+s1+`,`+s2+`]}}`)
+	const names = "?registration-dataset-names="
+	get(names+"AMF_3GPP,AMF_NON_3GPP&dnn=ims", `{"amf3Gpp":`+amf+`}`)
+	get(names+"SMF_PDU_SESSIONS,SMSF_3GPP&dnn=ims", `{"smfRegistration":{"smfRegistrationList":[`+s2+`]}}`)
+	get(names+"SMF_PDU_SESSIONS,SMSF_3GPP&single-nssai=%7B%22sst%22:1%7D", `{"smfRegistration":{"smfRegistrationList":[`+s1+`,`+s2+`]}}`)
+	get(names+"SMF_PDU_SESSIONS,SMSF_3GPP&single-nssai=%7B%22sst%22:1,%22sd%22:%2200000a%22%7D", `{"smfRegistration":{"smfRegistrationList":[`+s2+`]}}`)
+	wantCause(t, "not available", call(h, "GET", regURL+names+"SMSF_3GPP,IP_SM_GW", ""), 404, "CONTEXT_NOT_FOUND", "")
+
+	wantCause(t, "one name", call(h, "GET", regURL+names+"AMF_3GPP", ""), 400, "OPTIONAL_QUERY_PARAM_INCORRECT", "query: registration-dataset-names")
+
+	// A PATCH changes only its own members (RFC 7396).
+	for _, body := range []string{
+		`{` + guami + `,"epsInterworkingInfo":{"epsIwkPgws":{"a":{"pgwFqdn":"a.example.org","smfInstanceId":"s"},"b":{"pgwFqdn":"b.example.org","smfInstanceId":"s"}}},"backupAmfInfo":[{"backupAmf":"c"}]}`,
+		`{` + guami + `,"epsInterworkingInfo":{"epsIwkPgws":{"a":null}},"backupAmfInfo":[],"purgeFlag":true,"ratType":"ignored"}`,
+	} {
+		if rec := call(h, "PATCH", regURL+"/amf-3gpp-access", body); rec.Code != 204 {
+			t.Errorf("PATCH: %d %s", rec.Code, rec.Body)
+		}
+	}
+	get(names+"AMF_3GPP,AMF_NON_3GPP", `{"amf3Gpp":{`+amfReg+`,"pei":"imei-356175060123456","purgeFlag":true,"epsInterworkingInfo":{"epsIwkPgws":{"b":{"pgwFqdn":"b.example.org","smfInstanceId":"s"}}}}}`)
 }
