@@ -1980,7 +1980,7 @@ geored:
   periodic_sync_interval_s: 0  # 0 = disabled
   peers:
     - node_id: "node-b"
-      address: "192.168.1.2:9869"
+      address: "http://192.168.1.2:9869"   # https:// if the peer has TLS
       bearer_token: "changeme"
 ```
 

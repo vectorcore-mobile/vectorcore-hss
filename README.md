@@ -402,7 +402,7 @@ geored:
   peers: []
   # peers:
   #   - node_id: "hss02"
-  #     address: "192.168.1.2:9869"
+  #     address: "http://192.168.1.2:9869"   # https:// if the peer has TLS
   #     bearer_token: "changeme"
 
 gsup:
