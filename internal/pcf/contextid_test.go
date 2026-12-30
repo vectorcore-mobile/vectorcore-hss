@@ -22,7 +22,7 @@ func TestContextIDsAreRandom(t *testing.T) {
 				l.createAppSession("mo_invite.json"),
 				l.createAppSession("mo_invite.json"),
 			}
-			code, hdr, raw := l.do(http.MethodPost, "/npcf-am-policy-control/v1/policies", "application/json", `{}`)
+			code, hdr, raw := l.do(http.MethodPost, "/npcf-am-policy-control/v1/policies", "application/json", amPolicyRequest)
 			if code != http.StatusCreated {
 				t.Fatalf("AM policy: %d %s", code, raw)
 			}

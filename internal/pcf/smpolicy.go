@@ -147,12 +147,23 @@ func (s *Server) registerSMPolicyRoutes(r chi.Router) {
 
 func (s *Server) handleSMPolicyCreate(w http.ResponseWriter, r *http.Request) {
 	var in smPolicyContextData
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-		http.Error(w, `{"cause":"INVALID_REQUEST"}`, http.StatusBadRequest)
+	var body json.RawMessage
+	var present struct {
+		PduSessionID *int `json:"pduSessionId"` // 0 is a value (TS 29.571: 0 to 255)
+	}
+	if json.NewDecoder(r.Body).Decode(&body) != nil || json.Unmarshal(body, &in) != nil || json.Unmarshal(body, &present) != nil {
+		writeProblem(w, http.StatusBadRequest, "INVALID_MSG_FORMAT", "the body is not SmPolicyContextData")
 		return
 	}
-	if strings.TrimSpace(in.Supi) == "" || strings.TrimSpace(in.Dnn) == "" || in.PduSessionID == 0 {
-		http.Error(w, `{"cause":"INVALID_REQUEST"}`, http.StatusBadRequest)
+	// TS 29.512 table 5.6.2.3-1: these are mandatory.
+	if !checkMandatory(w, []mandatoryIE{
+		{"supi", in.Supi != ""},
+		{"pduSessionId", present.PduSessionID != nil},
+		{"pduSessionType", in.PduSessionType != ""},
+		{"dnn", in.Dnn != ""},
+		{"notificationUri", in.NotificationURI != ""},
+		{"sliceInfo", len(in.SliceInfo) != 0 && string(in.SliceInfo) != "null"},
+	}) {
 		return
 	}
 	assoc, err := s.buildAssociation(r.Context(), in)
@@ -176,7 +187,7 @@ func (s *Server) handleSMPolicyGet(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "smPolicyId")
 	assoc, ok := s.getAssociation(id)
 	if !ok {
-		http.Error(w, `{"cause":"CONTEXT_NOT_FOUND"}`, http.StatusNotFound)
+		policyNotFound(w)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -187,12 +198,12 @@ func (s *Server) handleSMPolicyUpdate(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "smPolicyId")
 	assoc, ok := s.getAssociation(id)
 	if !ok {
-		http.Error(w, `{"cause":"CONTEXT_NOT_FOUND"}`, http.StatusNotFound)
+		policyNotFound(w)
 		return
 	}
 	nextContext, triggers, err := mergeSMPolicyContext(r.Body, assoc.Context)
 	if err != nil {
-		http.Error(w, `{"cause":"INVALID_REQUEST"}`, http.StatusBadRequest)
+		writeProblem(w, http.StatusBadRequest, "INVALID_MSG_FORMAT", "the body is not SmPolicyUpdateContextData")
 		return
 	}
 	if assoc.Emergency && slices.Contains(triggers, "RES_MO_RE") {
@@ -229,7 +240,7 @@ func (s *Server) handleSMPolicyDelete(w http.ResponseWriter, r *http.Request) {
 	delete(s.associations, id)
 	s.assocMu.Unlock()
 	if !ok {
-		http.Error(w, `{"cause":"CONTEXT_NOT_FOUND"}`, http.StatusNotFound)
+		policyNotFound(w)
 		return
 	}
 	// TS 29.512 §4.2.5.2: the SMF gets the "204 No Content" and nothing else.
@@ -239,6 +250,32 @@ func (s *Server) handleSMPolicyDelete(w http.ResponseWriter, r *http.Request) {
 	// The PDU session is gone, so are its N5 app sessions.
 	s.terminateAppSessionsFor(id)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+type mandatoryIE struct {
+	name    string
+	present bool
+}
+
+// checkMandatory answers a request without one of its mandatory attributes
+// (TS 29.500 table 5.2.7.2-1).
+func checkMandatory(w http.ResponseWriter, ies []mandatoryIE) bool {
+	var missing []string
+	for _, ie := range ies {
+		if !ie.present {
+			missing = append(missing, "/"+ie.name)
+		}
+	}
+	if missing != nil {
+		writeProblem(w, http.StatusBadRequest, "MANDATORY_IE_MISSING", "missing", missing...)
+	}
+	return missing == nil
+}
+
+// policyNotFound is for a request on a policy association we do not have (TS
+// 29.512 table 5.7.3-1, TS 29.507 table 5.7.3-1).
+func policyNotFound(w http.ResponseWriter) {
+	writeProblem(w, http.StatusNotFound, "POLICY_ASSOCIATION_NOT_FOUND", "")
 }
 
 // writePolicyError answers a request no policy can be made for. TS 29.512

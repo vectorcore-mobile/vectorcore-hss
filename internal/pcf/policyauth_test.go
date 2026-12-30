@@ -131,6 +131,7 @@ func (l *n5Lab) createSMPolicy(ueIP, dnn, notifyPath string) string {
 		PduSessionType:  "IPV4",
 		Ipv4Address:     ueIP,
 		NotificationURI: l.smfURL + notifyPath,
+		SliceInfo:       json.RawMessage(`{"sst":1}`),
 	})
 	code, hdr, raw := l.do(http.MethodPost, "/npcf-smpolicycontrol/v1/sm-policies", "application/json", string(body))
 	if code != http.StatusCreated {

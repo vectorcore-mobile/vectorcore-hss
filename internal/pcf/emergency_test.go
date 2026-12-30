@@ -29,7 +29,7 @@ func boolPtr(v bool) *bool { return &v }
 func (l *n5Lab) smPolicy(supi, dnn string) (int, http.Header, []byte) {
 	l.t.Helper()
 	return l.do(http.MethodPost, "/npcf-smpolicycontrol/v1/sm-policies", "application/json",
-		`{"supi":"`+supi+`","dnn":"`+dnn+`","pduSessionId":6,"ipv4Address":"`+ueA+`","notificationUri":"`+l.smfURL+`/smf",
+		`{"supi":"`+supi+`","dnn":"`+dnn+`","pduSessionId":6,"pduSessionType":"IPV4","sliceInfo":{"sst":1},"ipv4Address":"`+ueA+`","notificationUri":"`+l.smfURL+`/smf",
 		"subsSessAmbr":{"uplink":"9 Mbps","downlink":"9 Mbps"},"subsDefQos":{"5qi":9,"arp":{"priorityLevel":15,"preemptCap":"NOT_PREEMPT","preemptVuln":"PREEMPTABLE"}}}`)
 }
 

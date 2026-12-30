@@ -49,6 +49,15 @@ type PolicyFlow struct {
 	Direction   int
 }
 
+// CheckUser returns ErrUserUnknown if there is no subscriber with the SUPI.
+func CheckUser(ctx context.Context, store repository.Repository, supi string) error {
+	_, err := store.GetSubscriberByIMSI(ctx, normalizeSUPI(supi))
+	if errors.Is(err, repository.ErrNotFound) {
+		return ErrUserUnknown
+	}
+	return err
+}
+
 func ResolveSessionPolicy(ctx context.Context, store repository.Repository, supi, dnn string) (*SessionPolicy, error) {
 	sub, err := store.GetSubscriberByIMSI(ctx, normalizeSUPI(supi))
 	if errors.Is(err, repository.ErrNotFound) {

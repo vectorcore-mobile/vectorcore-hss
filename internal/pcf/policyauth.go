@@ -128,17 +128,24 @@ func (s *Server) registerPolicyAuthRoutes(r chi.Router) {
 
 func (s *Server) handleAppSessionCreate(w http.ResponseWriter, r *http.Request) {
 	var in appSessionContext
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || in.AscReqData == nil {
+	var body json.RawMessage
+	var present struct {
+		AscReqData struct {
+			SuppFeat *string `json:"suppFeat"` // empty is no features (TS 29.571)
+		} `json:"ascReqData"`
+	}
+	if json.NewDecoder(r.Body).Decode(&body) != nil || json.Unmarshal(body, &in) != nil ||
+		json.Unmarshal(body, &present) != nil || in.AscReqData == nil {
 		writeProblem(w, http.StatusBadRequest, "INVALID_MSG_FORMAT", "no ascReqData")
 		return
 	}
 	req := *in.AscReqData
 	switch {
 	case strings.TrimSpace(req.NotifURI) == "":
-		writeProblem(w, http.StatusBadRequest, "MANDATORY_IE_MISSING", "notifUri")
+		writeProblem(w, http.StatusBadRequest, "MANDATORY_IE_MISSING", "notifUri", "/ascReqData/notifUri")
 		return
-	case strings.TrimSpace(req.SuppFeat) == "":
-		writeProblem(w, http.StatusBadRequest, "MANDATORY_IE_MISSING", "suppFeat")
+	case present.AscReqData.SuppFeat == nil:
+		writeProblem(w, http.StatusBadRequest, "MANDATORY_IE_MISSING", "suppFeat", "/ascReqData/suppFeat")
 		return
 	case req.UeIpv4 == "" && req.UeIpv6 == "" && req.UeMac == "":
 		// TS 29.514 §5.6.2.3 / OpenAPI AppSessionContextReqData: notifUri,
@@ -146,7 +153,7 @@ func (s *Server) handleAppSessionCreate(w http.ResponseWriter, r *http.Request) 
 		// medComponents is optional ("O"). A UE known only by its MAC
 		// (Ethernet PDU session) fails session binding below: this PCF
 		// binds by IP address only.
-		writeProblem(w, http.StatusBadRequest, "MANDATORY_IE_MISSING", "ueIpv4, ueIpv6 or ueMac")
+		writeProblem(w, http.StatusBadRequest, "MANDATORY_IE_MISSING", "ueIpv4, ueIpv6 or ueMac", "/ascReqData/ueIpv4", "/ascReqData/ueIpv6", "/ascReqData/ueMac")
 		return
 	}
 
@@ -537,8 +544,25 @@ func sessionFeatures(sess *appSession) string {
 	return sess.SuppFeat
 }
 
-func writeProblem(w http.ResponseWriter, status int, cause, detail string) {
+// writeProblem answers with the ProblemDetails of TS 29.571. params are the
+// attributes at fault, as JSON Pointers: TS 29.500 table 5.2.7.2-1 NOTE 1:
+// "invalidParams" "shall be included [...] indicating unsupported, missing or
+// incorrect IE(s)".
+func writeProblem(w http.ResponseWriter, status int, cause, detail string, params ...string) {
+	type invalidParam struct {
+		Param string `json:"param"`
+	}
+	p := struct {
+		Title         string         `json:"title"`
+		Status        int            `json:"status"`
+		Detail        string         `json:"detail,omitempty"`
+		Cause         string         `json:"cause"`
+		InvalidParams []invalidParam `json:"invalidParams,omitempty"`
+	}{Title: http.StatusText(status), Status: status, Detail: detail, Cause: cause}
+	for _, name := range params {
+		p.InvalidParams = append(p.InvalidParams, invalidParam{name})
+	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(map[string]any{"status": status, "cause": cause, "detail": detail})
+	json.NewEncoder(w).Encode(p)
 }

@@ -196,8 +196,8 @@ func TestSMPolicyUpdateAndDeleteSendNoNotification(t *testing.T) {
 func TestSMPolicyCreateErrors(t *testing.T) {
 	l := newN5Lab(t)
 	for cause, body := range map[string]string{
-		"USER_UNKNOWN":             `{"supi":"imsi-001010000000099","dnn":"ims","pduSessionId":5}`,
-		"ERROR_INITIAL_PARAMETERS": `{"supi":"imsi-001010000000001","dnn":"nowhere","pduSessionId":5}`,
+		"USER_UNKNOWN":             `{"supi":"imsi-001010000000099","dnn":"ims","pduSessionId":5,"pduSessionType":"IPV4","sliceInfo":{"sst":1},"notificationUri":"http://smf.example.org/x"}`,
+		"ERROR_INITIAL_PARAMETERS": `{"supi":"imsi-001010000000001","dnn":"nowhere","pduSessionId":5,"pduSessionType":"IPV4","sliceInfo":{"sst":1},"notificationUri":"http://smf.example.org/x"}`,
 	} {
 		code, _, raw := l.do(http.MethodPost, "/npcf-smpolicycontrol/v1/sm-policies", "application/json", body)
 		if code != http.StatusBadRequest || !bytes.Contains(raw, []byte(cause)) {
@@ -229,9 +229,12 @@ func TestSMPolicyUpdateRejectsInvalidJSON(t *testing.T) {
 	s.mountRoutes(r)
 
 	createBody := smPolicyContextData{
-		Supi:         "imsi-001010000000001",
-		Dnn:          "internet",
-		PduSessionID: 10,
+		Supi:            "imsi-001010000000001",
+		Dnn:             "internet",
+		PduSessionID:    10,
+		PduSessionType:  "IPV4",
+		NotificationURI: "http://smf:7777/callback",
+		SliceInfo:       json.RawMessage(`{"sst":1}`),
 	}
 	raw, _ := json.Marshal(createBody)
 	rec := httptest.NewRecorder()
