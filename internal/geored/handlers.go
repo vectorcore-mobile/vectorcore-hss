@@ -154,7 +154,10 @@ func applyEvent(ctx context.Context, store repository.Repository, e Event, log *
 			log.Warn("geored: bad gx_session_add payload", zap.Error(err))
 			return
 		}
-		applyGxSessionAdd(ctx, store, p.IMSI, p.PCRFSessionID, p.APNID, p.APNName, p.PGWIP, p.UEIP, p.PCEFRestoration)
+		if p.Timestamp == nil { // a peer that does not send it yet
+			p.Timestamp = &e.Timestamp
+		}
+		applyGxSessionAdd(ctx, store, p, repository.ReplaceUnlessNewer)
 
 	case EventGxSessionDel:
 		var p PayloadGxSessionDel

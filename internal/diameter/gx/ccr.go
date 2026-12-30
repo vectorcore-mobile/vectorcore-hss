@@ -259,6 +259,11 @@ func (h *Handlers) CCR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 				PGWIP:           record.ServingPGW,
 				UEIP:            ueIPPtr,
 				PCEFRestoration: pcefRestoration,
+				PGWPeer:         record.ServingPGWPeer,
+				PGWRealm:        record.ServingPGWRealm,
+				UEIPv6Prefix:    ueIPv6PrefixPtr,
+				IPVersion:       ipVersion,
+				Timestamp:       &now,
 			})
 		}
 	}

@@ -54,17 +54,8 @@ type SnapshotSQN struct {
 	SQN   int64 `json:"sqn"`
 }
 
-type SnapshotGxSession struct {
-	PCRFSessionID string  `json:"pcrf_session_id"`
-	IMSI          string  `json:"imsi"`
-	MSISDN        *string `json:"msisdn,omitempty"`
-	APNID         *int    `json:"apn_id,omitempty"`
-	APNName       *string `json:"apn_name,omitempty"`
-	PGWIP         *string `json:"pgw_ip,omitempty"`
-	UEIP          *string `json:"ue_ip,omitempty"`
-	// PCEFRestoration, see models.ServingAPN.
-	PCEFRestoration *bool `json:"pcef_restoration,omitempty"`
-}
+// SnapshotGxSession is a stored Gx session, as in the gx_session_add event.
+type SnapshotGxSession = PayloadGxSessionAdd
 
 // BuildSnapshot queries the local DB and assembles a full Snapshot.
 func BuildSnapshot(ctx context.Context, store repository.Repository) (*Snapshot, error) {
@@ -209,6 +200,11 @@ func BuildSnapshot(ctx context.Context, store repository.Repository) (*Snapshot,
 				PGWIP:           s.PGWIP,
 				UEIP:            s.UEIP,
 				PCEFRestoration: s.PCEFRestoration,
+				PGWPeer:         s.PGWPeer,
+				PGWRealm:        s.PGWRealm,
+				UEIPv6Prefix:    s.UEIPv6Prefix,
+				IPVersion:       s.IPVersion,
+				Timestamp:       s.Timestamp,
 			})
 		}
 	}
@@ -340,28 +336,46 @@ func restorationOf(b []byte) *[]byte {
 	return &b
 }
 
-func applyGxSessionAdd(ctx context.Context, store repository.Repository, imsi, pcrfSessionID string, apnID *int, apnName *string, pgwIP *string, ueIP *string, pcefRestoration *bool) {
-	sub, err := store.GetSubscriberByIMSI(ctx, imsi)
+// gxSessionStore stores a Gx session of a peer. The PostgreSQL / SQLite store
+// implements it.
+type gxSessionStore interface {
+	ApplyServingAPN(ctx context.Context, record *models.ServingAPN, rule repository.StoredTimestampRule) error
+}
+
+// applyGxSessionAdd stores a peer's Gx session. A snapshot also holds this
+// node's own sessions, as the peer got them: rule keeps the row stored here
+// unless the peer's is newer.
+func applyGxSessionAdd(ctx context.Context, store repository.Repository, p PayloadGxSessionAdd, rule repository.StoredTimestampRule) {
+	st, ok := store.(gxSessionStore)
+	if !ok {
+		return
+	}
+	sub, err := store.GetSubscriberByIMSI(ctx, p.IMSI)
 	if err != nil {
 		return
 	}
-	apnIDInt := 0
-	if apnID != nil {
-		apnIDInt = *apnID
+	rec := &models.ServingAPN{
+		SubscriberID:        sub.SubscriberID,
+		PCRFSessionID:       &p.PCRFSessionID,
+		IPVersion:           p.IPVersion,
+		UEIP:                p.UEIP,
+		UEIPv6Prefix:        p.UEIPv6Prefix,
+		ServingPGW:          p.PGWIP,
+		ServingPGWTimestamp: p.Timestamp,
+		ServingPGWRealm:     p.PGWRealm,
+		ServingPGWPeer:      p.PGWPeer,
+		PCEFRestoration:     p.PCEFRestoration,
 	}
-	apnNameStr := ""
-	if apnName != nil {
-		apnNameStr = *apnName
+	if p.APNID != nil {
+		rec.APNID = *p.APNID
 	}
-	_ = store.UpsertServingAPN(ctx, &models.ServingAPN{
-		SubscriberID:  sub.SubscriberID,
-		APNID:         apnIDInt,
-		APNName:       apnNameStr,
-		PCRFSessionID: &pcrfSessionID,
-		ServingPGW:      pgwIP,
-		UEIP:            ueIP,
-		PCEFRestoration: pcefRestoration,
-	})
+	if p.APNName != nil {
+		rec.APNName = *p.APNName
+	}
+	if p.Timestamp != nil {
+		rec.LastModified = p.Timestamp.UTC().Format(time.RFC3339)
+	}
+	_ = st.ApplyServingAPN(ctx, rec, rule)
 }
 
 func applyIMSPCSCF(ctx context.Context, store repository.Repository, p PayloadIMSPCSCF, rule repository.StoredTimestampRule) {

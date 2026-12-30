@@ -46,9 +46,14 @@ func features(id, list uint32) *diam.AVP {
 
 func runCCR(t *testing.T, reqType int, sf ...*diam.AVP) (*diam.Message, *ccriStore) {
 	t.Helper()
+	return runCCRPub(t, reqType, geored.NoopTypedPublisher{}, sf...)
+}
+
+func runCCRPub(t *testing.T, reqType int, pub geored.TypedPublisher, sf ...*diam.AVP) (*diam.Message, *ccriStore) {
+	t.Helper()
 	loadGxTestDicts(t)
 	store := &ccriStore{}
-	h := &Handlers{store: store, log: zap.NewNop(), pub: geored.NoopTypedPublisher{}, timeout: time.Second}
+	h := &Handlers{store: store, log: zap.NewNop(), pub: pub, timeout: time.Second}
 	m := diam.NewRequest(diam.CreditControl, AppIDGx, nil)
 	m.NewAVP(avp.SessionID, avp.Mbit, 0, datatype.UTF8String("smf;1;51;app_gx"))
 	m.NewAVP(avp.OriginHost, avp.Mbit, 0, datatype.DiameterIdentity("smf"))

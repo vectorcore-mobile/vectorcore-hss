@@ -239,7 +239,7 @@ func (m *Manager) applySnapshot(ctx context.Context, snap *Snapshot) error {
 		applyIMSPCSCF(ctx, m.store, e, repository.ReplaceIfOlder)
 	}
 	for _, e := range snap.GxSessions {
-		applyGxSessionAdd(ctx, m.store, e.IMSI, e.PCRFSessionID, e.APNID, e.APNName, e.PGWIP, e.UEIP, e.PCEFRestoration)
+		applyGxSessionAdd(ctx, m.store, e, repository.ReplaceIfOlder)
 	}
 	applySnapshotNon3GPP(ctx, m.store, snap)
 	applyCleared(ctx, m.store, &snap.Cleared)

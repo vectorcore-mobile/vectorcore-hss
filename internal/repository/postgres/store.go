@@ -280,6 +280,22 @@ func replaceRule(q *gorm.DB, column string, rule repository.StoredTimestampRule,
 	return q.Where("("+column+" IS NULL OR "+column+" "+op+" ?)", ts.UTC())
 }
 
+// conflictWhere is replaceRule for the DO UPDATE of an upsert.
+func conflictWhere(column string, rule repository.StoredTimestampRule, ts *time.Time) clause.Where {
+	if rule == repository.ReplaceAlways {
+		return clause.Where{}
+	}
+	if ts == nil {
+		return clause.Where{Exprs: []clause.Expression{clause.Expr{SQL: column + " IS NULL"}}}
+	}
+	op := "<"
+	if rule == repository.ReplaceUnlessNewer {
+		op = "<="
+	}
+	return clause.Where{Exprs: []clause.Expression{
+		clause.Expr{SQL: "(" + column + " IS NULL OR " + column + " " + op + " ?)", Vars: []interface{}{ts.UTC()}}}}
+}
+
 // utcTime returns t in UTC: SQLite compares timestamps as text, so all must be
 // stored with the same offset.
 func utcTime(t *time.Time) *time.Time {
@@ -499,6 +515,13 @@ func (s *Store) GetAPNByName(ctx context.Context, apnName string) (*models.APN, 
 }
 
 func (s *Store) UpsertServingAPN(ctx context.Context, record *models.ServingAPN) error {
+	return s.ApplyServingAPN(ctx, record, repository.ReplaceAlways)
+}
+
+// ApplyServingAPN stores a Gx session; rule compares its ServingPGWTimestamp
+// with that of the stored row. A row that is kept is not an error.
+func (s *Store) ApplyServingAPN(ctx context.Context, record *models.ServingAPN, rule repository.StoredTimestampRule) error {
+	record.ServingPGWTimestamp = utcTime(record.ServingPGWTimestamp)
 	cols := []string{"apn_name", "pcrf_session_id", "ip_version", "ue_ip", "ue_ipv6_prefix", "serving_pgw", "serving_pgw_timestamp", "serving_pgw_realm", "serving_pgw_peer", "last_modified"}
 	// The PCEF's features are negotiated on CCR-I only (TS 29.212 §5.4.1);
 	// a CCR-U upsert carries nil and keeps the stored value.
@@ -509,6 +532,7 @@ func (s *Store) UpsertServingAPN(ctx context.Context, record *models.ServingAPN)
 		Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "subscriber_id"}, {Name: "apn"}},
 			DoUpdates: clause.AssignmentColumns(cols),
+			Where:     conflictWhere("serving_apn.serving_pgw_timestamp", rule, record.ServingPGWTimestamp),
 		}).
 		Create(record).Error
 }
@@ -779,14 +803,19 @@ func (s *Store) ListAllServingAPN(ctx context.Context) ([]repository.GeoredServi
 		MSISDN          *string
 		APNID           *int
 		APNName         *string
-		PGWIP           *string
+		PGWIP           *string `gorm:"column:pgw_ip"`
 		UEIP            *string
 		PCEFRestoration *bool
+		PGWPeer         *string
+		PGWRealm        *string
+		UEIPv6Prefix    *string `gorm:"column:ue_ipv6_prefix"`
+		IPVersion       int
+		PGWTimestamp    *time.Time
 	}
 	var rows []row
 	err := s.db.WithContext(ctx).
 		Table("serving_apn sa").
-		Select("sa.pcrf_session_id, sub.imsi, sub.msisdn, sa.apn as apn_id, sa.apn_name, sa.serving_pgw as pgwip, sa.ue_ip, sa.pcef_restoration").
+		Select("sa.pcrf_session_id, sub.imsi, sub.msisdn, sa.apn as apn_id, sa.apn_name, sa.serving_pgw as pgw_ip, sa.ue_ip, sa.pcef_restoration, sa.serving_pgw_peer as pgw_peer, sa.serving_pgw_realm as pgw_realm, sa.ue_ipv6_prefix, sa.ip_version, sa.serving_pgw_timestamp as pgw_timestamp").
 		Joins("JOIN subscriber sub ON sub.subscriber_id = sa.subscriber_id").
 		Where("sa.pcrf_session_id IS NOT NULL").
 		Scan(&rows).Error
@@ -809,6 +838,11 @@ func (s *Store) ListAllServingAPN(ctx context.Context) ([]repository.GeoredServi
 			PGWIP:           r.PGWIP,
 			UEIP:            r.UEIP,
 			PCEFRestoration: r.PCEFRestoration,
+			PGWPeer:         r.PGWPeer,
+			PGWRealm:        r.PGWRealm,
+			UEIPv6Prefix:    r.UEIPv6Prefix,
+			IPVersion:       r.IPVersion,
+			Timestamp:       r.PGWTimestamp,
 		})
 	}
 	return out, nil

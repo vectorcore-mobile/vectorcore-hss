@@ -162,6 +162,11 @@ type GeoredServingAPN struct {
 	UEIP          *string
 	// PCEFRestoration, see models.ServingAPN.
 	PCEFRestoration *bool
+	PGWPeer         *string
+	PGWRealm        *string
+	UEIPv6Prefix    *string
+	IPVersion       int
+	Timestamp       *time.Time // ServingPGWTimestamp
 }
 
 // StoredTimestampRule says when an update of replicated state may replace the

@@ -155,6 +155,13 @@ type PayloadGxSessionAdd struct {
 	Timestamp     *time.Time `json:"timestamp,omitempty"`
 	// PCEFRestoration, see models.ServingAPN.
 	PCEFRestoration *bool `json:"pcef_restoration,omitempty"`
+	// The PCEF peer and its realm (the Gx RAR goes there) and the IPv6
+	// prefix: without them a node cannot bind an Rx session to this Gx
+	// session (TS 29.213 §5.2). Timestamp is the time of the last CCR.
+	PGWPeer      *string `json:"pgw_peer,omitempty"`
+	PGWRealm     *string `json:"pgw_realm,omitempty"`
+	UEIPv6Prefix *string `json:"ue_ipv6_prefix,omitempty"`
+	IPVersion    int     `json:"ip_version,omitempty"`
 }
 
 // PayloadServingAAA sets the 3GPP AAA Server serving the subscriber; nil
