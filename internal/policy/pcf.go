@@ -2,6 +2,7 @@ package policy
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 
@@ -9,6 +10,9 @@ import (
 	"github.com/svinson1121/vectorcore-hss/internal/repository"
 	"github.com/svinson1121/vectorcore-hss/internal/sbi"
 )
+
+// ErrUserUnknown: there is no subscriber with the SUPI.
+var ErrUserUnknown = errors.New("unknown SUPI")
 
 type SessionPolicy struct {
 	Supi                    string
@@ -45,18 +49,42 @@ type PolicyFlow struct {
 	Direction   int
 }
 
+// CheckUser returns ErrUserUnknown if there is no subscriber with the SUPI.
+func CheckUser(ctx context.Context, store repository.Repository, supi string) error {
+	_, err := store.GetSubscriberByIMSI(ctx, normalizeSUPI(supi))
+	if errors.Is(err, repository.ErrNotFound) {
+		return ErrUserUnknown
+	}
+	return err
+}
+
 func ResolveSessionPolicy(ctx context.Context, store repository.Repository, supi, dnn string) (*SessionPolicy, error) {
 	sub, err := store.GetSubscriberByIMSI(ctx, normalizeSUPI(supi))
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil, ErrUserUnknown
+	}
 	if err != nil {
 		return nil, err
 	}
+	return resolveDNNPolicy(ctx, store, sub.IMSI, dnn)
+}
+
+// ResolveEmergencyPolicy is the policy of a PDU session on an Emergency DNN.
+// TS 29.512 §4.2.2.9: "The PCF does not perform in this case subscription
+// check procedures with UDR; it uses instead the locally configured operator
+// policies", here the APN record and its charging rules.
+func ResolveEmergencyPolicy(ctx context.Context, store repository.Repository, supi, dnn string) (*SessionPolicy, error) {
+	return resolveDNNPolicy(ctx, store, normalizeSUPI(supi), dnn)
+}
+
+func resolveDNNPolicy(ctx context.Context, store repository.Repository, imsi, dnn string) (*SessionPolicy, error) {
 	apn, err := store.GetAPNByName(ctx, normalizeDNN(dnn))
 	if err != nil {
 		return nil, err
 	}
 
 	policy := &SessionPolicy{
-		Supi:                    sub.IMSI,
+		Supi:                    imsi,
 		DNN:                     apn.APN,
 		ChargingCharacteristics: apn.ChargingCharacteristics,
 		SessionAMBRDownlink:     sbi.FormatBitRate(apn.APNAMBRDown),

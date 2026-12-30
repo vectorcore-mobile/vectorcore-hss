@@ -132,6 +132,12 @@ func (h *Handlers) ulr(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 				zap.String("enodeb_id", uli.ENodeBID),
 				zap.String("cell_id", uli.CellID),
 			)
+		} else if sub.ServingMME == nil && sub.ServingMMETimestamp != nil {
+			// TS 29.272 §5.2.1.1.3: "The HSS shall reset the "UE purged in
+			// MME" flag and delete any stored last known MME location
+			// information of the (no longer) purged UE". A purged UE has the
+			// time of the purge and no MME.
+			mmeUpdate.ClearLocation = true
 		}
 		if err := h.store.UpdateServingMME(ctx, imsi, mmeUpdate); err != nil {
 			h.log.Error("s6a: ULR update serving MME failed",
@@ -153,6 +159,7 @@ func (h *Handlers) ulr(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 			CellID:              mmeUpdate.CellID,
 			ECI:                 mmeUpdate.ECI,
 			LocationTimestamp:   mmeUpdate.LocationTimestamp,
+			LocationCleared:     mmeUpdate.ClearLocation,
 
 			MMENumberForMTSMS:        mmeUpdate.MMENumberForMTSMS,
 			MMERegisteredForSMS:      mmeUpdate.MMERegisteredForSMS,

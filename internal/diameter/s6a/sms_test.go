@@ -76,6 +76,10 @@ func (s *s6aTestStore) UpdateServingMSC(_ context.Context, _ string, _ *reposito
 	return nil
 }
 
+func (s *s6aTestStore) ModifyServingAMF(_ context.Context, _, _ string, _ *bool, _ *string) error {
+	return nil
+}
+
 func (s *s6aTestStore) UpdateServingAMF(_ context.Context, _ string, _ *repository.ServingAMFUpdate) error {
 	return nil
 }
@@ -134,6 +138,8 @@ func (s *s6aTestStore) GetAlgorithmProfile(_ context.Context, _ int64) (*models.
 	return nil, repository.ErrNotFound
 }
 
+func (s *s6aTestStore) PutAuthEvent(context.Context, *models.AuthEvent) error    { return nil }
+func (s *s6aTestStore) RemoveAuthEvent(context.Context, *models.AuthEvent) error { return nil }
 func (s *s6aTestStore) UpsertServingPDUSession(_ context.Context, _ *models.ServingPDUSession) error {
 	return nil
 }

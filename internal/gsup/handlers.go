@@ -4,7 +4,6 @@ package gsup
 
 import (
 	"context"
-	"encoding/hex"
 	"fmt"
 	"strings"
 	"time"
@@ -83,23 +82,20 @@ func (s *Server) handleAIR(p *peer, msg *Msg) {
 			return
 		}
 		resync := append(append([]byte{}, randIE.Data...), autsIE.Data...)
-		newSQN, err := crypto.ResyncSQNFull(auc, profile, resync)
+		// TS 33.102 §6.3.5 steps 4 to 6: reset to SQN_MS if AUTS verifies, new
+		// vectors either way.
+		var reset bool
+		auc, reset, err = crypto.Resynchronise(ctx, s.store, auc, profile, resync)
 		if err != nil {
 			s.log.Error("gsup: AIR resync failed", zap.String("imsi", imsi), zap.Error(err))
 			sendError(p, MsgSendAuthInfoErr, imsi, CauseNetworkFailure)
 			return
 		}
-		if err := s.store.ResyncSQN(ctx, auc.AUCID, newSQN+100); err != nil {
-			s.log.Error("gsup: AIR resync update failed", zap.String("imsi", imsi), zap.Error(err))
-			sendError(p, MsgSendAuthInfoErr, imsi, CauseNetworkFailure)
-			return
+		if reset {
+			s.log.Info("gsup: AIR SQN re-synchronised", zap.String("imsi", imsi))
+		} else {
+			s.log.Warn("gsup: AIR AUTS does not verify; SQN not reset", zap.String("imsi", imsi))
 		}
-		if auc, err = s.store.GetAUCByIMSI(ctx, imsi); err != nil {
-			s.log.Error("gsup: AIR resync reload failed", zap.String("imsi", imsi), zap.Error(err))
-			sendError(p, MsgSendAuthInfoErr, imsi, CauseNetworkFailure)
-			return
-		}
-		s.log.Info("gsup: AIR SQN resync", zap.String("imsi", imsi), zap.Int64("sqn_ms", newSQN))
 	}
 
 	// AMF bit 0 is the separation bit (TS 33.102 Annex H): osmo-hlr sets it
@@ -108,7 +104,7 @@ func (s *Server) handleAIR(p *peer, msg *Msg) {
 	if ie := msg.Get(IECurrentRATType); ie != nil && len(ie.Data) > 0 && ie.Data[0] == RATEUTRANSGs {
 		sepBit = true
 	}
-	vecAUC, err := withSeparationBit(auc, sepBit)
+	vecAUC, err := crypto.WithSeparationBit(auc, sepBit)
 	if err != nil {
 		s.log.Error("gsup: AIR bad AMF", zap.String("imsi", imsi), zap.Error(err))
 		sendError(p, MsgSendAuthInfoErr, imsi, CauseNetworkFailure)
@@ -179,23 +175,6 @@ func deriveSRES(res []byte) []byte {
 		sres[i] = x[i] ^ x[4+i] ^ x[8+i] ^ x[12+i]
 	}
 	return sres
-}
-
-// withSeparationBit returns a copy of auc whose AMF has the separation bit
-// (the MSB of the first octet) set or cleared. The stored AUC is unchanged.
-func withSeparationBit(auc *models.AUC, set bool) (*models.AUC, error) {
-	amf, err := hex.DecodeString(auc.AMF)
-	if err != nil || len(amf) != 2 {
-		return nil, fmt.Errorf("AMF %q must be 2 hex-encoded bytes", auc.AMF)
-	}
-	if set {
-		amf[0] |= 0x80
-	} else {
-		amf[0] &^= 0x80
-	}
-	c := *auc
-	c.AMF = hex.EncodeToString(amf)
-	return &c, nil
 }
 
 // derive2GKc derives the GSM session key KC from Milenage CK and IK.
@@ -405,6 +384,13 @@ func (s *Server) handlePUR(p *peer, msg *Msg) {
 	}
 
 	resp := NewMsg(MsgPurgeMSRes).Add(IEIMSITag, encodeIMSI(imsi))
+	if purged {
+		// TS 29.002 §8.1.6.3, Freeze TMSI: "shall be present if the received
+		// VLR number matches the stored VLR number". GSUP has one element for
+		// the TMSI and the P-TMSI, Freeze P-TMSI, an empty field: "if and only
+		// if this IE is present, the flag is set".
+		resp.Add(IEFreezePTMSI, nil)
+	}
 	if err := p.writeGSUP(resp.Bytes()); err != nil {
 		s.log.Error("gsup: PUR write failed", zap.String("imsi", imsi), zap.Error(err))
 		return

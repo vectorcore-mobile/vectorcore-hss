@@ -37,6 +37,8 @@ gsup:
     mnc: "435"
     nrf_address: ""
     nf_instance_id: ""
+    # priority: 0                 # optional, 0-65535, lower is preferred
+    # capacity: 100               # optional, 0-65535, share of the load at equal priority
     suci_decryption_keys: []
   pcf:
     enabled: false
@@ -44,6 +46,18 @@ gsup:
     mnc: "435"
     nrf_address: ""
     nf_instance_id: ""
+    # priority: 0                 # optional, 0-65535, lower is preferred
+    # capacity: 100               # optional, 0-65535, share of the load at equal priority
+  ausf:
+    enabled: false
+    nrf_address: ""
+    nf_instance_id: ""
+    # priority: 0                 # optional, 0-65535, lower is preferred
+    # capacity: 100               # optional, 0-65535, share of the load at equal priority
+    udm_address: ""               # empty = the UDM in this process
+    auth_context_ttl: 30s
+    max_auth_contexts: 10000
+    allowed_serving_plmns: []     # empty = home PLMN only; e.g. ["00101"]
 
 eir:
   no_match_response: 0        # Response when no EIR rule matches: 0=WHITELISTED, 1=BLACKLISTED, 2=GREYLISTED
@@ -190,9 +204,9 @@ No separate config section is required. S6c is automatically active when the Dia
 
 ---
 
-## 5G UDR/UDM/PCF Interface
+## 5G UDR/UDM/PCF/AUSF Interface
 
-VectorCore HSS includes 5G **UDM, UDR, and PCF** services on the SBI (Service Based Interface). UDM and PCF can share a single HTTP/2 listener while still registering as separate NF types in NRF. VectorCore acts as both the UDM (application logic) and UDR (data repository) in a single process — there is no separate UDR service; it goes directly to the same PostgreSQL database as the 4G HSS.
+VectorCore HSS includes 5G **UDM, UDR, PCF, and AUSF** services on the SBI (Service Based Interface). They can share a single HTTP/2 listener while still registering as separate NF types in NRF. VectorCore acts as both the UDM (application logic) and UDR (data repository) in a single process — there is no separate UDR service; it goes directly to the same PostgreSQL database as the 4G HSS.
 
 ### Use cases
 - **5G-AKA authentication** — AUSF calls `nudm-ueau` to get auth vectors for 5G SA registration
@@ -212,12 +226,13 @@ VectorCore HSS includes 5G **UDM, UDR, and PCF** services on the SBI (Service Ba
 
 | 3GPP ref | SBI name | URL Prefix | Caller | Description |
 |----------|---------|-----------|--------|-------------|
+| N12 | nausf-auth | `/nausf-auth/v1/ue-authentications` | AMF | 5G AKA: challenge, RES* confirmation, removal of the result |
 | N13 | nudm-ueau | `/nudm-ueau/v{1,2}/{supi}` | AUSF | Generate 5G-AKA auth vectors (RAND/AUTN/XRES*/KAUSF) |
 | N8  | nudm-sdm  | `/nudm-sdm/v{1,2}/{supi}`  | AMF | GetDataSets, AM-data, NSSAI, SDM subscriptions |
 | N10 | nudm-sdm  | `/nudm-sdm/v{1,2}/{supi}`  | SMF | SM-data, SMF-select-data |
 | N8/N10 | nudm-uecm | `/nudm-uecm/v1/{supi}` | AMF, SMF | Register/deregister serving AMF and PDU sessions |
 | N36 | nudr-dr   | `/nudr-dr/v{1,2}/policy-data/ues/{ueId}` | PCF | AM policy data, SM policy data, UE policy set, SMS management |
-| N7 | npcf-am-policy-control | `/npcf-am-policy-control/v1/policies` | AMF | AM policy create/update/delete |
+| N15 | npcf-am-policy-control | `/npcf-am-policy-control/v1/policies` | AMF | AM policy create/update/delete |
 | N7 | npcf-smpolicycontrol | `/npcf-smpolicycontrol/v1/sm-policies` | SMF | SM policy create/update/delete |
 | N5 | npcf-policyauthorization | `/npcf-policyauthorization/v1/app-sessions` | P-CSCF (AF) | IMS app session create/update/delete → call QoS flows |
 
@@ -261,7 +276,7 @@ Auth vectors are computed on top of the subscriber's existing Milenage `Ki` and 
 | `KAUSF` | `HMAC-SHA-256(CK\|\|IK, 0x6A \|\| SNN \|\| len(SNN) \|\| SQN⊕AK \|\| 0x0006)` | TS 33.501 Annex A.2 |
 | `XRES*` | `HMAC-SHA-256(CK\|\|IK, 0x6B \|\| SNN \|\| RAND \|\| XRES)[16:32]` | TS 33.501 Annex A.4 |
 
-SQN increment is atomic in the database — the same `auc.sqn` column used by the 4G HSS is reused.
+SQN increment is atomic in the database — the same `auc.sqn` column used by the 4G HSS is reused. With GeoRed the new value is sent to the other nodes.
 
 ### Subscriber 5G fields
 
@@ -285,6 +300,24 @@ curl -X PUT http://localhost:8080/api/v1/subscriber/1 \
   -H "Content-Type: application/json" \
   -d '{"imsi":"001010000000001","auc_id":1,"default_apn":1,"apn_list":"1","nssai":"[{\"sst\":1},{\"sst\":2,\"sd\":\"000001\"}]"}'
 ```
+
+### N12 — AUSF (5G AKA)
+
+With `5gc.ausf.enabled: true` the AMF can authenticate UEs through VectorCore itself. The AUSF is served by the shared SBI listener and gets its vectors from the UDM over N13 (`nudm-ueau`), by default the one in the same process.
+
+| Method | Path | Answer |
+|--------|------|--------|
+| POST | `/nausf-auth/v1/ue-authentications` | `201`, `application/3gppHal+json`: RAND, AUTN, HXRES* and the link for the confirmation. With `resynchronizationInfo` (RAND, AUTS): a new challenge after a synchronisation failure |
+| PUT | `/nausf-auth/v1/ue-authentications/{authCtxId}/5g-aka-confirmation` | `200` with `AUTHENTICATION_SUCCESS`, SUPI and KSEAF, or `AUTHENTICATION_FAILURE`. `"resStar": null` reports a failure at the AMF |
+| DELETE | `/nausf-auth/v1/ue-authentications/{authCtxId}/5g-aka-confirmation` | `204`: the authentication result is removed |
+
+- Errors are `application/problem+json` with the causes of TS 29.509 table 6.1.7.3-1.
+- Only the home PLMN may be the serving network, unless `allowed_serving_plmns` lists others; else `403 SERVING_NETWORK_NOT_AUTHORIZED`. When the request has `3gpp-Sbi-Originating-Network-Id`, it must match the serving network name.
+- The result is reported to the UDM before the AMF gets its answer. If that fails, it is logged and the AMF still gets the result, with the key for a successful authentication (TS 33.501 §6.1.3.2.0).
+- A vector can be tried once. A UE has one authentication per serving network; a new one replaces it.
+- Authentications in progress are in memory for `auth_context_ttl`, at most `max_auth_contexts`. A restart loses them and the UE tries again. They are not replicated by GeoRed: `Location` and the link have this node's address (`5gc.sbi.advertise_address`), so that the confirmation reaches the same node.
+- Not supported: EAP-AKA' and the other EAP methods, `deregister`, `rg-authentications`, `prose-authentications`, SoR and UPU protection.
+- VectorCore does not start with the AUSF and: no UDM; `oauth2_enabled: true` without `oauth2_bypass`, as the AUSF has no token for the UDM; TLS without `udm_address`; or a UDM or PCF configured in the older top-level `udm:` / `pcf:` blocks.
 
 ### N36 — PCF policy data endpoints
 
@@ -312,7 +345,9 @@ Data sources — all derived from existing tables, no new DB columns required:
 
 ### NRF registration
 
-When `nrf_address` is set VectorCore registers the enabled UDM and PCF instances with the NRF at startup using `PUT /nnrf-nfm/v1/nf-instances/{nf_instance_id}` and maintains a heartbeat `PATCH` every 60 s. The `nf_instance_id` is auto-generated (UUID v4) if left blank in config.
+When `nrf_address` is set VectorCore registers the enabled UDM, PCF and AUSF instances with the NRF at startup using `PUT /nnrf-nfm/v1/nf-instances/{nf_instance_id}` and maintains a heartbeat `PATCH` at the interval the NRF gives in its answer (set in the NRF, 10 s by default in Open5GS). At a normal shutdown it removes them with a `DELETE`, so that other NFs stop using them at once. The `nf_instance_id` is auto-generated (UUID v4) if left blank in config.
+
+With several nodes, `priority` and `capacity` of each NF tell the others which instance to use (TS 29.510, used like the priority and weight of SRV records): the lowest `priority` first, and the load shared by `capacity` between those of the same priority. Same values: equal shares; a higher `priority` on one node: standby. They are sent only if set. Open5GS (v2.8.0) accepts them but does not use them for its choice.
 
 ### OAuth2
 
@@ -1877,7 +1912,7 @@ Returns an array of peer status objects. Returns `503` if GeoRed is not enabled.
 [
   {
     "node_id": "node-b",
-    "address": "192.168.1.2:9869",
+    "address": "http://192.168.1.2:9869",
     "connected": true,
     "queue_depth": 0,
     "last_event_sent": "2026-03-18T12:00:00Z",
@@ -1953,7 +1988,7 @@ geored:
   periodic_sync_interval_s: 0  # 0 = disabled
   peers:
     - node_id: "node-b"
-      address: "192.168.1.2:9869"
+      address: "http://192.168.1.2:9869"   # https:// if the peer has TLS
       bearer_token: "changeme"
 ```
 
@@ -2014,7 +2049,10 @@ curl -s -X POST $BASE/subscriber \
 | GET | `/api/v1/oam/diameter/peers` | List connected Diameter peers |
 | GET | `/api/v1/oam/gsup/peers` | List connected GSUP peers |
 | GET | `/api/v1/oam/sbi/peers` | List connected and forwarded SBI peers |
-| GET | `/nudm-ueau/v{1,2}/{supi}/security-information/generate-auth-data` | **5G N13** — AUSF: generate 5G-AKA vectors |
+| POST | `/nausf-auth/v1/ue-authentications` | **5G N12** — AMF: start 5G AKA |
+| PUT | `/nausf-auth/v1/ue-authentications/{authCtxId}/5g-aka-confirmation` | **5G N12** — AMF: confirm RES* |
+| DELETE | `/nausf-auth/v1/ue-authentications/{authCtxId}/5g-aka-confirmation` | **5G N12** — AMF: remove the authentication result |
+| POST | `/nudm-ueau/v{1,2}/{supi}/security-information/generate-auth-data` | **5G N13** — AUSF: generate 5G-AKA vectors |
 | POST | `/nudm-ueau/v{1,2}/{supi}/auth-events` | **5G N13** — AUSF: auth event notification |
 | GET | `/nudm-sdm/v{1,2}/{supi}?dataset-names=…` | **5G N8/N10** — GetDataSets: multiple data sets in one call (`AM`, `SMF_SEL`, `UEC_SMF`, `SM`; others skipped). Used by Open5GS AMF since 2026-07 |
 | GET | `/nudm-sdm/v{1,2}/{supi}/am-data` | **5G N8** — AMF: AM subscription data |
@@ -2033,7 +2071,7 @@ curl -s -X POST $BASE/subscriber \
 | GET | `/nudr-dr/v{1,2}/policy-data/ues/{ueId}/sm-data` | **5G N36** — PCF: SM policy data |
 | GET | `/nudr-dr/v{1,2}/policy-data/ues/{ueId}/ue-policy-set` | **5G N36** — PCF: UE policy set |
 | GET | `/nudr-dr/v{1,2}/policy-data/sms-management-data/{ueId}` | **5G N36** — PCF: SMS management flags |
-| POST | `/npcf-am-policy-control/v1/policies` | **5G N7** — AMF: create AM policy association |
+| POST | `/npcf-am-policy-control/v1/policies` | **5G N15** — AMF: create AM policy association |
 | POST | `/npcf-smpolicycontrol/v1/sm-policies` | **5G N7** — SMF: create SM policy association |
 | POST | `/npcf-policyauthorization/v1/app-sessions` | **5G N5** — P-CSCF: create IMS app session (201 + Location) |
 | GET | `/npcf-policyauthorization/v1/app-sessions/{appSessionId}` | **5G N5** — read app session |

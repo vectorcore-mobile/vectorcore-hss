@@ -124,20 +124,21 @@ func (s *Store) GetAlgorithmProfile(ctx context.Context, id int64) (*models.Algo
 }
 
 func (s *Store) AtomicGetAndIncrementSQN(ctx context.Context, aucID int, delta int64) (*models.AUC, error) {
-	var before models.AUC
+	var row models.AUC
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&before, aucID).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&row, aucID).Error; err != nil {
 			return err
 		}
-		return tx.Model(&before).Update("sqn", before.SQN+delta).Error
+		row.SQN += delta
+		return tx.Model(&row).Update("sqn", row.SQN).Error
 	})
 	if err != nil {
 		return nil, err
 	}
-	if before.IMSI != nil {
-		s.InvalidateCache(*before.IMSI)
+	if row.IMSI != nil {
+		s.InvalidateCache(*row.IMSI)
 	}
-	return &before, nil
+	return &row, nil
 }
 
 func (s *Store) ResyncSQN(ctx context.Context, aucID int, newSQN int64) error {
@@ -279,6 +280,22 @@ func replaceRule(q *gorm.DB, column string, rule repository.StoredTimestampRule,
 	return q.Where("("+column+" IS NULL OR "+column+" "+op+" ?)", ts.UTC())
 }
 
+// conflictWhere is replaceRule for the DO UPDATE of an upsert.
+func conflictWhere(column string, rule repository.StoredTimestampRule, ts *time.Time) clause.Where {
+	if rule == repository.ReplaceAlways {
+		return clause.Where{}
+	}
+	if ts == nil {
+		return clause.Where{Exprs: []clause.Expression{clause.Expr{SQL: column + " IS NULL"}}}
+	}
+	op := "<"
+	if rule == repository.ReplaceUnlessNewer {
+		op = "<="
+	}
+	return clause.Where{Exprs: []clause.Expression{
+		clause.Expr{SQL: "(" + column + " IS NULL OR " + column + " " + op + " ?)", Vars: []interface{}{ts.UTC()}}}}
+}
+
 // utcTime returns t in UTC: SQLite compares timestamps as text, so all must be
 // stored with the same offset.
 func utcTime(t *time.Time) *time.Time {
@@ -331,13 +348,54 @@ func (s *Store) UpdateServingMSC(ctx context.Context, imsi string, update *repos
 }
 
 func (s *Store) UpdateServingAMF(ctx context.Context, imsi string, update *repository.ServingAMFUpdate) error {
-	s.InvalidateCache(imsi)
+	defer s.InvalidateCache(imsi) // after the write, so that no old copy stays
 	updates := map[string]interface{}{
-		"serving_amf":             update.ServingAMF,
-		"serving_amf_timestamp":   update.Timestamp,
-		"serving_amf_instance_id": update.AMFInstanceID,
+		"serving_amf":              update.ServingAMF,
+		"serving_amf_timestamp":    update.Timestamp,
+		"serving_amf_instance_id":  update.AMFInstanceID,
+		"serving_amf_purged":       nil,
+		"serving_amf_registration": update.Registration,
 	}
-	return s.db.WithContext(ctx).Model(&models.Subscriber{}).Where("imsi = ?", imsi).Updates(updates).Error
+	res := s.db.WithContext(ctx).Model(&models.Subscriber{}).Where("imsi = ?", imsi).Updates(updates)
+	if res.Error == nil && res.RowsAffected == 0 {
+		return repository.ErrNotFound
+	}
+	return res.Error
+}
+
+func (s *Store) ModifyServingAMF(ctx context.Context, imsi, servingAMF string, purged *bool, registration *string) error {
+	updates := map[string]any{"serving_amf": servingAMF} // so that there is always one
+	if purged != nil {
+		updates["serving_amf_purged"] = *purged
+	}
+	if registration != nil {
+		updates["serving_amf_registration"] = *registration
+	}
+	res := s.db.WithContext(ctx).Model(&models.Subscriber{}).
+		Where("imsi = ? AND serving_amf = ?", imsi, servingAMF).
+		Updates(updates)
+	s.InvalidateCache(imsi)
+	if res.Error == nil && res.RowsAffected == 0 {
+		return repository.ErrNotFound
+	}
+	return res.Error
+}
+
+func (s *Store) PutAuthEvent(ctx context.Context, rec *models.AuthEvent) error {
+	return s.db.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "imsi"}, {Name: "serving_network_name"}},
+		DoUpdates: clause.AssignmentColumns([]string{"auth_event_id", "nf_instance_id", "auth_type", "success", "timestamp"}),
+	}).Create(rec).Error
+}
+
+func (s *Store) RemoveAuthEvent(ctx context.Context, rec *models.AuthEvent) error {
+	res := s.db.WithContext(ctx).Model(&models.AuthEvent{}).
+		Where("imsi = ? AND serving_network_name = ? AND auth_event_id = ?", rec.IMSI, rec.ServingNetworkName, rec.AuthEventID).
+		Updates(map[string]any{"nf_instance_id": rec.NFInstanceID, "auth_type": rec.AuthType, "success": false, "timestamp": rec.Timestamp})
+	if res.Error == nil && res.RowsAffected == 0 {
+		return repository.ErrNotFound
+	}
+	return res.Error
 }
 
 func (s *Store) UpsertServingPDUSession(ctx context.Context, rec *models.ServingPDUSession) error {
@@ -401,7 +459,7 @@ func (s *Store) UpdateServingMME(ctx context.Context, imsi string, update *repos
 		"sms_register_request":       update.SMSRegisterRequest,
 		"sms_registration_timestamp": update.SMSRegistrationTimestamp,
 	}
-	if update.MCC != nil {
+	if update.MCC != nil || update.ClearLocation {
 		updates["last_seen_mcc"] = update.MCC
 		updates["last_seen_mnc"] = update.MNC
 		updates["last_seen_tac"] = update.TAC
@@ -498,7 +556,19 @@ func (s *Store) GetAPNByName(ctx context.Context, apnName string) (*models.APN, 
 }
 
 func (s *Store) UpsertServingAPN(ctx context.Context, record *models.ServingAPN) error {
-	cols := []string{"apn_name", "pcrf_session_id", "ip_version", "ue_ip", "ue_ipv6_prefix", "serving_pgw", "serving_pgw_timestamp", "serving_pgw_realm", "serving_pgw_peer", "last_modified"}
+	return s.ApplyServingAPN(ctx, record, repository.ReplaceAlways)
+}
+
+// ApplyServingAPN stores a Gx session; rule compares its ServingPGWTimestamp
+// with that of the stored row. A row that is kept is not an error.
+// SubscriberID 0 is a UE that is not a subscriber (models.EmergencyGxSession).
+func (s *Store) ApplyServingAPN(ctx context.Context, record *models.ServingAPN, rule repository.StoredTimestampRule) error {
+	record.ServingPGWTimestamp = utcTime(record.ServingPGWTimestamp)
+	if record.SubscriberID == 0 {
+		return s.applyEmergencyGxSession(ctx, record, rule)
+	}
+	cols := []string{"apn_name", "pcrf_session_id", "ip_version", "ue_ip", "ue_ipv6_prefix", "serving_pgw", "serving_pgw_timestamp", "serving_pgw_realm", "serving_pgw_peer", "last_modified",
+		"ip_can_type", "rat_type", "charging_id", "charging_address"}
 	// The PCEF's features are negotiated on CCR-I only (TS 29.212 §5.4.1);
 	// a CCR-U upsert carries nil and keeps the stored value.
 	if record.PCEFRestoration != nil {
@@ -508,6 +578,7 @@ func (s *Store) UpsertServingAPN(ctx context.Context, record *models.ServingAPN)
 		Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "subscriber_id"}, {Name: "apn"}},
 			DoUpdates: clause.AssignmentColumns(cols),
+			Where:     conflictWhere("serving_apn.serving_pgw_timestamp", rule, record.ServingPGWTimestamp),
 		}).
 		Create(record).Error
 }
@@ -548,20 +619,14 @@ func (s *Store) DeleteEmergencySubscriberByIMSI(ctx context.Context, imsi string
 }
 
 func (s *Store) DeleteServingAPNBySession(ctx context.Context, pcrfSessionID string) error {
-	return s.db.WithContext(ctx).
-		Where("pcrf_session_id = ?", pcrfSessionID).
-		Delete(&models.ServingAPN{}).Error
+	return errors.Join(
+		s.db.WithContext(ctx).Where("pcrf_session_id = ?", pcrfSessionID).Delete(&models.ServingAPN{}).Error,
+		s.db.WithContext(ctx).Where("pcrf_session_id = ?", pcrfSessionID).Delete(&models.EmergencyGxSession{}).Error,
+	)
 }
 
 func (s *Store) GetServingAPNBySession(ctx context.Context, pcrfSessionID string) (*models.ServingAPN, error) {
-	var rec models.ServingAPN
-	if err := s.db.WithContext(ctx).Where("pcrf_session_id = ?", pcrfSessionID).First(&rec).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, repository.ErrNotFound
-		}
-		return nil, err
-	}
-	return &rec, nil
+	return s.gxSessionWhere(ctx, "pcrf_session_id = ?", pcrfSessionID)
 }
 
 func (s *Store) GetServingAPNByIMSI(ctx context.Context, imsi string) (*models.ServingAPN, error) {
@@ -617,25 +682,11 @@ func (s *Store) GetServingAPNByIdentity(ctx context.Context, identity string) (*
 }
 
 func (s *Store) GetServingAPNByUEIP(ctx context.Context, ueIP string) (*models.ServingAPN, error) {
-	var rec models.ServingAPN
-	if err := s.db.WithContext(ctx).Where("ue_ip = ?", ueIP).First(&rec).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, repository.ErrNotFound
-		}
-		return nil, err
-	}
-	return &rec, nil
+	return s.gxSessionWhere(ctx, "ue_ip = ?", ueIP)
 }
 
 func (s *Store) GetServingAPNByUEIPv6Prefix(ctx context.Context, prefix string) (*models.ServingAPN, error) {
-	var rec models.ServingAPN
-	if err := s.db.WithContext(ctx).Where("ue_ipv6_prefix = ?", prefix).First(&rec).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, repository.ErrNotFound
-		}
-		return nil, err
-	}
-	return &rec, nil
+	return s.gxSessionWhere(ctx, "ue_ipv6_prefix = ?", prefix)
 }
 
 func (s *Store) GetAllChargingRules(ctx context.Context) ([]models.ChargingRule, error) {
@@ -778,14 +829,20 @@ func (s *Store) ListAllServingAPN(ctx context.Context) ([]repository.GeoredServi
 		MSISDN          *string
 		APNID           *int
 		APNName         *string
-		PGWIP           *string
+		PGWIP           *string `gorm:"column:pgw_ip"`
 		UEIP            *string
 		PCEFRestoration *bool
+		PGWPeer         *string
+		PGWRealm        *string
+		UEIPv6Prefix    *string `gorm:"column:ue_ipv6_prefix"`
+		IPVersion       int
+		PGWTimestamp    *time.Time
+		models.AccessInfo
 	}
 	var rows []row
 	err := s.db.WithContext(ctx).
 		Table("serving_apn sa").
-		Select("sa.pcrf_session_id, sub.imsi, sub.msisdn, sa.apn as apn_id, sa.apn_name, sa.serving_pgw as pgwip, sa.ue_ip, sa.pcef_restoration").
+		Select("sa.pcrf_session_id, sub.imsi, sub.msisdn, sa.apn as apn_id, sa.apn_name, sa.serving_pgw as pgw_ip, sa.ue_ip, sa.pcef_restoration, sa.serving_pgw_peer as pgw_peer, sa.serving_pgw_realm as pgw_realm, sa.ue_ipv6_prefix, sa.ip_version, sa.serving_pgw_timestamp as pgw_timestamp, sa.ip_can_type, sa.rat_type, sa.charging_id, sa.charging_address").
 		Joins("JOIN subscriber sub ON sub.subscriber_id = sa.subscriber_id").
 		Where("sa.pcrf_session_id IS NOT NULL").
 		Scan(&rows).Error
@@ -808,6 +865,34 @@ func (s *Store) ListAllServingAPN(ctx context.Context) ([]repository.GeoredServi
 			PGWIP:           r.PGWIP,
 			UEIP:            r.UEIP,
 			PCEFRestoration: r.PCEFRestoration,
+			PGWPeer:         r.PGWPeer,
+			PGWRealm:        r.PGWRealm,
+			UEIPv6Prefix:    r.UEIPv6Prefix,
+			IPVersion:       r.IPVersion,
+			Timestamp:       r.PGWTimestamp,
+			AccessInfo:      r.AccessInfo,
+		})
+	}
+	var emergency []models.EmergencyGxSession
+	if err := s.db.WithContext(ctx).Find(&emergency).Error; err != nil {
+		return nil, err
+	}
+	for i := range emergency {
+		e := &emergency[i]
+		out = append(out, repository.GeoredServingAPN{
+			PCRFSessionID:   e.PCRFSessionID,
+			NoSubscriber:    true,
+			APNID:           &e.APNID,
+			APNName:         &e.APNName,
+			PGWIP:           e.ServingPGW,
+			UEIP:            e.UEIP,
+			PCEFRestoration: e.PCEFRestoration,
+			PGWPeer:         e.ServingPGWPeer,
+			PGWRealm:        e.ServingPGWRealm,
+			UEIPv6Prefix:    e.UEIPv6Prefix,
+			IPVersion:       e.IPVersion,
+			Timestamp:       e.ServingPGWTimestamp,
+			AccessInfo:      e.AccessInfo,
 		})
 	}
 	return out, nil
@@ -815,14 +900,33 @@ func (s *Store) ListAllServingAPN(ctx context.Context) ([]repository.GeoredServi
 
 // ── GeoRed — OAM record apply ─────────────────────────────────────────────────
 
+// The Upsert methods of the OAM records update every provisioned column of a
+// stored record. Not updated: its key, and what the HSS stores from signalling
+// (serving nodes, last seen location, S-CSCF, SQN), which has its own events.
+
 func (s *Store) UpsertSubscriber(ctx context.Context, rec *models.Subscriber) error {
 	s.InvalidateCache(rec.IMSI)
 	return s.db.WithContext(ctx).
 		Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "imsi"}},
-			DoUpdates: clause.AssignmentColumns([]string{"enabled", "auc_id", "default_apn", "apn_list", "msisdn", "alias", "ue_ambr_dl", "ue_ambr_ul", "nam", "access_restriction_data", "roaming_enabled", "subscribed_rau_tau_timer", "last_modified"}),
+			DoUpdates: clause.AssignmentColumns([]string{"enabled", "auc_id", "default_apn", "apn_list", "msisdn", "alias", "ue_ambr_dl", "ue_ambr_ul", "nam", "access_restriction_data", "roaming_enabled", "subscriber_status", "operator_determined_barring", "nssai", "subscribed_rau_tau_timer", "last_modified"}),
 		}).
 		Create(rec).Error
+}
+
+// RenameSubscriber gives the subscriber with previousIMSI another IMSI.
+func (s *Store) RenameSubscriber(ctx context.Context, previousIMSI, imsi string) error {
+	defer s.InvalidateCache(previousIMSI)
+	defer s.InvalidateCache(imsi)
+	return s.db.WithContext(ctx).Model(&models.Subscriber{}).
+		Where("imsi = ?", previousIMSI).Update("imsi", imsi).Error
+}
+
+// RenameIMSSubscriber gives the IMS subscriber with previousMSISDN another
+// MSISDN.
+func (s *Store) RenameIMSSubscriber(ctx context.Context, previousMSISDN, msisdn string) error {
+	return s.db.WithContext(ctx).Model(&models.IMSSubscriber{}).
+		Where("msisdn = ?", previousMSISDN).Update("msisdn", msisdn).Error
 }
 
 func (s *Store) DeleteSubscriberByIMSI(ctx context.Context, imsi string) error {
@@ -831,31 +935,48 @@ func (s *Store) DeleteSubscriberByIMSI(ctx context.Context, imsi string) error {
 }
 
 func (s *Store) UpsertAUC(ctx context.Context, rec *models.AUC) error {
-	if rec.IMSI != nil {
-		s.InvalidateCache(*rec.IMSI)
-	}
+	// After the write, so that no old copy stays; the IMSI can be another one now.
+	defer s.forgetAUC(s.aucIMSI(ctx, rec.AUCID), rec.IMSI)
 	return s.db.WithContext(ctx).
 		Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "auc_id"}},
-			DoUpdates: clause.AssignmentColumns([]string{"ki", "opc", "amf", "iccid", "imsi", "batch_name", "sim_vendor", "esim", "lpa", "last_modified"}),
+			DoUpdates: clause.AssignmentColumns([]string{"ki", "opc", "amf", "iccid", "imsi", "algorithm_profile_id", "authentication_method", "batch_name", "sim_vendor", "esim", "lpa", "pin1", "pin2", "puk1", "puk2", "kid", "psk", "des", "adm1", "algo", "misc1", "misc2", "misc3", "misc4", "last_modified"}),
 		}).
 		Create(rec).Error
 }
 
+// aucIMSI returns the IMSI of a stored AUC record, or nil.
+func (s *Store) aucIMSI(ctx context.Context, id int) *string {
+	var auc models.AUC
+	s.db.WithContext(ctx).Select("imsi").Where("auc_id = ?", id).Limit(1).Find(&auc) // no error for a new record
+	return auc.IMSI
+}
+
+func (s *Store) forgetAUC(imsis ...*string) {
+	for _, imsi := range imsis {
+		if imsi != nil {
+			s.InvalidateCache(*imsi)
+		}
+	}
+}
+
 func (s *Store) DeleteAUCByID(ctx context.Context, id int) error {
+	defer s.forgetAUC(s.aucIMSI(ctx, id))
 	return s.db.WithContext(ctx).Delete(&models.AUC{}, id).Error
 }
 
 func (s *Store) UpsertAPN(ctx context.Context, rec *models.APN) error {
+	defer s.InvalidateAPNCache(rec.APNID)
 	return s.db.WithContext(ctx).
 		Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "apn_id"}},
-			DoUpdates: clause.AssignmentColumns([]string{"apn", "ip_version", "pgw_address", "sgw_address", "charging_characteristics", "apn_ambr_dl", "apn_ambr_ul", "qci", "arp_priority", "arp_preemption_capability", "arp_preemption_vulnerability", "charging_rule_list", "last_modified"}),
+			DoUpdates: clause.AssignmentColumns([]string{"apn", "ip_version", "pgw_address", "sgw_address", "charging_characteristics", "apn_ambr_dl", "apn_ambr_ul", "qci", "arp_priority", "arp_preemption_capability", "arp_preemption_vulnerability", "charging_rule_list", "nbiot", "non_ip_pdn", "nidd_scef_id", "nidd_scef_realm", "nidd_mechanism", "nidd_rds", "nidd_preferred_data_mode", "last_modified"}),
 		}).
 		Create(rec).Error
 }
 
 func (s *Store) DeleteAPNByID(ctx context.Context, id int) error {
+	defer s.InvalidateAPNCache(id)
 	return s.db.WithContext(ctx).Delete(&models.APN{}, id).Error
 }
 

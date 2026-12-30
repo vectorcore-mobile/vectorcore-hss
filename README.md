@@ -1,6 +1,6 @@
 # VectorCore HSS
 
-A high-performance Home Subscriber Server (HSS), PCRF, HLR, UDM, UDR, and PCF for 3GPP 2G/3G, LTE/4G, 5GC, and IMS
+A high-performance Home Subscriber Server (HSS), PCRF, HLR, UDM, UDR, PCF, and AUSF for 3GPP 2G/3G, LTE/4G, 5GC, and IMS
 networks, written in Go.
 
 ---
@@ -11,7 +11,8 @@ networks, written in Go.
 - **GSUP/HLR** - Osmocom IPA+GSUP server (port 4222) for OsmoMSC/OsmoSGSN; handles SendAuthInfo, UpdateLocation, PurgeMS; generates 2G triplets and 3G quintuplets for CSFB voice and SGs SMS
 - **SMS routing (S6c)** - Send-Routing-Info-for-SM (SRI-SM) resolves MSISDN to serving MME for MT SMS delivery via SGd/T4; Report-SM-Delivery-Status (RSDS) stores Message Waiting Data on delivery failure; Alert-Service-Centre (ALSC) is HSS-initiated and fires automatically when the subscriber re-attaches; SMS-in-MME registration state (MME-Number-for-MT-SMS, MME-Registered-for-SMS) tracked per subscriber via ULR
 - **5GC UDM, UDR, and PCF** - N13, N10, N8, N15, N7, and N5 support over a shared SBI listener; UDM, UDR, and PCF are co-located in one process with in-process data sharing; `nudr-dr` / N36 endpoints are exposed for internal service-to-service use
-- **VoNR policy (N5)** - Npcf_PolicyAuthorization for the P-CSCF (built to the requests the docker_open5gs Kamailio `WITH_N5` script sends); IMS calls get the same QoS as VoLTE (audio 5QI 1, video 5QI 2, GBR), pushed to the SMF as QoS flows and removed on BYE or PDU session release
+- **5GC AUSF** - 5G AKA and EAP-AKA' (per subscriber) over N12 (`nausf-auth`) for the AMF, using the UDM over N13: challenge, confirmation, resynchronisation and removal of the result; the UDM is the one in this process, a configured one, or found through the NRF; OAuth2 access tokens for it from the NRF; off by default. The AMF of Open5GS 2.8.0 supports only 5G AKA
+- **VoNR policy (N5)** - Npcf_PolicyAuthorization for the P-CSCF (built to the requests the docker_open5gs Kamailio `WITH_N5` script sends); IMS calls get the same QoS as VoLTE (audio 5QI 1, video 5QI 2, GBR), pushed to the SMF as QoS flows and removed on BYE or PDU session release; hold and early media open and close the gates (`flowStatus`; the Open5GS SMF ignores it)
 - **Milenage authentication** - EUTRAN vector generation (AIR), EAP-AKA vector generation (SWx MAR), GBA vector generation (Zh MAR); custom c/r constant profiles per-AUC
 - **Atomic SQN management** - SELECT FOR UPDATE prevents SQN races during concurrent AIR from multiple MMEs
 - **In-memory read cache** - 60-second TTL cache on AUC and Subscriber hot paths
@@ -35,7 +36,7 @@ networks, written in Go.
 |---------|-----------|-------------|
 | AIR / AIA | MME -> HSS | Authentication-Information - generates Milenage EUTRAN vectors (RAND, XRES, AUTN, KASME). Supports 1-5 vectors per request and SQN re-synchronisation via AUTS. |
 | ULR / ULA | MME -> HSS | Update-Location - registers the serving MME; returns full Subscription-Data (UE-AMBR, NAM, MSISDN, APN-Configuration-Profile with per-APN QoS). |
-| PUR / PUA | MME -> HSS | Purge-UE - clears the serving MME on UE detach. |
+| PUR / PUA | MME -> HSS | Purge-UE - clears the serving MME on UE detach; stores the last known location if the MME sends it, until the UE registers again. |
 | NOR / NOA | MME -> HSS | Notify - handles flags-only UE state changes (e.g. UE reachability, MPS registration). |
 | CLR / CLA | HSS -> MME | Cancel-Location - sent to the old MME when a subscriber re-attaches to a new one. |
 | IDR / IDA | HSS -> MME | Insert-Subscriber-Data - pushes updated subscription data to the serving MME. |
@@ -63,7 +64,7 @@ The ULR handler on S6a detects SMS-in-MME capability from ULR-Flags and the MME-
 | Command | Direction | Description |
 |---------|-----------|-------------|
 | UAR / UAA | CSCF -> HSS | User-Authorization - checks if a public identity is allowed to register at the requesting CSCF. |
-| SAR / SAA | CSCF -> HSS | Server-Assignment - records the S-CSCF serving a public identity; returns the IMS subscriber's Cx User-Data XML including IFC. |
+| SAR / SAA | CSCF -> HSS | Server-Assignment - records the S-CSCF serving a public identity; for NO_ASSIGNMENT, REGISTRATION, RE_REGISTRATION and UNREGISTERED_USER (not for a P-CSCF restoration) returns the IMS subscriber's Cx User-Data XML including IFC. |
 | LIR / LIA | CSCF -> HSS | Location-Info - returns the S-CSCF name for a given public identity. |
 | MAR / MAA | CSCF -> HSS | Multimedia-Authentication - generates SIP Digest or AKA authentication data. |
 | RTR | HSS -> CSCF | Registration-Termination - forces de-registration of a public identity. |
@@ -76,7 +77,7 @@ The ULR handler on S6a detects SMS-in-MME capability from ULR-Flags and the MME-
 | UDR / UDA | AS -> HSS | User-Data - returns Sh-Data XML (AVP 702, ShDataType_Rel17.xsd, no namespace) with only the element of the requested Data-Reference (several with Notif-Eff, see below): 0 RepositoryData for the Service-Indication, 10 IMS Public Identities, 11 IMS User State, 12 S-CSCF name, 13 the iFCs of the requesting AS (Server-Name), 17 MSISDN. 14 and 15 are not served (5102). Data that is not available gives DIAMETER_SUCCESS without User-Data. A User-Identity MSISDN must be bare TBCD (TS 29.329); set `sh.msisdn_encoding: legacy_prefixed` to also accept the `len \| NOA \| TBCD` form of older vectorcore-smsc releases. |
 | PUR / PUA | AS -> HSS | Profile-Update (Sh-Update) of repository data (Data-Reference 0): User-Data is an Sh-Data document with one RepositoryData. Sequence number 0 creates, n+1 changes or (without ServiceData) removes, 65535 is followed by 1 (TS 29.328 §6.1.2.1). At most 64 KiB of ServiceData per Service-Indication. |
 | SNR / SNA | AS -> HSS | Subscribe-Notifications (Sh-Subs-Notif) to repository data (Data-Reference 0; one Service-Indication, several with Notif-Eff). Subscribe needs the data to exist (5106 otherwise); without Expiry-Time the subscription is unlimited, a requested Expiry-Time is kept and echoed. Send-Data-Indication returns the current data. Other Data-References: 5104. Subscriptions are kept in the database (table `sh_subscription`). |
-| PNR / PNA | HSS -> AS | Push-Notification (Sh-Notif) - when repository data is changed or removed, sends it to every other subscribed AS (removed data: RepositoryData without ServiceData, then the subscriptions to it are deleted). A PNA with `DIAMETER_ERROR_USER_UNKNOWN` removes that AS's subscriptions for the identity. |
+| PNR / PNA | HSS -> AS | Push-Notification (Sh-Notif) - when repository data is changed or removed, sends it to every subscribed AS, except to the AS that made the change for the identity it changed; its subscription under an alias is notified (removed data: RepositoryData without ServiceData, then the subscriptions to it are deleted). A PNA with `DIAMETER_ERROR_USER_UNKNOWN` removes that AS's subscriptions for the identity. |
 
 Sh authorizes the Application Server by `Origin-Realm` (compared case
 insensitively, a trailing dot ignored). The HSS's own `OriginRealm` is always
@@ -129,12 +130,16 @@ an Sh-Notif to the subscribed Application Servers. Deleting an IMS subscriber
 first sends the subscribed Application Servers a removal Sh-Notif for each
 Service-Indication (RepositoryData without ServiceData), which also names the
 identity the AS subscribed with in `Extension/Extension/DeletedIdentities`
-(TS 29.328 §6.1.4.1). The OAM backup includes
+(TS 29.328 §6.1.4.1). A change of an IMS subscriber (MSISDN, IMSI, iFC profile)
+or of an iFC profile that removes a Public Identity sends each Application Server
+subscribed with that identity an Sh-Notif with only DeletedIdentities, then
+deletes those subscriptions; the repository data stays. The OAM backup includes
 repository data; subscriptions are not backed up. Data a restore removes gets
 the same removal Sh-Notif before the subscriptions to it are deleted (with
 DeletedIdentities when the restore drops the subscriber's MSISDN); data a
 restore keeps but changes gets an Sh-Notif with the restored content and
-sequence number.
+sequence number; an identity it removes from a subscriber it keeps gets the one
+with DeletedIdentities.
 
 Sh features (TS 29.329 table 7.1.1): Notif-Eff (bit 0) is supported, so every
 UDA, PUA and SNA carries Supported-Features Feature-List-ID 1, Feature-List 1.
@@ -180,8 +185,10 @@ Service-Indications or Identity-Sets gets `DIAMETER_AVP_OCCURS_TOO_MANY_TIMES`
 
 | Command | Direction | Description |
 |---------|-----------|-------------|
-| AAR / AAA | P-CSCF -> HSS | AA-Request - provisions QoS resources for a VoLTE media session; triggers a Gx RAR to the PGW to install a dedicated bearer. |
+| AAR / AAA | P-CSCF -> HSS | AA-Request - provisions QoS resources for a VoLTE media session; triggers a Gx RAR to the PGW to install a dedicated bearer. A later AAR changes it: Flow-Status opens, closes or removes the media flows. |
 | STR / STA | P-CSCF -> HSS | Session-Termination - tears down the Rx session and triggers a Gx RAR to the PGW to remove the dedicated bearer. |
+| RAR / RAA | HSS -> P-CSCF | Re-Auth - tells an AF that asked for it (Specific-Action) about its bearers (allocated, failed, released), an IP-CAN or RAT type change, or the access network charging identifier. |
+| ASR / ASA | HSS -> P-CSCF | Abort-Session - ends the Rx session when its IP-CAN session or all its bearers are gone. |
 
 ### SWx - AAA Server <-> HSS for non-3GPP WiFi (3GPP TS 29.273)
 
@@ -243,6 +250,8 @@ replicates changes to its peers over HTTP/2 using batched event streams.
 Two replication tracks are supported:
 
 - **OAM sync** - subscriber, AUC, APN, IMS subscriber, and EIR record changes
+  (algorithm profiles, IFC profiles and other tables are not replicated: create
+  them on each node, with the same IDs)
 - **State sync** - SQN increments, serving MME/SGSN assignments, Gx sessions,
   Sh repository data and Sh subscriptions (the node where an Sh change happens
   sends the Sh-Notif; a replicated change sends none)
@@ -329,6 +338,8 @@ make build
 
 Output: `bin/hss`
 
+The build uses the npm modules of `web/package-lock.json`. To update them, run `make update-ui`, check the UI, and commit `web/package-lock.json` and `web/dist`. It stays within the version ranges of `web/package.json` and lists the known vulnerabilities that are left.
+
 Optional test tools:
 
 ```bash
@@ -366,6 +377,14 @@ database:
   pool_idle: 10
   pool_recycle: 300
 
+pcrf:
+  # APNs for IMS emergency sessions (TS 29.212 4.5.15). The APN record gives
+  # their charging rules, and the ARP of the default bearer and the calls. An
+  # Rx session on such an APN without an emergency Service-URN is refused (5066).
+  # Phones that are not subscribers, or give no IMSI, can call on these APNs.
+  # The PCF uses the same list as the Emergency DNNs of 5G (N7, N5 servUrn).
+  emergency_apns: []        # e.g. ["sos"]
+
 logging:
   # Supported levels: debug, info, warn, error
   level: info
@@ -401,7 +420,7 @@ geored:
   peers: []
   # peers:
   #   - node_id: "hss02"
-  #     address: "192.168.1.2:9869"
+  #     address: "http://192.168.1.2:9869"   # https:// if the peer has TLS
   #     bearer_token: "changeme"
 
 gsup:
@@ -433,6 +452,8 @@ gsup:
     mnc: "01"
     nrf_address: ""
     nf_instance_id: ""
+    # priority: 0                 # optional, 0-65535, lower is preferred
+    # capacity: 100               # optional, 0-65535, share of the load at equal priority
     suci_decryption_keys: []
 
   pcf:
@@ -441,6 +462,19 @@ gsup:
     mnc: "01"
     nrf_address: ""
     nf_instance_id: ""
+    # priority: 0                 # optional, 0-65535, lower is preferred
+    # capacity: 100               # optional, 0-65535, share of the load at equal priority
+
+  ausf:
+    enabled: false
+    nrf_address: ""
+    nf_instance_id: ""
+    # priority: 0                 # optional, 0-65535, lower is preferred
+    # capacity: 100               # optional, 0-65535, share of the load at equal priority
+    udm_address: ""               # empty = the UDM in this process; without one, the NRF is asked
+    auth_context_ttl: 30s
+    max_auth_contexts: 10000
+    allowed_serving_plmns: []     # empty = home PLMN only; e.g. ["00101"]
 
 api:
   enabled: true
@@ -466,7 +500,7 @@ On startup the server will:
 2. Load the GSMA TAC database into memory (if tac_db_enabled)
 3. Start the Diameter listener on TCP port 3868 (and SCTP if enabled)
 4. Start the GSUP/HLR listener on TCP port 4222 (if enabled)
-5. Start the shared 5GC SBI listener on port 7777 for UDM/UDR/PCF (if enabled)
+5. Start the shared 5GC SBI listener on port 7777 for UDM/UDR/PCF/AUSF (if enabled)
 6. Start the OAM REST API on port 8080 (if enabled)
 7. Start the GeoRed replication listener on port 9869 (if enabled)
 
@@ -571,7 +605,7 @@ startup - it is additive-only and safe to run against an existing PyHSS database
 
 **Tables:** `apn`, `auc`, `algorithm_profile`, `subscriber`, `subscriber_routing`,
 `serving_apn`, `ims_subscriber`, `ifc_profile`, `roaming_network`, `roaming_rule`,
-`emergency_subscriber`, `charging_rule`, `tft`, `eir`, `eir_history`,
+`emergency_subscriber`, `emergency_gx_session`, `charging_rule`, `tft`, `eir`, `eir_history`,
 `subscriber_attributes`, `operation_log`, `message_waiting_data`
 
 ---

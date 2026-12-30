@@ -88,7 +88,7 @@ func runSuite(c *client, args []string) error {
 		{"BYE: 204, rule removed (null)", s.bye},
 		{"video call: audio 5QI 1 + video 5QI 2", s.videoCall},
 		{"PDU session release: app sessions terminated towards the P-CSCF", s.release},
-		{"REGISTER without a PDU session: accepted", s.registerNoSession},
+		{"REGISTER without a PDU session: rejected", s.registerNoSession},
 		{"call without a PDU session: rejected", s.callNoSession},
 	}
 	for i, st := range steps {
@@ -270,21 +270,22 @@ func (s *suite) release() error {
 }
 
 func (s *suite) registerNoSession() error {
-	id, err := s.c.createAppSession(registerBody(s.p))
-	if err != nil {
-		return err
-	}
-	return s.c.deleteAppSession(id)
+	return s.refusedNoSession(registerBody(s.p))
 }
 
 func (s *suite) callNoSession() error {
-	r, err := s.c.n5(http.MethodPost, appSessionsPath, "application/json", callBody(s.p))
+	return s.refusedNoSession(callBody(s.p))
+}
+
+// refusedNoSession: a failed session binding is rejected (TS 29.514 §4.2.2.2).
+func (s *suite) refusedNoSession(body []byte) error {
+	r, err := s.c.n5(http.MethodPost, appSessionsPath, "application/json", body)
 	if err != nil {
 		return err
 	}
 	if r.Code == http.StatusCreated {
 		_ = s.c.deleteAppSession(path.Base(r.Location))
-		return fmt.Errorf("got 201; media with no PDU session must be refused")
+		return fmt.Errorf("got 201; an app session with no PDU session must be refused")
 	}
 	return nil
 }

@@ -4,6 +4,8 @@ import (
 	"sort"
 
 	"github.com/fiorix/go-diameter/v4/diam/datatype"
+
+	"github.com/svinson1121/vectorcore-hss/internal/diameter/gx"
 )
 
 const (
@@ -19,6 +21,16 @@ const (
 	// Flow-Usage values (3GPP TS 29.214 §5.3.12)
 	FlowUsageRTCP         = 1
 	FlowUsageAFSignalling = 2
+
+	// Flow-Status values (TS 29.214 §5.3.11)
+	flowStatusEnabledUplink   = 0
+	flowStatusEnabledDownlink = 1
+	flowStatusEnabled         = 2
+	flowStatusDisabled        = 3
+	flowStatusRemoved         = 4
+
+	// SIP-Forking-Indication SEVERAL_DIALOGUES (TS 29.214 §5.3.22)
+	sipForkingSeveralDialogues = 1
 
 	// Subscription-Id-Type values
 	SubscriptionIDTypeIMSI   = 1
@@ -92,6 +104,8 @@ type AAR struct {
 	MediaComponents []MediaComponentDescription `avp:"Media-Component-Description"`
 	RxRequestType   datatype.Enumerated       `avp:"Rx-Request-Type"`
 	SpecificActions []datatype.Enumerated     `avp:"Specific-Action"`
+	SIPForking      datatype.Enumerated       `avp:"SIP-Forking-Indication"`
+	ServiceURN      datatype.OctetString      `avp:"Service-URN"`
 }
 
 // STR is the parsed Session-Termination-Request from the P-CSCF.
@@ -108,19 +122,23 @@ type MediaSubComponent struct {
 	FlowNumber       datatype.Unsigned32      `avp:"Flow-Number"`
 	FlowDescriptions []datatype.IPFilterRule  `avp:"Flow-Description"`
 	FlowUsage        *datatype.Enumerated     `avp:"Flow-Usage"`
+	MaxRequestedBWDL *datatype.Unsigned32     `avp:"Max-Requested-Bandwidth-DL"`
+	MaxRequestedBWUL *datatype.Unsigned32     `avp:"Max-Requested-Bandwidth-UL"`
+	FlowStatus       *datatype.Enumerated     `avp:"Flow-Status"`
 }
 
 // MediaComponentDescription carries SDP-derived media stream info from the P-CSCF.
 type MediaComponentDescription struct {
 	MediaComponentNumber datatype.Unsigned32    `avp:"Media-Component-Number"`
 	MediaSubComponents   []MediaSubComponent    `avp:"Media-Sub-Component"`
-	MediaType            datatype.Enumerated    `avp:"Media-Type"`
-	MaxRequestedBWDL     datatype.Unsigned32    `avp:"Max-Requested-Bandwidth-DL"`
-	MaxRequestedBWUL     datatype.Unsigned32    `avp:"Max-Requested-Bandwidth-UL"`
+	MediaType            *datatype.Enumerated   `avp:"Media-Type"`
+	MaxRequestedBWDL     *datatype.Unsigned32   `avp:"Max-Requested-Bandwidth-DL"`
+	MaxRequestedBWUL     *datatype.Unsigned32   `avp:"Max-Requested-Bandwidth-UL"`
 	MinRequestedBWDL     datatype.Unsigned32    `avp:"Min-Requested-Bandwidth-DL"`
 	MinRequestedBWUL     datatype.Unsigned32    `avp:"Min-Requested-Bandwidth-UL"`
-	RRBandwidth          datatype.Unsigned32    `avp:"RR-Bandwidth"`
-	RSBandwidth          datatype.Unsigned32    `avp:"RS-Bandwidth"`
+	RRBandwidth          *datatype.Unsigned32   `avp:"RR-Bandwidth"`
+	RSBandwidth          *datatype.Unsigned32   `avp:"RS-Bandwidth"`
+	FlowStatus           *datatype.Enumerated   `avp:"Flow-Status"`
 }
 
 type SubscriptionID struct {
@@ -133,22 +151,36 @@ type SubscriptionID struct {
 // IP-CAN_SESSION_NOT_AVAILABLE, Rx Experimental-Result-Code (TS 29.214 §5.5).
 const DiameterIPCANSessionNotAvailable = uint32(5065)
 
+// FILTER_RESTRICTIONS, Rx Experimental-Result-Code (TS 29.214 §5.5.3).
+const DiameterFilterRestrictions = uint32(5062)
+
 type rxSession struct {
 	imsi        string
 	gxSessionID string // PCRFSessionID from serving_apn → used in Gx RAR
 	pgwPeer     string // ServingPGWPeer → connTracker key
 	pgwRealm    string // ServingPGWRealm
 	// components maps each installed PCC rule to its Media-Component-Number
-	// (one rule per media component); allocated marks the rules whose
+	// (one rule per media component and Flow-Status); allocated marks the rules whose
 	// resource allocation the PCEF confirmed (TS 29.212 §4.5.2).
 	components map[string]uint32
+	// service is the Service Information by Media-Component-Number.
+	service    map[uint32]*serviceComponent
+	// forked: it covers several SIP dialogues (TS 29.214 §A.3.1).
+	forked     bool
 	allocated  map[string]bool
+	// chargingIDs are the access network charging identifiers of rules the
+	// AF was told, chargingIDSent that it was told the Gx session's.
+	chargingIDs    map[string]string
+	chargingIDSent bool
 	// actions are the Specific-Actions of the initial AAR: "if the AF
 	// requested a notification of the corresponding event at the initial
 	// authorisation of the AF session" (TS 29.213 §4.3.1.x step 7).
 	actions map[uint32]bool
 	afHost      string // AAR Origin-Host: Destination-Host of an ASR
 	afRealm     string // AAR Origin-Realm: Destination-Realm of an ASR
+	// arp is the ARP of all rules of a session on an emergency APN; nil: that
+	// of the media type.
+	arp         *gx.ARP
 	aborted     bool   // the Gx session ended and an ASR was sent (TS 29.214 §4.4.6.1)
 }
 

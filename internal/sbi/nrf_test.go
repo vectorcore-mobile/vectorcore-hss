@@ -2,6 +2,7 @@ package sbi
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -110,5 +111,47 @@ func TestNRFHeartbeatReregistersOnNotFound(t *testing.T) {
 	}
 	if got[0].Name != "NRF" {
 		t.Fatalf("expected peer name NRF, got %#v", got[0])
+	}
+}
+
+// TS 29.501 §4.4.1, §4.3.1.1: no apiPrefix, as we have no path in front of the
+// API name; apiFullVersion is MAJOR.MINOR.PATCH.
+func TestMakeService(t *testing.T) {
+	raw, err := json.Marshal(MakeService("nudm-sdm", "http", "192.0.2.1", 7777, []string{"v1", "v2"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"serviceInstanceId":"nudm-sdm","serviceName":"nudm-sdm",` +
+		`"versions":[{"apiVersionInUri":"v1","apiFullVersion":"1.0.0"},{"apiVersionInUri":"v2","apiFullVersion":"2.0.0"}],` +
+		`"scheme":"http","nfServiceStatus":"REGISTERED","ipEndPoints":[{"ipv4Address":"192.0.2.1","port":7777}]}`
+	if string(raw) != want {
+		t.Errorf("got  %s\nwant %s", raw, want)
+	}
+}
+
+// Priority and capacity are in the profile and in each service, or in neither.
+func TestServicePriorityAndCapacity(t *testing.T) {
+	zero, some := 0, 7
+	for _, tc := range []struct{ priority, capacity *int }{{nil, nil}, {&zero, nil}, {&some, &zero}} {
+		in := []NFService{{ServiceName: "a"}, {ServiceName: "b"}}
+		r := NewNRFRegistrar("x", "", "i", NFProfile{Priority: tc.priority, Capacity: tc.capacity, NFServices: in}, zap.NewNop(), nil, config.SBIClientConfig{})
+		raw, _ := json.Marshal(r.profile)
+		var got struct {
+			NFServices []map[string]any `json:"nfServices"`
+		}
+		if err := json.Unmarshal(raw, &got); err != nil || len(got.NFServices) != 2 {
+			t.Fatalf("%s %v", raw, err)
+		}
+		for _, s := range got.NFServices {
+			for name, want := range map[string]*int{"priority": tc.priority, "capacity": tc.capacity} {
+				v, there := s[name]
+				if there != (want != nil) || there && v != float64(*want) {
+					t.Errorf("%s of %v: %v", name, s["serviceName"], v)
+				}
+			}
+		}
+		if in[0].Priority != nil {
+			t.Error("the caller's services are changed")
+		}
 	}
 }

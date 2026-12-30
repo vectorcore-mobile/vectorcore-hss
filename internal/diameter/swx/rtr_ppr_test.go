@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"net"
+	"sync"
 	"testing"
 
 	"github.com/fiorix/go-diameter/v4/diam"
@@ -28,8 +29,30 @@ func (p *capturePeerLookup) GetConn(originHost string) (diam.Conn, bool) {
 	return p.conn, true
 }
 
+// captureConn keeps what is written to it. It has a lock because an RTR after
+// a MAR is sent from a goroutine of its own.
 type captureConn struct {
-	bytes.Buffer
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (c *captureConn) Write(b []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.buf.Write(b)
+}
+
+func (c *captureConn) Len() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.buf.Len()
+}
+
+// Bytes returns a copy.
+func (c *captureConn) Bytes() []byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return bytes.Clone(c.buf.Bytes())
 }
 
 func (c *captureConn) WriteStream(b []byte, _ uint) (int, error) { return c.Write(b) }

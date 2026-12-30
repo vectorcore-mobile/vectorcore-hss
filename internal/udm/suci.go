@@ -16,9 +16,20 @@ package udm
 
 import (
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
+)
+
+// Reasons why an identity is not accepted, besides a malformed one. The last
+// three are application errors of TS 29.503 table 6.3.7.3-1.
+var (
+	// errNotIMSI: a valid type of SUPI, but all our subscribers have an IMSI.
+	errNotIMSI           = errors.New("udm: SUPI is not an IMSI")
+	errUnsupportedScheme = errors.New("udm: SUCI protection scheme not supported")
+	errUnknownHNKey      = errors.New("udm: unknown home network public key identifier")
+	errSchemeOutput      = errors.New("udm: SUCI cannot be decrypted")
 )
 
 // ParseSUPI extracts the IMSI string from a SUPI or null-scheme SUCI.
@@ -40,12 +51,22 @@ func ParseSUPIWithKeys(supi string, keys *HNetKeyStore) (string, error) {
 	if strings.HasPrefix(supi, "suci-") {
 		return parseSUCI(supi, keys)
 	}
+	// TS 29.571 table 5.3.2-1, Supi: network specific identifier, GCI and GLI.
+	for _, p := range []string{"nai-", "gci-", "gli-"} {
+		if strings.HasPrefix(supi, p) {
+			return "", errNotIMSI
+		}
+	}
 	return "", fmt.Errorf("udm: unrecognised SUPI/SUCI format: %q", supi)
 }
 
 // parseSUCI decodes a SUCI into an IMSI string.
 // Format: suci-<addrType>-<MCC>-<MNC>-<RoutingIndicator>-<SchemeID>-<KeyID>-<SchemeOutput>
 func parseSUCI(suci string, keys *HNetKeyStore) (string, error) {
+	// TS 29.571, SupiOrSuci: SUPI type 0 is an IMSI, "[1-7]" are the others.
+	if len(suci) > 7 && suci[5] >= '1' && suci[5] <= '7' && suci[6] == '-' {
+		return "", errNotIMSI
+	}
 	parts := strings.SplitN(suci, "-", 8)
 	if len(parts) != 8 {
 		return "", fmt.Errorf("udm: malformed SUCI %q", suci)
@@ -53,9 +74,10 @@ func parseSUCI(suci string, keys *HNetKeyStore) (string, error) {
 
 	mcc := parts[2]
 	mnc := parts[3]
-	schemeID, err := strconv.Atoi(parts[5])
+	// One hexadecimal digit (TS 29.571, SupiOrSuci).
+	schemeID, err := strconv.ParseUint(parts[5], 16, 4)
 	if err != nil {
-		return "", fmt.Errorf("udm: SUCI scheme ID not numeric in %q", suci)
+		return "", fmt.Errorf("udm: SUCI scheme ID not valid in %q", suci)
 	}
 	keyID, err := strconv.Atoi(parts[6])
 	if err != nil {
@@ -67,26 +89,26 @@ func parseSUCI(suci string, keys *HNetKeyStore) (string, error) {
 		// Null scheme — scheme output is the plaintext MSIN.
 		imsi := mcc + mnc + schemeOutputRaw
 		if err := validateIMSI(imsi); err != nil {
-			return "", err
+			return "", fmt.Errorf("%w: %w", errSchemeOutput, err)
 		}
 		return imsi, nil
 	}
 
 	// Encrypted scheme — need key store.
 	if keys == nil {
-		return "", fmt.Errorf("udm: encrypted SUCI (scheme %d) received but no HNet keys configured", schemeID)
+		return "", fmt.Errorf("udm: encrypted SUCI (scheme %d) not accepted here", schemeID)
 	}
 	schemeOutput, err := hex.DecodeString(schemeOutputRaw)
 	if err != nil {
-		return "", fmt.Errorf("udm: SUCI scheme output is not valid hex: %w", err)
+		return "", fmt.Errorf("%w: not valid hex", errSchemeOutput)
 	}
-	msin, err := keys.Decrypt(schemeID, keyID, schemeOutput)
+	msin, err := keys.Decrypt(int(schemeID), keyID, schemeOutput)
 	if err != nil {
 		return "", fmt.Errorf("udm: SUCI decryption failed: %w", err)
 	}
 	imsi := mcc + mnc + msin
 	if err := validateIMSI(imsi); err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %w", errSchemeOutput, err)
 	}
 	return imsi, nil
 }

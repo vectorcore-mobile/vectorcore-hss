@@ -29,6 +29,8 @@ type Repository interface {
 	// AUC
 	GetAUCByIMSI(ctx context.Context, imsi string) (*models.AUC, error)
 	GetAUCByID(ctx context.Context, aucID int) (*models.AUC, error)
+	// AtomicGetAndIncrementSQN adds delta to the stored SQN, the last one used,
+	// and returns the row with the new value.
 	AtomicGetAndIncrementSQN(ctx context.Context, aucID int, delta int64) (*models.AUC, error)
 	ResyncSQN(ctx context.Context, aucID int, newSQN int64) error
 	GetAlgorithmProfile(ctx context.Context, id int64) (*models.AlgorithmProfile, error)
@@ -50,7 +52,20 @@ type Repository interface {
 	UpdateServingAAA(ctx context.Context, imsi string, update *ServingAAAUpdate) error
 	UpdateServingVLR(ctx context.Context, imsi string, update *ServingVLRUpdate) error
 	UpdateServingMSC(ctx context.Context, imsi string, update *ServingMSCUpdate) error
+	// UpdateServingAMF returns ErrNotFound for an unknown subscriber.
+	// It is a new registration (or none): the purge flag is cleared.
 	UpdateServingAMF(ctx context.Context, imsi string, update *ServingAMFUpdate) error
+	// ModifyServingAMF changes the purge flag and the stored registration of
+	// servingAMF; nil is no change. ErrNotFound: another AMF has registered.
+	ModifyServingAMF(ctx context.Context, imsi, servingAMF string, purged *bool, registration *string) error
+
+	// PutAuthEvent stores the authentication status of a UE in a serving
+	// network, and replaces the one before it (Nudm_UEAuthentication).
+	PutAuthEvent(ctx context.Context, rec *models.AuthEvent) error
+	// RemoveAuthEvent replaces the stored status with one that is not a
+	// success. rec names it by IMSI, serving network and AuthEventID;
+	// ErrNotFound if there is none.
+	RemoveAuthEvent(ctx context.Context, rec *models.AuthEvent) error
 
 	// 5G PDU session tracking (Nudm_UECM SMF registrations)
 	UpsertServingPDUSession(ctx context.Context, rec *models.ServingPDUSession) error
@@ -70,6 +85,8 @@ type Repository interface {
 	GetChargingRulesByNames(ctx context.Context, names []string) ([]models.ChargingRule, error)
 	GetChargingRulesByIDs(ctx context.Context, ids []int) ([]models.ChargingRule, error)
 	GetTFTsByGroupID(ctx context.Context, groupID int) ([]models.TFT, error)
+	// A Gx session with SubscriberID 0 is that of an emergency APN for a UE
+	// that is not a subscriber (models.EmergencyGxSession).
 	UpsertServingAPN(ctx context.Context, record *models.ServingAPN) error
 	DeleteServingAPNBySession(ctx context.Context, pcrfSessionID string) error
 	GetServingAPNBySession(ctx context.Context, pcrfSessionID string) (*models.ServingAPN, error)
@@ -151,6 +168,8 @@ type Repository interface {
 // GeoredServingAPN is a serving_apn row joined with subscriber identity.
 // Used exclusively by BuildSnapshot for GeoRed state replication.
 type GeoredServingAPN struct {
+	// NoSubscriber: see models.EmergencyGxSession. IMSI is empty.
+	NoSubscriber  bool
 	PCRFSessionID string
 	IMSI          string
 	MSISDN        *string
@@ -160,6 +179,12 @@ type GeoredServingAPN struct {
 	UEIP          *string
 	// PCEFRestoration, see models.ServingAPN.
 	PCEFRestoration *bool
+	PGWPeer         *string
+	PGWRealm        *string
+	UEIPv6Prefix    *string
+	IPVersion       int
+	Timestamp       *time.Time // ServingPGWTimestamp
+	models.AccessInfo
 }
 
 // StoredTimestampRule says when an update of replicated state may replace the
@@ -192,7 +217,10 @@ type ServingMMEUpdate struct {
 	MMEPCSCFRestoration      *bool // TS 29.272 table 7.3.10/2 bit 16
 	SMSRegisterRequest       *int
 	SMSRegistrationTimestamp *time.Time
-	// Location fields decoded from User-Location-Info AVP (optional).
+	// Location fields decoded from User-Location-Info AVP or, for a purge,
+	// from MME-Location-Information (optional). Without MCC the stored
+	// location is kept, or deleted with ClearLocation.
+	ClearLocation     bool
 	MCC               *string
 	MNC               *string
 	TAC               *string
@@ -235,6 +263,7 @@ type ServingAMFUpdate struct {
 	ServingAMF    *string
 	AMFInstanceID *string
 	Timestamp     *time.Time
+	Registration  *string // JSON
 }
 
 type IMSSCSCFUpdate struct {

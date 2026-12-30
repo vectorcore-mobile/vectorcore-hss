@@ -36,6 +36,8 @@ gsup:
     mnc: "435"
     nrf_address: ""
     nf_instance_id: ""
+    # priority: 0                 # optional, 0-65535, lower is preferred
+    # capacity: 100               # optional, 0-65535, share of the load at equal priority
     suci_decryption_keys: []
   pcf:
     enabled: false
@@ -43,6 +45,18 @@ gsup:
     mnc: "435"
     nrf_address: ""
     nf_instance_id: ""
+    # priority: 0                 # optional, 0-65535, lower is preferred
+    # capacity: 100               # optional, 0-65535, share of the load at equal priority
+  ausf:
+    enabled: false
+    nrf_address: ""
+    nf_instance_id: ""
+    # priority: 0                 # optional, 0-65535, lower is preferred
+    # capacity: 100               # optional, 0-65535, share of the load at equal priority
+    udm_address: ""               # empty = the UDM in this process; without one, the NRF is asked
+    auth_context_ttl: 30s
+    max_auth_contexts: 10000
+    allowed_serving_plmns: []     # empty = home PLMN only; e.g. ["00101"]
 
 eir:
   no_match_response: 0        # Response when no EIR rule matches: 0=WHITELISTED, 1=BLACKLISTED, 2=GREYLISTED
@@ -189,9 +203,9 @@ No separate config section is required. S6c is automatically active when the Dia
 
 ---
 
-## 5G UDR/UDM/PCF Interface
+## 5G UDR/UDM/PCF/AUSF Interface
 
-VectorCore HSS includes 5G **UDM, UDR, and PCF** services on the SBI (Service Based Interface). UDM and PCF can share a single HTTP/2 listener while still registering as separate NF types in NRF. VectorCore acts as both the UDM (application logic) and UDR (data repository) in a single process — there is no separate UDR service; it goes directly to the same PostgreSQL database as the 4G HSS.
+VectorCore HSS includes 5G **UDM, UDR, PCF, and AUSF** services on the SBI (Service Based Interface). They can share a single HTTP/2 listener while still registering as separate NF types in NRF. VectorCore acts as both the UDM (application logic) and UDR (data repository) in a single process — there is no separate UDR service; it goes directly to the same PostgreSQL database as the 4G HSS.
 
 ### Use cases
 - **5G-AKA authentication** — AUSF calls `nudm-ueau` to get auth vectors for 5G SA registration
@@ -210,15 +224,28 @@ VectorCore HSS includes 5G **UDM, UDR, and PCF** services on the SBI (Service Ba
 
 | 3GPP ref | SBI name | URL Prefix | Caller | Description |
 |----------|---------|-----------|--------|-------------|
-| N13 | nudm-ueau | `/nudm-ueau/v{1,2}/{supi}` | AUSF | Generate 5G-AKA auth vectors (RAND/AUTN/XRES*/KAUSF) |
+| N12 | nausf-auth | `/nausf-auth/v1/ue-authentications` | AMF | 5G AKA and EAP-AKA': challenge, confirmation, removal of the result |
+| N13 | nudm-ueau | `/nudm-ueau/v{1,2}/{supi}` | AUSF | Generate auth vectors for 5G AKA (RAND/AUTN/XRES*/KAUSF) or EAP-AKA' (RAND/AUTN/XRES/CK'/IK') |
 | N8  | nudm-sdm  | `/nudm-sdm/v{1,2}/{supi}`  | AMF | AM-data, NSSAI, SDM subscriptions |
 | N10 | nudm-sdm  | `/nudm-sdm/v{1,2}/{supi}`  | SMF | SM-data, SMF-select-data |
 | N8/N10 | nudm-uecm | `/nudm-uecm/v1/{supi}` | AMF, SMF | Register/deregister serving AMF and PDU sessions |
 | N36 | nudr-dr   | `/nudr-dr/v{1,2}/policy-data/ues/{ueId}` | PCF | AM policy data, SM policy data, UE policy set, SMS management |
-| N7 | npcf-am-policy-control | `/npcf-am-policy-control/v1/policies` | AMF | AM policy create/update/delete |
+| N15 | npcf-am-policy-control | `/npcf-am-policy-control/v1/policies` | AMF | AM policy create/update/delete |
 | N7 | npcf-smpolicycontrol | `/npcf-smpolicycontrol/v1/sm-policies` | SMF | SM policy create/update/delete |
 
-### 5G-AKA key derivation
+### Authentication results
+
+The AUSF reports each result with `POST /nudm-ueau/v1/{supi}/auth-events`. The UDM checks the report and stores the last one per UE and serving network in the table `auth_event` (TS 29.503 §5.4.2.3.2). `PUT .../auth-events/{authEventId}` with `authRemovalInd` removes it. It is not replicated by GeoRed and does not affect the registration of an AMF.
+
+### Errors
+
+All 5GC services answer `415` to a body with a `Content-Type` other than `application/json` (`application/merge-patch+json` for PATCH) or that is compressed, `501` to a method that no resource of the API has, `405` with `Allow` to one that only another resource has, and `404` to an unknown path (TS 29.500 §5.2.7.2). A missing `Content-Type`, and any type on an empty body, is accepted. The PATCH of the AMF registration may also be `application/json`, as the Open5GS AMF sends it.
+
+The UDM and UDR answer with `application/problem+json` and the causes of TS 29.503 (UDM), TS 29.504 (UDR) and TS 29.500 table 5.2.7.2-1, e.g. `USER_NOT_FOUND`. `invalidParams` names a missing or wrong parameter. A SUCI that cannot be used gets `501 UNSUPPORTED_PROTECTION_SCHEME`, `403 INVALID_HN_PUBLIC_KEY_IDENTIFIER` or `403 INVALID_SCHEME_OUTPUT`.
+
+### 5G authentication vectors
+
+The UDM chooses the method by `authentication_method` of the subscriber's AUC record: `5G_AKA`, also if it is not set, or `EAP_AKA_PRIME`. It is only for 5G access. **The AMF must support EAP-AKA'; the one of Open5GS 2.8.0 does not, and the UE is then refused.** With GeoRed, update all nodes before using it.
 
 Auth vectors are computed on top of the subscriber's existing Milenage `Ki` and `OPc` (from the `auc` table):
 
@@ -227,8 +254,9 @@ Auth vectors are computed on top of the subscriber's existing Milenage `Ki` and 
 | `RAND`, `AUTN`, `CK`, `IK` | Standard Milenage | TS 35.206 |
 | `KAUSF` | `HMAC-SHA-256(CK\|\|IK, 0x6A \|\| SNN \|\| len(SNN) \|\| SQN⊕AK \|\| 0x0006)` | TS 33.501 Annex A.2 |
 | `XRES*` | `HMAC-SHA-256(CK\|\|IK, 0x6B \|\| SNN \|\| RAND \|\| XRES)[16:32]` | TS 33.501 Annex A.4 |
+| `CK'`, `IK'` | `HMAC-SHA-256(CK\|\|IK, 0x20 \|\| SNN \|\| len(SNN) \|\| SQN⊕AK \|\| 0x0006)`, for EAP-AKA' | TS 33.501 Annex A.3 |
 
-SQN increment is atomic in the database — the same `auc.sqn` column used by the 4G HSS is reused.
+SQN increment is atomic in the database — the same `auc.sqn` column used by the 4G HSS is reused. With GeoRed the new value is sent to the other nodes.
 
 ### Subscriber 5G fields
 
@@ -244,6 +272,7 @@ The following fields on the `subscriber` record are relevant to the UDM:
 | `serving_amf` | `serving_amf` | Serving AMF address (written by nudm-uecm PUT, read-only). |
 | `serving_amf_instance_id` | `serving_amf_instance_id` | AMF NF instance UUID (read-only). |
 | `serving_amf_timestamp` | `serving_amf_timestamp` | Timestamp of last AMF registration (read-only). |
+| `serving_amf_purged` | `serving_amf_purged` | `true` once the serving AMF has deregistered the UE; the registration stays (read-only). |
 
 Set `nssai` via the subscriber update endpoint:
 
@@ -252,6 +281,44 @@ curl -X PUT http://localhost:8080/api/v1/subscriber/1 \
   -H "Content-Type: application/json" \
   -d '{"imsi":"001010000000001","auc_id":1,"default_apn":1,"apn_list":"1","nssai":"[{\"sst\":1},{\"sst\":2,\"sd\":\"000001\"}]"}'
 ```
+
+### N12 — AUSF (5G AKA and EAP-AKA')
+
+With `5gc.ausf.enabled: true` the AMF can authenticate UEs through VectorCore itself. The AUSF is served by the shared SBI listener and gets its vectors from the UDM over N13 (`nudm-ueau`).
+
+Which UDM:
+
+| Setting | UDM |
+|---------|-----|
+| `5gc.ausf.udm_address` set | That one |
+| not set, `5gc.udm.enabled: true` | The one in this process |
+| not set, no UDM in this process, `5gc.ausf.nrf_address` set | Those the NRF knows (`GET /nnrf-disc/v1/nf-instances`) |
+
+With discovery the AUSF:
+
+- keeps the answer of the NRF for its `validityPeriod`;
+- takes the UDMs that serve the routing indicator of the SUCI, or the SUPI, by their `udmInfo` (TS 23.501 §6.3.8); a UDM without it serves everyone;
+- uses the lowest `priority` first and shares the load by `capacity` (TS 29.510);
+- tries up to two other UDMs, within 5 s in all, if one does not answer or answers `502`, `503` or `504`, and uses the one that failed last for the next 30 s;
+- reports the result to the UDM that gave the vector, or to another one if it does not answer. A result is removed only in the UDM that stored it.
+
+| Method | Path | Answer |
+|--------|------|--------|
+| POST | `/nausf-auth/v1/ue-authentications` | `201`, `application/3gppHal+json`: `authType` `5G_AKA` with RAND, AUTN, HXRES* and the link `5g-aka`, or `EAP_AKA_PRIME` with an EAP packet and the link `eap-session`. With `resynchronizationInfo` (RAND, AUTS), for 5G AKA: a new challenge after a synchronisation failure |
+| PUT | `/nausf-auth/v1/ue-authentications/{authCtxId}/5g-aka-confirmation` | `200` with `AUTHENTICATION_SUCCESS`, SUPI and KSEAF, or `AUTHENTICATION_FAILURE`. `"resStar": null` reports a failure at the AMF |
+| POST | `/nausf-auth/v1/ue-authentications/{authCtxId}/eap-session` | EAP-AKA': `200` with the next EAP packet in `eapPayload` and `authResult`: `AUTHENTICATION_ONGOING` with the link for the response, `AUTHENTICATION_SUCCESS` with KSEAF, and the SUPI if the AMF gave a SUCI, or `AUTHENTICATION_FAILURE`. `"eapPayload": null`, no packet from the UE, is a failure |
+| POST | `/nausf-auth/v1/ue-authentications/deregister` | `204`: the keys of the UE's finished authentications are cleared, e.g. for a UDM after an authentication through another AUSF. `404` if there is none |
+| DELETE | `/nausf-auth/v1/ue-authentications/{authCtxId}/5g-aka-confirmation` or `.../eap-session` | `204`: the authentication result is removed |
+
+- Errors are `application/problem+json` with the causes of TS 29.509 table 6.1.7.3-1. A body that is not JSON by its `Content-Type`, or is compressed, gets `415`; a method no resource has (e.g. GET) `501`.
+- Only the home PLMN may be the serving network, unless `allowed_serving_plmns` lists others; else `403 SERVING_NETWORK_NOT_AUTHORIZED`. When the request has `3gpp-Sbi-Originating-Network-Id`, it must match the serving network name.
+- The result is reported to the UDM before the AMF gets its answer. If that fails, it is logged and the AMF still gets the result, with the key for a successful authentication (TS 33.501 §6.1.3.2.0).
+- A vector can be tried once. A UE has one authentication per serving network; a new one replaces it.
+- Authentications in progress are in memory for `auth_context_ttl`, at most `max_auth_contexts`. A restart loses them and the UE tries again. They are not replicated by GeoRed: `Location` and the link have this node's address (`5gc.sbi.advertise_address`), so that the confirmation reaches the same node.
+- EAP-AKA' (RFC 5448, RFC 4187): after a wrong response the UE first gets the notification "General failure", and EAP-Failure when it has answered that. A synchronisation failure is handled within the EAP session, once per authentication. A packet with a wrong identifier or type gets `400` and changes nothing. A UE that puts AT_KDF in its answer to the challenge is refused (RFC 5448 §3.2); the UE of UERANSIM 3.4.0 does that.
+- Disaster Roaming is refused (`403`). The CAG identifiers of a CAG cell go to the UDM; ours has no allowed CAG list in the subscription and refuses them (`403 AUTHENTICATION_REJECTED`).
+- Not supported: EAP-TLS and EAP-TTLS, protected success indications and fast re-authentication of EAP-AKA', `rg-authentications`, `prose-authentications`, SoR and UPU protection.
+- VectorCore does not start with the AUSF and: no UDM and no `nrf_address`; `oauth2_enabled: true` without `oauth2_bypass` and no `nrf_address`, as the tokens for the UDM come from the NRF; TLS with the UDM in this process and no `udm_address`; or a UDM or PCF configured in the older top-level `udm:` / `pcf:` blocks.
 
 ### N36 — PCF policy data endpoints
 
@@ -279,11 +346,21 @@ Data sources — all derived from existing tables, no new DB columns required:
 
 ### NRF registration
 
-When `nrf_address` is set VectorCore registers the enabled UDM and PCF instances with the NRF at startup using `PUT /nnrf-nfm/v1/nf-instances/{nf_instance_id}` and maintains a heartbeat `PATCH` every 60 s. The `nf_instance_id` is auto-generated (UUID v4) if left blank in config.
+When `nrf_address` is set VectorCore registers the enabled UDM, UDR, PCF and AUSF instances with the NRF at startup using `PUT /nnrf-nfm/v1/nf-instances/{nf_instance_id}` and maintains a heartbeat `PATCH` at the interval the NRF gives in its answer (set in the NRF, 10 s by default in Open5GS). At a normal shutdown it removes them with a `DELETE`, so that other NFs stop using them at once. The `nf_instance_id` is auto-generated (UUID v4) if left blank in config.
+
+The UDR comes with the UDM (`5gc.udm`) and has a profile of its own: type `UDR`, service `nudr-dr`, `supportedDataSets` `POLICY` and `P_UE`, the `priority` and `capacity` of the UDM, and an instance ID made at each start.
+
+With several nodes, `priority` and `capacity` of each NF tell the others which instance to use (TS 29.510, used like the priority and weight of SRV records): the lowest `priority` first, and the load shared by `capacity` between those of the same priority. Same values: equal shares; a higher `priority` on one node: standby. They are sent only if set, in the profile and in each service, as the values of a service have precedence. Open5GS (v2.8.0) accepts them but does not use them for its choice.
 
 ### OAuth2
 
-When `oauth2_enabled: true` the UDM and PCF validate the `Authorization: Bearer <JWT>` header on inbound SBI requests. The JWKS is fetched from the NRF at startup and cached. Set `oauth2_bypass: true` to skip validation in lab deployments. If `5gc.sbi.client.mode: scp` is used, set `5gc.sbi.client.scp_address` to the absolute SCP API root.
+With `oauth2_enabled: true` and `oauth2_bypass: false` a request to the UDM/UDR or PCF must have an access token. In the other cases it may have none; a token that is there is always checked (TS 29.500 §6.7.3). The check is of the `Authorization: Bearer <JWT>` header of inbound SBI requests: signature, expiry, audience (the NF type or our NF instance ID; for `nudr-dr` those of the UDR) and scope (the service name). The key is the NRF's, from `5gc.sbi.nrf_public_key_file`: PEM public keys or certificates, more than one if the NRF changes its key (RS, PS and ES 256/384/512, EdDSA). It is read at startup. A file that cannot be read stops the start; without the setting every request with a token gets `503`.
+
+A request without a token or with an invalid one gets `401`, one without the scope `403`, both with `WWW-Authenticate: Bearer` (TS 29.500 §6.7.3).
+
+With the same two settings the AUSF gets access tokens for the UDM from its NRF (`POST /oauth2/token` at `5gc.ausf.nrf_address`, scope `nudm-ueau`, for the NF type UDM) and keeps each until it expires. If the UDM refuses one, it tries once with a new one. The AMF gets `504 UPSTREAM_SERVER_ERROR` if the NRF does not answer, `500 UNSPECIFIED_NF_FAILURE` if it gives no token or the UDM refuses the new one too. The other NFs in VectorCore do not send tokens.
+
+If `5gc.sbi.client.mode: scp` is used, set `5gc.sbi.client.scp_address` to the absolute SCP API root.
 
 ### PDU session state (OAM read-only)
 
@@ -723,7 +800,7 @@ Exports all HSS provisioning data as a downloadable JSON file. The response incl
 | `subscriber_attributes` | Custom subscriber key/value attributes |
 | `ims_subscribers` | IMS subscriber records |
 
-**Excluded:** `serving_apn`, `emergency_subscriber`, `eir_history`, `operation_log`, `tac`
+**Excluded:** `serving_apn`, `emergency_subscriber`, `emergency_gx_session`, `eir_history`, `operation_log`, `tac`
 
 **Envelope fields:**
 
@@ -843,6 +920,10 @@ Tracks active PGW sessions per subscriber+APN. **Read-only via API**  -- records
 | `serving_pgw_timestamp` | string | Timestamp of last Gx CCR-I/CCR-U |
 | `serving_pgw_realm` | string | P-GW Diameter realm |
 | `serving_pgw_peer` | string | P-GW Diameter Origin-Host |
+| `ip_can_type` | int | IP-CAN-Type of the session (TS 29.212 §5.3.27; 5 = 3GPP-EPS, 6 = Non-3GPP-EPS) |
+| `rat_type` | int | RAT-Type (TS 29.212 §5.3.31; 0 = WLAN, 1004 = E-UTRAN) |
+| `charging_id` | string | Access network charging identifier (hex), when it applies to the whole session |
+| `charging_address` | string | Access-Network-Charging-Address |
 | `last_modified` | string | RFC 3339 timestamp (auto-set) |
 
 #### Endpoints
@@ -922,7 +1003,7 @@ Access Point Name configuration. Each APN defines QoS parameters and bearer char
 | `apn_ambr_dl` | int | yes | APN downlink AMBR (bps) |
 | `apn_ambr_ul` | int | yes | APN uplink AMBR (bps) |
 | `qci` | int | no | QoS Class Identifier (default 9) |
-| `arp_priority` | int | no | ARP Priority Level 1-15 (default 4) |
+| `arp_priority` | int | no | ARP Priority Level 1-15 (default 4). On an emergency APN (`pcrf.emergency_apns`) the ARP is used for the calls' media too |
 | `arp_preemption_capability` | bool | no | ARP preemption capability (default false) |
 | `arp_preemption_vulnerability` | bool | no | ARP preemption vulnerability (default false) |
 | `charging_rule_list` | string | no | Comma-separated charging rule names |
@@ -1049,7 +1130,7 @@ Traffic Flow Template  -- packet filter rules referenced by a Charging Rule via 
 |-------|------|----------|-------------|
 | `tft_id` | int | auto | Primary key (auto-assigned) |
 | `tft_group_id` | int | yes | Group ID (links multiple TFTs to one charging rule via `tft_group_id` on the rule) |
-| `tft_string` | string | yes | IPFilterRule packet filter. Use `{UE_IP}` or `{{UE_IP}}` as a placeholder for the UE's assigned IP address  -- the HSS substitutes the real IP (from `Framed-IP-Address` in the Gx CCR) at send time. Example: `permit out udp from {UE_IP} to any` |
+| `tft_string` | string | yes | IPFilterRule packet filter, `permit out <protocol number or ip> from <remote> to <UE>` (TS 29.212 §5.4.2); `direction` says which way it applies. A `permit in` filter is sent to the PGW as `permit out` with its ends swapped. Use `{UE_IP}` or `{{UE_IP}}` as a placeholder for the UE's assigned IP address  -- the HSS substitutes the real IP (from `Framed-IP-Address` in the Gx CCR) at send time. Example: `permit out 17 from any to {UE_IP}` |
 | `direction` | int | yes | 0=pre-release-7, 1=downlink, 2=uplink, 3=bidirectional |
 | `last_modified` | string | auto | RFC 3339 timestamp (auto-set) |
 
@@ -1209,6 +1290,7 @@ Authentication Center  -- stores SIM credentials (Ki, OPc, AMF) used by Milenage
 | `esim` | bool | no | eSIM flag (default false) |
 | `algo` | string | no | Algorithm: `3`=Milenage (default), `1`/`2`/`4`=Comp128 variants |
 | `algorithm_profile_id` | int | no | FK -> Algorithm Profile (custom Milenage c/r constants). Omit or set null to use standard 3GPP Milenage. |
+| `authentication_method` | string | no | For 5G access: `5G_AKA` (default) or `EAP_AKA_PRIME`, which the AMF must support |
 | `last_modified` | string | auto | RFC 3339 timestamp (auto-set) |
 
 #### Endpoints
@@ -1465,6 +1547,11 @@ Deleting the IMS subscriber (`DELETE /api/v1/ims_subscriber/{id}`) first sends a
 removal Sh-Notif (RepositoryData without ServiceData) for each Service-Indication
 to the subscribed Application Servers. A restore does the same for repository
 data it removes.
+
+An update of the IMS subscriber (MSISDN, IMSI, iFC profile) or of its iFC profile
+that removes a Public Identity sends an Sh-Notif with DeletedIdentities to each
+Application Server subscribed with that identity, and deletes those subscriptions
+(TS 29.328 §6.1.4.1). The repository data stays.
 
 ```bash
 curl -X PUT http://localhost:8080/api/v1/ims_subscriber/1/repository_data \
@@ -1844,7 +1931,7 @@ Returns an array of peer status objects. Returns `503` if GeoRed is not enabled.
 [
   {
     "node_id": "node-b",
-    "address": "192.168.1.2:9869",
+    "address": "http://192.168.1.2:9869",
     "connected": true,
     "queue_depth": 0,
     "last_event_sent": "2026-03-18T12:00:00Z",
@@ -1920,7 +2007,7 @@ geored:
   periodic_sync_interval_s: 0  # 0 = disabled
   peers:
     - node_id: "node-b"
-      address: "192.168.1.2:9869"
+      address: "http://192.168.1.2:9869"   # https:// if the peer has TLS
       bearer_token: "changeme"
 ```
 
@@ -1981,7 +2068,12 @@ curl -s -X POST $BASE/subscriber \
 | GET | `/api/v1/oam/diameter/peers` | List connected Diameter peers |
 | GET | `/api/v1/oam/gsup/peers` | List connected GSUP peers |
 | GET | `/api/v1/oam/sbi/peers` | List connected and forwarded SBI peers |
-| GET | `/nudm-ueau/v{1,2}/{supi}/security-information/generate-auth-data` | **5G N13** — AUSF: generate 5G-AKA vectors |
+| POST | `/nausf-auth/v1/ue-authentications` | **5G N12** — AMF: start an authentication |
+| PUT | `/nausf-auth/v1/ue-authentications/{authCtxId}/5g-aka-confirmation` | **5G N12** — AMF: confirm RES* |
+| POST | `/nausf-auth/v1/ue-authentications/{authCtxId}/eap-session` | **5G N12** — AMF: EAP response of the UE (EAP-AKA') |
+| POST | `/nausf-auth/v1/ue-authentications/deregister` | **5G N12/N13** — UDM: clear the keys of a UE |
+| DELETE | `/nausf-auth/v1/ue-authentications/{authCtxId}/5g-aka-confirmation` or `.../eap-session` | **5G N12** — AMF: remove the authentication result |
+| POST | `/nudm-ueau/v{1,2}/{supi}/security-information/generate-auth-data` | **5G N13** — AUSF: generate vectors for 5G AKA or EAP-AKA' |
 | POST | `/nudm-ueau/v{1,2}/{supi}/auth-events` | **5G N13** — AUSF: auth event notification |
 | GET | `/nudm-sdm/v{1,2}/{supi}/am-data` | **5G N8** — AMF: AM subscription data |
 | GET | `/nudm-sdm/v{1,2}/{supi}/sm-data` | **5G N10** — SMF: SM subscription data |
@@ -1989,17 +2081,17 @@ curl -s -X POST $BASE/subscriber \
 | GET | `/nudm-sdm/v{1,2}/{supi}/nssai` | **5G N8** — AMF: allowed NSSAI |
 | POST | `/nudm-sdm/v{1,2}/{supi}/sdm-subscriptions` | **5G N8/N10** — SDM change subscription |
 | DELETE | `/nudm-sdm/v{1,2}/{supi}/sdm-subscriptions/{id}` | **5G N8/N10** — SDM unsubscribe |
-| PUT | `/nudm-uecm/v1/{supi}/registrations/amf-3gpp-access` | **5G N8** — AMF registration |
-| PATCH | `/nudm-uecm/v1/{supi}/registrations/amf-3gpp-access` | **5G N8** — AMF registration update |
+| PUT | `/nudm-uecm/v1/{supi}/registrations/amf-3gpp-access` | **5G N8** — AMF registration: `201` with `Location`, or `200` if there was one |
+| PATCH | `/nudm-uecm/v1/{supi}/registrations/amf-3gpp-access` | **5G N8** — AMF deregistration (`purgeFlag`) or update: `204`; `403 INVALID_GUAMI` if another AMF is registered |
 | DELETE | `/nudm-uecm/v1/{supi}/registrations/amf-3gpp-access` | **5G N8** — AMF deregistration |
-| GET | `/nudm-uecm/v1/{supi}/registrations` | **5G N8** — Get UE registrations |
-| PUT | `/nudm-uecm/v1/{supi}/registrations/smf-registrations/{pduSessionId}` | **5G N10** — SMF PDU session registration |
+| GET | `/nudm-uecm/v1/{supi}/registrations` | **5G N8** — Get UE registrations: `amf3Gpp`, `smfRegistration`, or those in `registration-dataset-names` |
+| PUT | `/nudm-uecm/v1/{supi}/registrations/smf-registrations/{pduSessionId}` | **5G N10** — SMF PDU session registration: `201` with `Location`, or `200` if there was one |
 | DELETE | `/nudm-uecm/v1/{supi}/registrations/smf-registrations/{pduSessionId}` | **5G N10** — SMF PDU session deregistration |
 | GET | `/nudr-dr/v{1,2}/policy-data/ues/{ueId}/am-data` | **5G N36** — PCF: AM policy data |
 | GET | `/nudr-dr/v{1,2}/policy-data/ues/{ueId}/sm-data` | **5G N36** — PCF: SM policy data |
 | GET | `/nudr-dr/v{1,2}/policy-data/ues/{ueId}/ue-policy-set` | **5G N36** — PCF: UE policy set |
 | GET | `/nudr-dr/v{1,2}/policy-data/sms-management-data/{ueId}` | **5G N36** — PCF: SMS management flags |
-| POST | `/npcf-am-policy-control/v1/policies` | **5G N7** — AMF: create AM policy association |
+| POST | `/npcf-am-policy-control/v1/policies` | **5G N15** — AMF: create AM policy association |
 | POST | `/npcf-smpolicycontrol/v1/sm-policies` | **5G N7** — SMF: create SM policy association |
 | GET | `/health` | UDM/UDR liveness probe |
 | GET | `/api/v1/oam/emergency_subscriber/{id}` | Get emergency session by ID |

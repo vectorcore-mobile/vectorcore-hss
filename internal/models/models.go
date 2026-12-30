@@ -116,6 +116,10 @@ type AUC struct {
 	// AlgorithmProfileID links to a custom Milenage profile.  When nil the
 	// standard 3GPP Milenage constants are used.
 	AlgorithmProfileID *int64  `gorm:"column:algorithm_profile_id" json:"algorithm_profile_id,omitempty"`
+	// AuthenticationMethod is authenticationMethod of TS 29.505 table
+	// 5.4.2.2-1, for 5G access only: AuthMethod5GAKA or AuthMethodEAPAKAPrime.
+	// Without a value it is 5G AKA.
+	AuthenticationMethod *string `gorm:"column:authentication_method;size:20" json:"authentication_method,omitempty" enum:"5G_AKA,EAP_AKA_PRIME" doc:"5G authentication method. Default: 5G_AKA"`
 	BatchName          *string `gorm:"column:batch_name;size:20"              json:"batch_name,omitempty"`
 	SIMVendor          *string `gorm:"column:sim_vendor;size:20"              json:"sim_vendor,omitempty"`
 	ESim               *bool   `gorm:"column:esim;default:false"              json:"esim,omitempty"`
@@ -137,6 +141,12 @@ type AUC struct {
 }
 
 func (AUC) TableName() string { return "auc" }
+
+// Values of AUC.AuthenticationMethod (TS 29.505 table 5.4.3.3-1).
+const (
+	AuthMethod5GAKA       = "5G_AKA"
+	AuthMethodEAPAKAPrime = "EAP_AKA_PRIME"
+)
 
 // ── SUBSCRIBER ───────────────────────────────────────────────────────────────
 
@@ -257,6 +267,10 @@ type Subscriber struct {
 	ServingAMF           *string    `gorm:"column:serving_amf;size:512"                     json:"serving_amf,omitempty"`
 	ServingAMFTimestamp  *time.Time `gorm:"column:serving_amf_timestamp"                    json:"serving_amf_timestamp,omitempty"`
 	ServingAMFInstanceID *string    `gorm:"column:serving_amf_instance_id;size:64"          json:"serving_amf_instance_id,omitempty"`
+	ServingAMFPurged     *bool      `gorm:"column:serving_amf_purged"                       json:"serving_amf_purged,omitempty"`
+	// ServingAMFRegistration is the Amf3GppAccessRegistration (TS 29.503) as
+	// the AMF sent it, for the NFs that ask for it.
+	ServingAMFRegistration *string `gorm:"column:serving_amf_registration;type:text" json:"-"`
 
 	// 3GPP AAA Server serving the subscriber on non-3GPP access (TS 29.273
 	// §8.1.2.2): Origin-Host/Realm of its SWx SAR. Target of SWx PPR/RTR.
@@ -268,6 +282,25 @@ type Subscriber struct {
 func (Subscriber) TableName() string { return "subscriber" }
 
 // ── SERVING_PDU_SESSION (5G SMF registrations via Nudm_UECM) ─────────────────
+
+// AuthEvent is the authentication status of a UE in a serving network, as the
+// AUSF reported it. TS 29.503 §5.4.2.3.2: "There shall be only one individual
+// AuthEvent per UE per Serving Network"; TS 33.501 §6.1.4.1a step 2: the UDM
+// stores "SUPI, authentication result, timestamp, and the serving network name".
+type AuthEvent struct {
+	ID                 int    `gorm:"column:id;primaryKey;autoIncrement"`
+	IMSI               string `gorm:"column:imsi;size:18;not null;uniqueIndex:uidx_auth_event_ue_snn"`
+	ServingNetworkName string `gorm:"column:serving_network_name;size:64;not null;uniqueIndex:uidx_auth_event_ue_snn"`
+	// AuthEventID is the authEventId of the resource. Each report gets a new
+	// one, so that the removal of an old result does not remove a newer one.
+	AuthEventID  string    `gorm:"column:auth_event_id;size:32;not null"`
+	NFInstanceID string    `gorm:"column:nf_instance_id;size:64;not null"`
+	AuthType     string    `gorm:"column:auth_type;size:32;not null"`
+	Success      bool      `gorm:"column:success;not null"`
+	Timestamp    time.Time `gorm:"column:timestamp;not null"`
+}
+
+func (AuthEvent) TableName() string { return "auth_event" }
 
 // ServingPDUSession tracks an active 5G PDU session registered by the SMF.
 type ServingPDUSession struct {
@@ -281,6 +314,7 @@ type ServingPDUSession struct {
 	SNSSAI        string    `gorm:"column:snssai;type:text"             json:"snssai,omitempty"`
 	PLMNIDStr     string    `gorm:"column:plmn_id;size:16"              json:"plmn_id,omitempty"`
 	Timestamp     time.Time `gorm:"column:timestamp;autoCreateTime"     json:"timestamp,omitempty"`
+	Registration  string    `gorm:"column:registration;type:text"       json:"-"` // the SmfRegistration (TS 29.503)
 }
 
 func (ServingPDUSession) TableName() string { return "serving_pdu_session" }
@@ -322,9 +356,47 @@ type ServingAPN struct {
 	// Feature-List-ID 1 bit 24, TS 29.212 table 5.4.1.1) in CCR-I and the
 	// PCRF supports it. nil: not known (session from before it was kept).
 	PCEFRestoration *bool `gorm:"column:pcef_restoration" json:"pcef_restoration,omitempty"`
+
+	AccessInfo
+}
+
+// AccessInfo is what the PCEF reported about the access of a Gx session and
+// the PCRF tells the AF (TS 29.214 §4.4.1, §4.4.6.4, §4.4.6.5). nil: not
+// reported.
+type AccessInfo struct {
+	IPCANType *int `gorm:"column:ip_can_type" json:"ip_can_type,omitempty"` // TS 29.212 §5.3.27
+	RATType   *int `gorm:"column:rat_type"    json:"rat_type,omitempty"`    // TS 29.212 §5.3.31
+	// ChargingID is the access network charging identifier (hex) when it
+	// applies to the whole IP-CAN session, ChargingAddress the IP address of
+	// the node that charges.
+	ChargingID      *string `gorm:"column:charging_id;size:255"     json:"charging_id,omitempty"`
+	ChargingAddress *string `gorm:"column:charging_address;size:64" json:"charging_address,omitempty"`
 }
 
 func (ServingAPN) TableName() string { return "serving_apn" }
+
+// EmergencyGxSession is the Gx session of an emergency APN for a UE that is
+// not a subscriber: "For emergency APNs, the IMSI may not be present" (TS
+// 29.212 §4.5.15.1). The store takes and returns it as a ServingAPN with
+// SubscriberID 0; its columns are those of serving_apn, its key the session.
+type EmergencyGxSession struct {
+	EmergencyGxSessionID int        `gorm:"column:emergency_gx_session_id;primaryKey;autoIncrement"`
+	PCRFSessionID        string     `gorm:"column:pcrf_session_id;size:255;not null;uniqueIndex"`
+	APNID                int        `gorm:"column:apn;default:0"`
+	APNName              string     `gorm:"column:apn_name;size:100"`
+	IPVersion            int        `gorm:"column:ip_version;default:0"`
+	UEIP                 *string    `gorm:"column:ue_ip;size:64;index"`
+	UEIPv6Prefix         *string    `gorm:"column:ue_ipv6_prefix;size:64;index"`
+	ServingPGW           *string    `gorm:"column:serving_pgw;size:512"`
+	ServingPGWTimestamp  *time.Time `gorm:"column:serving_pgw_timestamp"`
+	ServingPGWRealm      *string    `gorm:"column:serving_pgw_realm;size:512"`
+	ServingPGWPeer       *string    `gorm:"column:serving_pgw_peer;size:512"`
+	LastModified         string     `gorm:"column:last_modified;size:100"`
+	PCEFRestoration      *bool      `gorm:"column:pcef_restoration"`
+	AccessInfo
+}
+
+func (EmergencyGxSession) TableName() string { return "emergency_gx_session" }
 
 // ── PGW_IDENTITY ──────────────────────────────────────────────────────────────
 
@@ -744,10 +816,10 @@ func AllModels() []interface{} {
 	return []interface{}{
 		&AlgorithmProfile{}, &APN{}, &AUC{}, &Subscriber{}, &SubscriberRouting{},
 		&ServingAPN{}, &IMSSubscriber{}, &RoamingRules{},
-		&EmergencySubscriber{}, &ChargingRule{},
+		&EmergencySubscriber{}, &EmergencyGxSession{}, &ChargingRule{},
 		&TFT{}, &EIR{}, &IMSIIMEIHistory{}, &SubscriberAttribute{},
 		&OperationLog{}, &IFCProfile{}, &TACModel{},
-		&ServingPDUSession{}, &MessageWaitingData{}, &PGWIdentity{},
+		&ServingPDUSession{}, &AuthEvent{}, &MessageWaitingData{}, &PGWIdentity{},
 		&ShRepositoryData{}, &ShSubscription{},
 	}
 }

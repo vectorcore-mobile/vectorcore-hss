@@ -23,6 +23,7 @@ import (
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
+	"go.uber.org/zap"
 	"gorm.io/gorm"
 
 	"github.com/svinson1121/vectorcore-hss/internal/models"
@@ -45,6 +46,11 @@ type ShRepositoryChanger interface {
 	// NotifyRepositoryDataRestored sends the Sh-Notif with the restored
 	// content and Sequence Number for data a restore kept but changed.
 	NotifyRepositoryDataRestored(ctx context.Context, imsSubscriberID int, serviceIndication string, sequenceNumber int, serviceData string)
+	// NotifyPublicIdentitiesRemoved tells the ASs subscribed with a Public
+	// Identity that the change from before to after removes
+	// (DeletedIdentities), and deletes those subscriptions; replicate: on
+	// the GeoRed peers too.
+	NotifyPublicIdentitiesRemoved(ctx context.Context, before, after *models.IMSSubscriber, beforeIFC, afterIFC *models.IFCProfile, replicate bool)
 }
 
 // Errors an ShRepositoryChanger returns.
@@ -207,4 +213,114 @@ func (s *Server) notifyRepositoryDataRestored(ctx context.Context, rows []models
 	for _, r := range rows {
 		s.shRepo.NotifyRepositoryDataRestored(ctx, r.IMSSubscriberID, r.ServiceIndication, r.SequenceNumber, r.ServiceData)
 	}
+}
+
+// ifcProfileOf reads the iFC profile of an IMS subscriber; nil when it has
+// none.
+func (s *Server) ifcProfileOf(ctx context.Context, sub *models.IMSSubscriber) (*models.IFCProfile, error) {
+	if sub.IFCProfileID == nil {
+		return nil, nil
+	}
+	var p models.IFCProfile
+	err := s.db.WithContext(ctx).First(&p, *sub.IFCProfileID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
+// notifyIMSSubscriberIdentities tells the subscribed ASs of the Public
+// Identities an update of an IMS subscriber removed (TS 29.328 §6.1.4.1).
+// They are built from its MSISDN, its IMSI and its iFC profile
+// (ims.CxPublicIdentities).
+func (s *Server) notifyIMSSubscriberIdentities(ctx context.Context, before, after *models.IMSSubscriber) {
+	if s.shRepo == nil {
+		return
+	}
+	beforeIFC, err := s.ifcProfileOf(ctx, before)
+	var afterIFC *models.IFCProfile
+	if err == nil {
+		afterIFC, err = s.ifcProfileOf(ctx, after)
+	}
+	if err != nil {
+		s.log.Error("sh: no Sh-Notif for removed identities, cannot read the iFC profile",
+			zap.String("msisdn", before.MSISDN), zap.Error(err))
+		return
+	}
+	s.shRepo.NotifyPublicIdentitiesRemoved(ctx, before, after, beforeIFC, afterIFC, true)
+}
+
+// shSubscribed limits a query of ims_subscriber to those whose Sh data an AS
+// is subscribed to.
+const shSubscribed = "ims_subscriber_id IN (SELECT ims_subscriber_id FROM sh_subscription)"
+
+// notifyIFCProfileIdentities does the same for an edited iFC profile, for
+// every IMS subscriber that uses it.
+func (s *Server) notifyIFCProfileIdentities(ctx context.Context, before, after *models.IFCProfile) {
+	if s.shRepo == nil {
+		return
+	}
+	var subs []models.IMSSubscriber
+	if err := s.db.WithContext(ctx).Where("ifc_profile_id = ?", before.IFCProfileID).Where(shSubscribed).Find(&subs).Error; err != nil {
+		s.log.Error("sh: no Sh-Notif for removed identities, cannot read the IMS subscribers",
+			zap.Int("ifc_profile_id", before.IFCProfileID), zap.Error(err))
+		return
+	}
+	for i := range subs {
+		s.shRepo.NotifyPublicIdentitiesRemoved(ctx, &subs[i], &subs[i], before, after, true)
+	}
+}
+
+// subscribedIMS is an IMS subscriber whose Sh data an AS is subscribed to,
+// with its iFC profile.
+type subscribedIMS struct {
+	sub models.IMSSubscriber
+	ifc *models.IFCProfile
+}
+
+// subscribedIMSSubscribers reads them (before a restore).
+func (s *Server) subscribedIMSSubscribers(ctx context.Context) ([]subscribedIMS, error) {
+	var subs []models.IMSSubscriber
+	if err := s.db.WithContext(ctx).Where(shSubscribed).Find(&subs).Error; err != nil {
+		return nil, err
+	}
+	out := make([]subscribedIMS, 0, len(subs))
+	for i := range subs {
+		ifc, err := s.ifcProfileOf(ctx, &subs[i])
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, subscribedIMS{subs[i], ifc})
+	}
+	return out, nil
+}
+
+// notifyRestoredIdentities tells the subscribed ASs of the Public Identities
+// a restore removed from IMS subscribers it kept. Subscribers it did not keep
+// are done with their repository data (notifyRepositoryDataRemoved). On this
+// node only, as the restore itself (operator, Q120).
+func (s *Server) notifyRestoredIdentities(ctx context.Context, before []subscribedIMS) error {
+	if s.shRepo == nil {
+		return nil
+	}
+	for i := range before {
+		b := &before[i]
+		var after models.IMSSubscriber
+		err := s.db.WithContext(ctx).Where("msisdn = ?", b.sub.MSISDN).First(&after, b.sub.IMSSubscriberID).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		ifc, err := s.ifcProfileOf(ctx, &after)
+		if err != nil {
+			return err
+		}
+		s.shRepo.NotifyPublicIdentitiesRemoved(ctx, &b.sub, &after, b.ifc, ifc, false)
+	}
+	return nil
 }

@@ -54,17 +54,8 @@ type SnapshotSQN struct {
 	SQN   int64 `json:"sqn"`
 }
 
-type SnapshotGxSession struct {
-	PCRFSessionID string  `json:"pcrf_session_id"`
-	IMSI          string  `json:"imsi"`
-	MSISDN        *string `json:"msisdn,omitempty"`
-	APNID         *int    `json:"apn_id,omitempty"`
-	APNName       *string `json:"apn_name,omitempty"`
-	PGWIP         *string `json:"pgw_ip,omitempty"`
-	UEIP          *string `json:"ue_ip,omitempty"`
-	// PCEFRestoration, see models.ServingAPN.
-	PCEFRestoration *bool `json:"pcef_restoration,omitempty"`
-}
+// SnapshotGxSession is a stored Gx session, as in the gx_session_add event.
+type SnapshotGxSession = PayloadGxSessionAdd
 
 // BuildSnapshot queries the local DB and assembles a full Snapshot.
 func BuildSnapshot(ctx context.Context, store repository.Repository) (*Snapshot, error) {
@@ -108,6 +99,7 @@ func BuildSnapshot(ctx context.Context, store repository.Repository) (*Snapshot,
 					CellID:            s.LastSeenCellID,
 					ECI:               s.LastSeenECI,
 					LocationTimestamp:   s.LastLocationUpdateTimestamp,
+					LocationCleared:     s.LastSeenMCC == nil,
 					MMEPCSCFRestoration: s.MMEPCSCFRestoration,
 
 					MMENumberForMTSMS:        s.MMENumberForMTSMS,
@@ -201,6 +193,7 @@ func BuildSnapshot(ctx context.Context, store repository.Repository) (*Snapshot,
 		for _, s := range sessions {
 			snap.GxSessions = append(snap.GxSessions, SnapshotGxSession{
 				PCRFSessionID: s.PCRFSessionID,
+				NoSubscriber:  s.NoSubscriber,
 				IMSI:          s.IMSI,
 				MSISDN:        s.MSISDN,
 				APNID:         s.APNID,
@@ -208,6 +201,12 @@ func BuildSnapshot(ctx context.Context, store repository.Repository) (*Snapshot,
 				PGWIP:           s.PGWIP,
 				UEIP:            s.UEIP,
 				PCEFRestoration: s.PCEFRestoration,
+				PGWPeer:         s.PGWPeer,
+				PGWRealm:        s.PGWRealm,
+				UEIPv6Prefix:    s.UEIPv6Prefix,
+				IPVersion:       s.IPVersion,
+				Timestamp:       s.Timestamp,
+				AccessInfo:      s.AccessInfo,
 			})
 		}
 	}
@@ -221,8 +220,13 @@ func BuildSnapshot(ctx context.Context, store repository.Repository) (*Snapshot,
 // set has no timestamp. Nothing clears a serving SGSN or a P-CSCF.
 func addCleared(c *SnapshotCleared, s *models.Subscriber) {
 	if s.ServingMME == nil && s.ServingMMETimestamp != nil {
+		// The last known location is kept after a purge (TS 29.272
+		// §5.2.1.3.3).
 		c.ServingMMEs = append(c.ServingMMEs, PayloadServingMME{IMSI: s.IMSI, Timestamp: s.ServingMMETimestamp,
-			MMERegisteredForSMS: s.MMERegisteredForSMS})
+			MMERegisteredForSMS: s.MMERegisteredForSMS,
+			MCC:                 s.LastSeenMCC, MNC: s.LastSeenMNC, TAC: s.LastSeenTAC,
+			ENodeBID: s.LastSeenENodeBID, CellID: s.LastSeenCellID, ECI: s.LastSeenECI,
+			LocationTimestamp: s.LastLocationUpdateTimestamp, LocationCleared: s.LastSeenMCC == nil})
 	}
 	if s.ServingVLR == nil && s.ServingVLRTimestamp != nil {
 		c.ServingVLRs = append(c.ServingVLRs, PayloadServingVLR{IMSI: s.IMSI, Timestamp: s.ServingVLRTimestamp})
@@ -275,6 +279,7 @@ func applyServingMME(ctx context.Context, store repository.Repository, p Payload
 		CellID:            p.CellID,
 		ECI:               p.ECI,
 		LocationTimestamp: p.LocationTimestamp,
+		ClearLocation:     p.LocationCleared,
 		MMEPCSCFRestoration: p.MMEPCSCFRestoration,
 
 		MMENumberForMTSMS:        p.MMENumberForMTSMS,
@@ -333,28 +338,51 @@ func restorationOf(b []byte) *[]byte {
 	return &b
 }
 
-func applyGxSessionAdd(ctx context.Context, store repository.Repository, imsi, pcrfSessionID string, apnID *int, apnName *string, pgwIP *string, ueIP *string, pcefRestoration *bool) {
-	sub, err := store.GetSubscriberByIMSI(ctx, imsi)
-	if err != nil {
+// gxSessionStore stores a Gx session of a peer. The PostgreSQL / SQLite store
+// implements it.
+type gxSessionStore interface {
+	ApplyServingAPN(ctx context.Context, record *models.ServingAPN, rule repository.StoredTimestampRule) error
+}
+
+// applyGxSessionAdd stores a peer's Gx session. A snapshot also holds this
+// node's own sessions, as the peer got them: rule keeps the row stored here
+// unless the peer's is newer.
+func applyGxSessionAdd(ctx context.Context, store repository.Repository, p PayloadGxSessionAdd, rule repository.StoredTimestampRule) {
+	st, ok := store.(gxSessionStore)
+	if !ok {
 		return
 	}
-	apnIDInt := 0
-	if apnID != nil {
-		apnIDInt = *apnID
+	subscriberID := 0
+	if !p.NoSubscriber {
+		sub, err := store.GetSubscriberByIMSI(ctx, p.IMSI)
+		if err != nil {
+			return
+		}
+		subscriberID = sub.SubscriberID
 	}
-	apnNameStr := ""
-	if apnName != nil {
-		apnNameStr = *apnName
+	rec := &models.ServingAPN{
+		SubscriberID:        subscriberID,
+		PCRFSessionID:       &p.PCRFSessionID,
+		IPVersion:           p.IPVersion,
+		UEIP:                p.UEIP,
+		UEIPv6Prefix:        p.UEIPv6Prefix,
+		ServingPGW:          p.PGWIP,
+		ServingPGWTimestamp: p.Timestamp,
+		ServingPGWRealm:     p.PGWRealm,
+		ServingPGWPeer:      p.PGWPeer,
+		PCEFRestoration:     p.PCEFRestoration,
+		AccessInfo:          p.AccessInfo,
 	}
-	_ = store.UpsertServingAPN(ctx, &models.ServingAPN{
-		SubscriberID:  sub.SubscriberID,
-		APNID:         apnIDInt,
-		APNName:       apnNameStr,
-		PCRFSessionID: &pcrfSessionID,
-		ServingPGW:      pgwIP,
-		UEIP:            ueIP,
-		PCEFRestoration: pcefRestoration,
-	})
+	if p.APNID != nil {
+		rec.APNID = *p.APNID
+	}
+	if p.APNName != nil {
+		rec.APNName = *p.APNName
+	}
+	if p.Timestamp != nil {
+		rec.LastModified = p.Timestamp.UTC().Format(time.RFC3339)
+	}
+	_ = st.ApplyServingAPN(ctx, rec, rule)
 }
 
 func applyIMSPCSCF(ctx context.Context, store repository.Repository, p PayloadIMSPCSCF, rule repository.StoredTimestampRule) {
@@ -367,69 +395,112 @@ func applyIMSPCSCF(ctx context.Context, store repository.Repository, p PayloadIM
 	})
 }
 
-func applyOAMRecord(ctx context.Context, store repository.Repository, evType EventType, raw []byte) {
+// oamRekeyStore changes the key of a stored record. The PostgreSQL / SQLite
+// store implements it. No record with the previous key is not an error.
+type oamRekeyStore interface {
+	RenameSubscriber(ctx context.Context, previousIMSI, imsi string) error
+	RenameIMSSubscriber(ctx context.Context, previousMSISDN, msisdn string) error
+}
+
+// applyOAMRekey gives the record that this node has under the previous key the
+// new one, so that the Upsert finds it. It keeps its ID, and with that its
+// state and what refers to it, as on the node of the change.
+func applyOAMRekey(ctx context.Context, store repository.Repository, evType EventType, p PayloadOAMPut) error {
+	st, ok := store.(oamRekeyStore)
+	if !ok || p.PreviousKey == "" {
+		return nil
+	}
 	switch evType {
 	case EventSubscriberPut:
 		var rec models.Subscriber
-		if err := unmarshalInto(raw, &rec); err == nil {
-			_ = store.UpsertSubscriber(ctx, &rec)
+		if err := unmarshalInto(p.Record, &rec); err != nil {
+			return err
 		}
+		return st.RenameSubscriber(ctx, p.PreviousKey, rec.IMSI)
+	case EventIMSSubPut:
+		var rec models.IMSSubscriber
+		if err := unmarshalInto(p.Record, &rec); err != nil {
+			return err
+		}
+		return st.RenameIMSSubscriber(ctx, p.PreviousKey, rec.MSISDN)
+	}
+	return nil
+}
+
+func applyOAMRecord(ctx context.Context, store repository.Repository, evType EventType, raw []byte) error {
+	switch evType {
+	case EventSubscriberPut:
+		var rec models.Subscriber
+		if err := unmarshalInto(raw, &rec); err != nil {
+			return err
+		}
+		return store.UpsertSubscriber(ctx, &rec)
 	case EventSubscriberDel:
 		var p PayloadOAMDel
-		if err := unmarshalInto(raw, &p); err == nil {
-			if imsi, ok := p.ID.(string); ok {
-				_ = store.DeleteSubscriberByIMSI(ctx, imsi)
-			}
+		if err := unmarshalInto(raw, &p); err != nil {
+			return err
+		}
+		if imsi, ok := p.ID.(string); ok {
+			return store.DeleteSubscriberByIMSI(ctx, imsi)
 		}
 	case EventAUCPut:
 		var rec models.AUC
-		if err := unmarshalInto(raw, &rec); err == nil {
-			_ = store.UpsertAUC(ctx, &rec)
+		if err := unmarshalInto(raw, &rec); err != nil {
+			return err
 		}
+		return store.UpsertAUC(ctx, &rec)
 	case EventAUCDel:
 		var p PayloadOAMDel
-		if err := unmarshalInto(raw, &p); err == nil {
-			if id, ok := toInt(p.ID); ok {
-				_ = store.DeleteAUCByID(ctx, id)
-			}
+		if err := unmarshalInto(raw, &p); err != nil {
+			return err
+		}
+		if id, ok := toInt(p.ID); ok {
+			return store.DeleteAUCByID(ctx, id)
 		}
 	case EventAPNPut:
 		var rec models.APN
-		if err := unmarshalInto(raw, &rec); err == nil {
-			_ = store.UpsertAPN(ctx, &rec)
+		if err := unmarshalInto(raw, &rec); err != nil {
+			return err
 		}
+		return store.UpsertAPN(ctx, &rec)
 	case EventAPNDel:
 		var p PayloadOAMDel
-		if err := unmarshalInto(raw, &p); err == nil {
-			if id, ok := toInt(p.ID); ok {
-				_ = store.DeleteAPNByID(ctx, id)
-			}
+		if err := unmarshalInto(raw, &p); err != nil {
+			return err
+		}
+		if id, ok := toInt(p.ID); ok {
+			return store.DeleteAPNByID(ctx, id)
 		}
 	case EventIMSSubPut:
 		var rec models.IMSSubscriber
-		if err := unmarshalInto(raw, &rec); err == nil {
-			_ = store.UpsertIMSSubscriber(ctx, &rec)
+		if err := unmarshalInto(raw, &rec); err != nil {
+			return err
 		}
+		return store.UpsertIMSSubscriber(ctx, &rec)
 	case EventIMSSubDel:
 		var p PayloadOAMDel
-		if err := unmarshalInto(raw, &p); err == nil {
-			if msisdn, ok := p.ID.(string); ok {
-				_ = store.DeleteIMSSubscriberByMSISDN(ctx, msisdn)
-			}
+		if err := unmarshalInto(raw, &p); err != nil {
+			return err
+		}
+		if msisdn, ok := p.ID.(string); ok {
+			return store.DeleteIMSSubscriberByMSISDN(ctx, msisdn)
 		}
 	case EventEIRPut:
 		var rec models.EIR
-		if err := unmarshalInto(raw, &rec); err == nil {
-			_ = store.UpsertEIR(ctx, &rec)
+		if err := unmarshalInto(raw, &rec); err != nil {
+			return err
 		}
+		return store.UpsertEIR(ctx, &rec)
 	case EventEIRDel:
 		var p PayloadOAMDel
-		if err := unmarshalInto(raw, &p); err == nil {
-			if id, ok := toInt(p.ID); ok {
-				_ = store.DeleteEIRByID(ctx, id)
-			}
+		if err := unmarshalInto(raw, &p); err != nil {
+			return err
+		}
+		if id, ok := toInt(p.ID); ok {
+			return store.DeleteEIRByID(ctx, id)
 		}
 	}
+	return nil
 }
 
 // ── Non-3GPP / handover state ─────────────────────────────────────────────────

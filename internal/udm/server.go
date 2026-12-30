@@ -17,6 +17,7 @@ package udm
 import (
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -28,6 +29,7 @@ import (
 	"golang.org/x/net/http2/h2c"
 
 	"github.com/svinson1121/vectorcore-hss/internal/config"
+	"github.com/svinson1121/vectorcore-hss/internal/geored"
 	"github.com/svinson1121/vectorcore-hss/internal/peertracker"
 	"github.com/svinson1121/vectorcore-hss/internal/repository"
 	"github.com/svinson1121/vectorcore-hss/internal/sbi"
@@ -36,17 +38,24 @@ import (
 
 // Server is the UDR/UDM HTTP/2 server.
 type Server struct {
-	cfg   config.UDMConfig
-	store repository.Repository
-	log   *zap.Logger
-	jwks  *sbi.JWKSStore
-	hnet  *HNetKeyStore
-	pt    *peertracker.Tracker
-	fpt   *peertracker.Tracker
-	tac   *taccache.Cache
+	cfg    config.UDMConfig
+	store  repository.Repository
+	log    *zap.Logger
+	tokens *sbi.TokenCheck
+	hnet   *HNetKeyStore
+	pt     *peertracker.Tracker
+	fpt    *peertracker.Tracker
+	tac    *taccache.Cache
+	pub    geored.TypedPublisher
 
 	eirNoMatchResp int
 	eirIMSIIMEILog bool
+
+	// The UDR is served here too, as an NF of its own.
+	udrInstanceID string
+	udrTokens     *sbi.TokenCheck
+
+	nrf, udrNRF sbi.Registration
 }
 
 // New creates a new UDM server.
@@ -66,14 +75,29 @@ func New(cfg config.UDMConfig, store repository.Repository, log *zap.Logger) *Se
 		log.Info("udm: loaded SUCI decryption keys", zap.Int("count", len(cfg.SUCIDecryptionKeys)))
 	}
 
+	udrInstanceID := sbi.NewNFInstanceID()
+	log.Info("udr: generated NFInstanceID", zap.String("nf_instance_id", udrInstanceID))
+
+	// The audience of a token is the NF type or instance of the UDM or the UDR.
+	tokens, err := sbi.NewTokenCheck(cfg.OAuth2Enabled, cfg.OAuth2Bypass, cfg.NRFPublicKeyFile, cfg.NFInstanceID, log, "UDM")
+	if err != nil {
+		log.Fatal("udm: OAuth2 setup failed", zap.Error(err))
+	}
+	udrTokens, err := sbi.NewTokenCheck(cfg.OAuth2Enabled, cfg.OAuth2Bypass, cfg.NRFPublicKeyFile, udrInstanceID, log, "UDR")
+	if err != nil {
+		log.Fatal("udr: OAuth2 setup failed", zap.Error(err))
+	}
 	return &Server{
-		cfg:   cfg,
-		store: store,
-		log:   log,
-		jwks:  &sbi.JWKSStore{},
-		hnet:  hnet,
-		pt:    peertracker.New(),
-		fpt:   peertracker.NewWithMaxAge(2 * time.Minute),
+		udrInstanceID: udrInstanceID,
+		udrTokens:     udrTokens,
+		cfg:           cfg,
+		store:         store,
+		log:           log,
+		tokens:        tokens,
+		hnet:          hnet,
+		pt:            peertracker.New(),
+		fpt:           peertracker.NewWithMaxAge(2 * time.Minute),
+		pub:           geored.NoopTypedPublisher{},
 	}
 }
 
@@ -88,6 +112,12 @@ func (s *Server) Config() config.UDMConfig {
 
 func (s *Server) WithTAC(c *taccache.Cache) *Server {
 	s.tac = c
+	return s
+}
+
+// WithGeored attaches a GeoRed publisher to the UDM.
+func (s *Server) WithGeored(pub geored.TypedPublisher) *Server {
+	s.pub = pub
 	return s
 }
 
@@ -177,63 +207,53 @@ func (s *Server) connState(transport string) func(net.Conn, http.ConnState) {
 // mountRoutes registers all Nudm endpoints on the chi router.
 // Both v1 and v2 URL prefixes are mounted to the same handlers.
 func (s *Server) mountRoutes(r *chi.Mux) {
-	for _, ver := range []string{"v1", "v2"} {
+	// The methods are those in the OpenAPI files of TS 29.503 and TS 29.504.
+	all := []string{"GET", "POST", "PUT", "PATCH", "DELETE"}
+	for _, ver := range []string{"/v1", "/v2"} {
 		// nudm-ueau — UE authentication (AUSF)
-		ueau := fmt.Sprintf("/nudm-ueau/%s/{supi}", ver)
-		r.Post(ueau+"/security-information/generate-auth-data",
-			s.wrapOAuth("nudm-ueau", s.handleGenerateAuthData))
-		r.Post(ueau+"/auth-events",
-			s.wrapOAuth("nudm-ueau", s.handleAuthEvent))
+		sbi.MountAPI(r, "/nudm-ueau"+ver, "", []string{"GET", "POST", "PUT"}, func(r chi.Router) {
+			const scope = "nudm-ueau"
+			r.Post("/{supi}/security-information/generate-auth-data", s.wrapOAuth(scope, s.handleGenerateAuthData))
+			r.Post("/{supi}/auth-events", s.wrapOAuth(scope, s.handleAuthEvent))
+			r.Put("/{supi}/auth-events/{authEventId}", s.wrapOAuth(scope, s.handleAuthEventRemoval))
+		})
 
 		// nudm-sdm — Subscription data management (AMF, SMF)
-		sdm := fmt.Sprintf("/nudm-sdm/%s/{supi}", ver)
-		r.Get(sdm,
-			s.wrapOAuth("nudm-sdm", s.handleGetDataSets))
-		r.Get(sdm+"/am-data",
-			s.wrapOAuth("nudm-sdm", s.handleAMData))
-		r.Get(sdm+"/sm-data",
-			s.wrapOAuth("nudm-sdm", s.handleSMData))
-		r.Get(sdm+"/smf-select-data",
-			s.wrapOAuth("nudm-sdm", s.handleSMFSelectData))
-		r.Get(sdm+"/nssai",
-			s.wrapOAuth("nudm-sdm", s.handleNSSAI))
-		r.Get(sdm+"/ue-context-in-smf-data",
-			s.wrapOAuth("nudm-sdm", s.handleUEContextInSMFData))
-		r.Post(sdm+"/sdm-subscriptions",
-			s.wrapOAuth("nudm-sdm", s.handleSDMSubscribe))
-		r.Delete(sdm+"/sdm-subscriptions/{subscriptionId}",
-			s.wrapOAuth("nudm-sdm", s.handleSDMUnsubscribe))
+		sbi.MountAPI(r, "/nudm-sdm"+ver, "", all, func(r chi.Router) {
+			const scope = "nudm-sdm"
+			r.Get("/{supi}", s.wrapOAuth(scope, s.handleGetDataSets))
+			r.Get("/{supi}/am-data", s.wrapOAuth(scope, s.handleAMData))
+			r.Get("/{supi}/sm-data", s.wrapOAuth(scope, s.handleSMData))
+			r.Get("/{supi}/smf-select-data", s.wrapOAuth(scope, s.handleSMFSelectData))
+			r.Get("/{supi}/nssai", s.wrapOAuth(scope, s.handleNSSAI))
+			r.Get("/{supi}/ue-context-in-smf-data", s.wrapOAuth(scope, s.handleUEContextInSMFData))
+			r.Post("/{supi}/sdm-subscriptions", s.wrapOAuth(scope, s.handleSDMSubscribe))
+			r.Delete("/{supi}/sdm-subscriptions/{subscriptionId}", s.wrapOAuth(scope, s.handleSDMUnsubscribe))
+		})
+
+		// nudr-dr — UDR Data Management (N36: PCF → UDR, N37: NEF → UDR)
+		sbi.MountAPI(r, "/nudr-dr"+ver, "policy-data/ues/", all, func(r chi.Router) {
+			const scope = "nudr-dr"
+			r.Get("/policy-data/ues/{ueId}/am-data", s.wrapOAuth(scope, s.handleUDRAMPolicyData))
+			r.Get("/policy-data/ues/{ueId}/sm-data", s.wrapOAuth(scope, s.handleUDRSMPolicyData))
+			r.Get("/policy-data/ues/{ueId}/ue-policy-set", s.wrapOAuth(scope, s.handleUDRUEPolicySet))
+			r.Get("/policy-data/sms-management-data/{ueId}", s.wrapOAuth(scope, s.handleUDRSMSManagement))
+		})
 	}
 
 	// nudm-uecm — UE context management (AMF, SMF) — v1 only in Open5GS
-	for _, ver := range []string{"v1"} {
-		uecm := fmt.Sprintf("/nudm-uecm/%s/{supi}/registrations", ver)
-		r.Put(uecm+"/amf-3gpp-access",
-			s.wrapOAuth("nudm-uecm", s.handleAMFRegistrationPut))
-		r.Patch(uecm+"/amf-3gpp-access",
-			s.wrapOAuth("nudm-uecm", s.handleAMFRegistrationPatch))
-		r.Delete(uecm+"/amf-3gpp-access",
-			s.wrapOAuth("nudm-uecm", s.handleAMFRegistrationDelete))
-		r.Get(uecm,
-			s.wrapOAuth("nudm-uecm", s.handleGetRegistrations))
-		r.Put(uecm+"/smf-registrations/{pduSessionId}",
-			s.wrapOAuth("nudm-uecm", s.handleSMFRegistrationPut))
-		r.Delete(uecm+"/smf-registrations/{pduSessionId}",
-			s.wrapOAuth("nudm-uecm", s.handleSMFRegistrationDelete))
-	}
-
-	// nudr-dr — UDR Data Management (N36: PCF → UDR, N37: NEF → UDR)
-	for _, ver := range []string{"v1", "v2"} {
-		pd := fmt.Sprintf("/nudr-dr/%s/policy-data/ues/{ueId}", ver)
-		r.Get(pd+"/am-data",
-			s.wrapOAuth("nudr-dr", s.handleUDRAMPolicyData))
-		r.Get(pd+"/sm-data",
-			s.wrapOAuth("nudr-dr", s.handleUDRSMPolicyData))
-		r.Get(pd+"/ue-policy-set",
-			s.wrapOAuth("nudr-dr", s.handleUDRUEPolicySet))
-		r.Get(fmt.Sprintf("/nudr-dr/%s/policy-data/sms-management-data/{ueId}", ver),
-			s.wrapOAuth("nudr-dr", s.handleUDRSMSManagement))
-	}
+	sbi.MountAPI(r, "/nudm-uecm/v1", "", all, func(r chi.Router) {
+		const scope = "nudm-uecm"
+		const amf = "/{supi}/registrations/amf-3gpp-access"
+		const smf = "/{supi}/registrations/smf-registrations/{pduSessionId}"
+		r.Put(amf, s.wrapOAuth(scope, s.handleAMFRegistrationPut))
+		// DEVIATION(DEV-026): the PATCH may be application/json, as the Open5GS AMF sends it.
+		r.Patch(amf, s.tokens.Require(scope, s.log, sbi.CheckBody(s.handleAMFRegistrationPatch, "application/json")).ServeHTTP)
+		r.Delete(amf, s.wrapOAuth(scope, s.handleAMFRegistrationDelete))
+		r.Get("/{supi}/registrations", s.wrapOAuth(scope, s.handleGetRegistrations))
+		r.Put(smf, s.wrapOAuth(scope, s.handleSMFRegistrationPut))
+		r.Delete(smf, s.wrapOAuth(scope, s.handleSMFRegistrationDelete))
+	})
 
 	// Health check
 	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
@@ -242,10 +262,13 @@ func (s *Server) mountRoutes(r *chi.Mux) {
 	})
 }
 
-// wrapOAuth wraps a handler with OAuth2 middleware for the given scope.
+// wrapOAuth wraps a handler with OAuth2 middleware for the given scope, and the
+// check of the body format.
 func (s *Server) wrapOAuth(scope string, h http.HandlerFunc) http.HandlerFunc {
-	wrapped := sbi.OAuthMiddleware(s.cfg.OAuth2Enabled, s.cfg.OAuth2Bypass, scope, s.jwks, s.log, h)
-	return wrapped.ServeHTTP
+	if scope == "nudr-dr" {
+		return s.udrTokens.Require(scope, s.log, sbi.CheckBody(h)).ServeHTTP
+	}
+	return s.tokens.Require(scope, s.log, sbi.CheckBody(h)).ServeHTTP
 }
 
 // ── JSON helpers ─────────────────────────────────────────────────────────────
@@ -256,28 +279,84 @@ func jsonOK(w http.ResponseWriter, v interface{}) {
 	json.NewEncoder(w).Encode(v)
 }
 
-func jsonError(w http.ResponseWriter, code int, cause string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(code)
-	json.NewEncoder(w).Encode(map[string]string{"cause": cause})
-}
-
 // problemDetails is the TS 29.571 ProblemDetails error body.
 type problemDetails struct {
-	Title  string `json:"title,omitempty"`
-	Status int    `json:"status"`
-	Detail string `json:"detail,omitempty"`
-	Cause  string `json:"cause,omitempty"`
+	Title         string         `json:"title,omitempty"`
+	Status        int            `json:"status"`
+	Detail        string         `json:"detail,omitempty"`
+	Cause         string         `json:"cause,omitempty"`
+	InvalidParams []invalidParam `json:"invalidParams,omitempty"`
 }
 
-// problemJSON writes a spec-compliant application/problem+json error.
-func problemJSON(w http.ResponseWriter, code int, cause, detail string) {
+// invalidParam is the TS 29.571 InvalidParam. Param is a JSON Pointer for a
+// member of the body, "query: " and the name for a query parameter, or the name
+// in braces for a variable part of the path (table 5.2.4.6-1).
+type invalidParam struct {
+	Param  string `json:"param"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// Causes of TS 29.500 table 5.2.7.2-1, TS 29.503 tables 6.1.7.3-1, 6.2.7.3-1
+// and 6.3.7.3-1, and TS 29.504 table 6.1.6-2.
+const (
+	causeInvalidMsgFormat     = "INVALID_MSG_FORMAT"
+	causeMandatoryIEIncorrect = "MANDATORY_IE_INCORRECT"
+	causeMandatoryIEMissing   = "MANDATORY_IE_MISSING"
+	causeOptionalIEIncorrect  = "OPTIONAL_IE_INCORRECT"
+	causeSystemFailure        = "SYSTEM_FAILURE"
+	causeUserNotFound         = "USER_NOT_FOUND"
+)
+
+// problemJSON writes an application/problem+json error.
+func problemJSON(w http.ResponseWriter, code int, cause, detail string, params ...invalidParam) {
 	w.Header().Set("Content-Type", "application/problem+json")
+	if code == http.StatusNotImplemented {
+		// TS 29.503 table 6.3.3.2.4.2.2-2: "This response shall not be cached."
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	w.WriteHeader(code)
 	json.NewEncoder(w).Encode(problemDetails{
-		Title:  http.StatusText(code),
-		Status: code,
-		Detail: detail,
-		Cause:  cause,
+		Title:         http.StatusText(code),
+		Status:        code,
+		Detail:        detail,
+		Cause:         cause,
+		InvalidParams: params,
 	})
+}
+
+// badParam is a 400 for one parameter. TS 29.500 table 5.2.7.2-1 NOTE 1:
+// invalidParams "shall be included [...] indicating unsupported, missing or
+// incorrect IE(s) or query parameter(s)".
+func badParam(w http.ResponseWriter, cause, param, reason string) {
+	problemJSON(w, http.StatusBadRequest, cause, reason, invalidParam{Param: param, Reason: reason})
+}
+
+func badBody(w http.ResponseWriter) {
+	problemJSON(w, http.StatusBadRequest, causeInvalidMsgFormat, "body is not valid JSON of the expected type")
+}
+
+func userNotFound(w http.ResponseWriter) {
+	problemJSON(w, http.StatusNotFound, causeUserNotFound, "")
+}
+
+func systemFailure(w http.ResponseWriter) {
+	problemJSON(w, http.StatusInternalServerError, causeSystemFailure, "")
+}
+
+// identityError answers a request whose UE identity, the path variable param,
+// was not accepted by ParseSUPIWithKeys.
+func identityError(w http.ResponseWriter, param string, err error) {
+	switch {
+	case errors.Is(err, errNotIMSI):
+		userNotFound(w)
+	// TS 29.503 table 6.3.7.3-1.
+	case errors.Is(err, errUnsupportedScheme):
+		problemJSON(w, http.StatusNotImplemented, "UNSUPPORTED_PROTECTION_SCHEME", "")
+	case errors.Is(err, errUnknownHNKey):
+		problemJSON(w, http.StatusForbidden, "INVALID_HN_PUBLIC_KEY_IDENTIFIER", "")
+	case errors.Is(err, errSchemeOutput):
+		problemJSON(w, http.StatusForbidden, "INVALID_SCHEME_OUTPUT", "")
+	default:
+		badParam(w, causeMandatoryIEIncorrect, param, "not a valid UE identity")
+	}
 }

@@ -189,9 +189,14 @@ func (s *Server) updateIMSSubscriber(ctx context.Context, input *IMSSubscriberUp
 		return nil, huma.Error500InternalServerError("db error", err)
 	}
 	if s.geored != nil {
-		s.geored.PublishOAMPut(geored.EventIMSSubPut, input.Body)
+		if existing.MSISDN != input.Body.MSISDN {
+			s.geored.PublishOAMRekey(geored.EventIMSSubPut, input.Body, existing.MSISDN)
+		} else {
+			s.geored.PublishOAMPut(geored.EventIMSSubPut, input.Body)
+		}
 	}
 	s.pushIMSProfileIfChanged(&existing, input.Body)
+	s.notifyIMSSubscriberIdentities(ctx, &existing, input.Body)
 	return s.getIMSSubscriber(ctx, &IMSSubscriberIDInput{ID: input.ID})
 }
 

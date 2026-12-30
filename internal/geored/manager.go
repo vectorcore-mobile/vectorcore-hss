@@ -129,6 +129,13 @@ func (m *Manager) PublishOAMPut(evType EventType, record interface{}) {
 	m.Publish(newEvent(evType, PayloadOAMPut{Record: raw}))
 }
 
+// PublishOAMRekey is PublishOAMPut for a record whose key changed, see
+// PayloadOAMPut.PreviousKey.
+func (m *Manager) PublishOAMRekey(evType EventType, record interface{}, previousKey string) {
+	raw, _ := json.Marshal(record)
+	m.Publish(newEvent(evType, PayloadOAMPut{Record: raw, PreviousKey: previousKey}))
+}
+
 func (m *Manager) PublishOAMDel(evType EventType, id interface{}) {
 	m.Publish(newEvent(evType, PayloadOAMDel{ID: id}))
 }
@@ -232,7 +239,7 @@ func (m *Manager) applySnapshot(ctx context.Context, snap *Snapshot) error {
 		applyIMSPCSCF(ctx, m.store, e, repository.ReplaceIfOlder)
 	}
 	for _, e := range snap.GxSessions {
-		applyGxSessionAdd(ctx, m.store, e.IMSI, e.PCRFSessionID, e.APNID, e.APNName, e.PGWIP, e.UEIP, e.PCEFRestoration)
+		applyGxSessionAdd(ctx, m.store, e, repository.ReplaceIfOlder)
 	}
 	applySnapshotNon3GPP(ctx, m.store, snap)
 	applyCleared(ctx, m.store, &snap.Cleared)

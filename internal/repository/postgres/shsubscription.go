@@ -89,6 +89,14 @@ func (s *Store) ListShSubscriptions(ctx context.Context, imsSubscriberID, dataRe
 	return out, err
 }
 
+// ListShSubscriptionsOfSubscriber returns every subscription to one
+// subscriber's data.
+func (s *Store) ListShSubscriptionsOfSubscriber(ctx context.Context, imsSubscriberID int) ([]models.ShSubscription, error) {
+	var out []models.ShSubscription
+	err := s.db.WithContext(ctx).Where("ims_subscriber_id = ?", imsSubscriberID).Order("sh_subscription_id").Find(&out).Error
+	return out, err
+}
+
 // DeleteShSubscriptionsForData removes every subscription to one
 // subscriber's data.
 func (s *Store) DeleteShSubscriptionsForData(ctx context.Context, imsSubscriberID, dataReference int, serviceIndication string) error {

@@ -15,12 +15,39 @@ import (
 	"encoding/xml"
 
 	"go.uber.org/zap"
+
+	"github.com/svinson1121/vectorcore-hss/internal/geored"
+	"github.com/svinson1121/vectorcore-hss/internal/ims"
+	"github.com/svinson1121/vectorcore-hss/internal/models"
 )
+
+// shUpdater is the AS whose Sh-Update changed repository data, and the User
+// Identity of that Sh-Update.
+type shUpdater struct {
+	originHost   string
+	userIdentity string
+}
+
+// made reports whether a subscription is the updating AS's own to the
+// identity it updated, the one no Sh-Notif is sent for. TS 29.328 §6.1.2.1
+// step 6: the Sh-Notif goes "to any other ASs that are subscribed to
+// Notifications for updates to the service data for that IMS Public User
+// Identity", but "for an alias of that IMS Public User Identity to any AS
+// that is subscribed to Notifications for updates to the service data for
+// that alias": the updating AS included. Identities are the same when equal
+// as text or as SIP URIs (RFC 3261 §19.1.4). Stored Origin-Hosts are lower
+// case without a trailing dot (postgres.NormalizeDiameterIdentity);
+// normalizeRealm is the same form.
+func (u *shUpdater) made(originHost, userIdentity string) bool {
+	return u != nil && originHost == normalizeRealm(u.originHost) &&
+		(userIdentity == u.userIdentity || ims.SIPURIEqual(userIdentity, u.userIdentity))
+}
 
 // notifyRepositoryData sends the Sh-Notif for a change of one IMS
 // subscriber's repository data to the subscribed ASs. serviceData nil is a
-// removal. exceptHost is the AS that made the change (a PUR), "" for a
-// change made in the HSS itself. identitiesDeleted: the subscriber's Public
+// removal. updatedBy is the AS that made the change (a PUR) and the User
+// Identity it updated, nil for a change made in the HSS itself.
+// identitiesDeleted: the subscriber's Public
 // Identities are deleted with the data (IMS subscriber deleted), so each
 // AS's Sh-Notif also names the identity it subscribed with in
 // DeletedIdentities.
@@ -28,7 +55,7 @@ import (
 // Run on the node where the change happens, never for a change replicated
 // in (operator, Q111).
 func (h *Handlers) notifyRepositoryData(ctx context.Context, imsSubscriberID int, serviceIndication string,
-	sequenceNumber int, serviceData *string, exceptHost string, identitiesDeleted bool) {
+	sequenceNumber int, serviceData *string, updatedBy *shUpdater, identitiesDeleted bool) {
 	if h.repoData == nil {
 		return
 	}
@@ -51,9 +78,6 @@ func (h *Handlers) notifyRepositoryData(ctx context.Context, imsSubscriberID int
 	repository := b.String()
 
 	now := h.now()
-	// Stored Origin-Hosts are lower case without a trailing dot
-	// (postgres.NormalizeDiameterIdentity); normalizeRealm is the same form.
-	except := normalizeRealm(exceptHost)
 	var expired []int
 	for _, s := range subs {
 		// §6.1.3.1 step 4: "no notification shall be sent to the AS after
@@ -64,9 +88,7 @@ func (h *Handlers) notifyRepositoryData(ctx context.Context, imsSubscriberID int
 			expired = append(expired, s.ShSubscriptionID)
 			continue
 		}
-		// §6.1.2.1 step 6: "to any other ASs that are subscribed" - not to
-		// the AS whose Sh-Update made the change.
-		if except != "" && s.OriginHost == except {
+		if updatedBy.made(s.OriginHost, s.UserIdentity) {
 			continue
 		}
 		// §6.1.4.1 / table 6.1.4.1: the User Identity subscribed with (so an
@@ -121,6 +143,127 @@ func notifyDocument(repository, userIdentity string, identitiesDeleted bool) str
 	return b.String()
 }
 
+// NotifyPublicIdentitiesRemoved handles a change of an IMS subscriber (from
+// before to after, with the iFC profile of each) that removes some of its
+// Public Identities while the subscriber and its data stay: another MSISDN,
+// IMSI or iFC profile, or an iFC profile edited. TS 29.328 §6.1.4.1: "Removal
+// of Public Identity for which the AS has any active subscription shall be
+// indicated in the DeletedIdentities element"; Annex C.1: "the HSS shall
+// notify the AS of the deletion of the identity(ies) using the class
+// DeletedIdentities". Each AS gets one Sh-Notif per removed identity it
+// subscribed with (and Private Identity it gave, table 6.1.4.1), whatever the
+// number of its Service-Indications. The repository data is not removed, so
+// there is no RepositoryData element.
+//
+// Then those subscriptions are deleted: no clause says so, our choice, as the
+// User Identity they name does not exist in the HSS any more (§6.1.3.1
+// step 2). replicate: also on the GeoRed peers, which send no Sh-Notif
+// (operator, Q111); a restore applies to this node only (operator, Q120).
+func (h *Handlers) NotifyPublicIdentitiesRemoved(ctx context.Context, before, after *models.IMSSubscriber,
+	beforeIFC, afterIFC *models.IFCProfile, replicate bool) {
+	if h.repoData == nil {
+		return
+	}
+	subs, err := h.repoData.ListShSubscriptionsOfSubscriber(ctx, before.IMSSubscriberID)
+	if err != nil {
+		h.log.Error("sh: no Sh-Notif for removed identities, the subscriptions cannot be read",
+			zap.Int("ims_subscriber_id", before.IMSSubscriberID), zap.Error(err))
+		return
+	}
+	if len(subs) == 0 {
+		return
+	}
+	had, err := ims.CxPublicIdentities(before, beforeIFC, h.mcc, h.mnc)
+	if err == nil {
+		var has []ims.PublicIdentity
+		if has, err = ims.CxPublicIdentities(after, afterIFC, h.mcc, h.mnc); err == nil {
+			h.notifyIdentitiesRemoved(ctx, after.MSISDN, subs, func(identity string) bool {
+				if containsIdentity(has, identity) {
+					return false
+				}
+				// An identity that is in neither profile, but that
+				// lookupIMSSubscriber finds the subscriber by, is gone when it
+				// no longer does.
+				return containsIdentity(had, identity) || (identifies(before, identity) && !identifies(after, identity))
+			}, replicate)
+			return
+		}
+	}
+	h.log.Error("sh: no Sh-Notif for removed identities, cannot read the iFC profile",
+		zap.Int("ims_subscriber_id", before.IMSSubscriberID), zap.Error(err))
+}
+
+func (h *Handlers) notifyIdentitiesRemoved(ctx context.Context, msisdn string, subs []models.ShSubscription,
+	removed func(identity string) bool, replicate bool) {
+	type notifKey struct{ host, identity, userName string }
+	now := h.now()
+	sent := map[notifKey]bool{}
+	var ids []int
+	var gone []models.ShSubscription
+	for _, s := range subs {
+		if !removed(s.UserIdentity) {
+			continue
+		}
+		ids = append(ids, s.ShSubscriptionID)
+		gone = append(gone, s)
+		// §6.1.4.1 "any active subscription"; §6.1.3.1 step 4: none after
+		// the expiration time.
+		if s.ExpiryTime != nil && !s.ExpiryTime.After(now) {
+			continue
+		}
+		k := notifKey{host: s.OriginHost, identity: s.UserIdentity}
+		if s.UserName != nil {
+			k.userName = *s.UserName
+		}
+		if sent[k] {
+			continue
+		}
+		sent[k] = true
+		h.sendPNR(pnrRequest{
+			publicIdentity: s.UserIdentity,
+			userName:       s.UserName,
+			destHost:       s.OriginHost,
+			destRealm:      s.OriginRealm,
+			userData:       notifyDocument("", s.UserIdentity, true),
+		})
+	}
+	if len(ids) == 0 {
+		return
+	}
+	if err := h.repoData.DeleteShSubscriptionsByID(ctx, ids); err != nil {
+		h.log.Error("sh: subscriptions of removed identities not deleted", zap.String("msisdn", msisdn), zap.Error(err))
+		return
+	}
+	h.log.Info("sh: subscriptions of removed identities deleted", zap.String("msisdn", msisdn), zap.Int("removed", len(ids)))
+	if !replicate {
+		return
+	}
+	for _, s := range gone {
+		// The peer has got the change of the subscriber before, so it has them
+		// under the MSISDN after it.
+		h.pub.PublishShSubscription(geored.PayloadShSubscription{MSISDN: msisdn, DataReference: s.DataReference,
+			ServiceIndication: s.ServiceIndication, OriginHost: s.OriginHost, UserIdentity: s.UserIdentity,
+			LastModified: now.UTC(), Deleted: true})
+	}
+}
+
+// containsIdentity reports whether identity is one of ids, equal as text or
+// as a SIP URI (RFC 3261 §19.1.4).
+func containsIdentity(ids []ims.PublicIdentity, identity string) bool {
+	for _, id := range ids {
+		if id.Identity == identity || ims.SIPURIEqual(id.Identity, identity) {
+			return true
+		}
+	}
+	return false
+}
+
+// identifies reports whether lookupIMSSubscriber finds sub by identity.
+func identifies(sub *models.IMSSubscriber, identity string) bool {
+	n := normalizePublicIdentity(identity)
+	return n == normalizePublicIdentity(sub.MSISDN) || (sub.IMSI != nil && n == *sub.IMSI)
+}
+
 // RemoveUnauthorizedSubscriptions deletes the subscriptions of ASs whose
 // Origin-Realm is no longer authorized (a realm taken out of
 // hss.ShAuthorizedRealms, or a changed OriginRealm). TS 29.328 §6.2: "If the
@@ -168,7 +311,7 @@ func (h *Handlers) RemoveUnauthorizedSubscriptions(ctx context.Context) {
 // deleted (or gone after a restore); each Sh-Notif then also carries
 // DeletedIdentities (§6.1.4.1; operator, Q118 c, Q124 a).
 func (h *Handlers) NotifyRepositoryDataRemoved(ctx context.Context, imsSubscriberID int, serviceIndication string, storedSequenceNumber int, identitiesDeleted bool) {
-	h.notifyRepositoryData(ctx, imsSubscriberID, serviceIndication, nextSequenceNumber(storedSequenceNumber), nil, "", identitiesDeleted)
+	h.notifyRepositoryData(ctx, imsSubscriberID, serviceIndication, nextSequenceNumber(storedSequenceNumber), nil, nil, identitiesDeleted)
 }
 
 // NotifyRepositoryDataRestored sends the Sh-Notif for repository data that a
@@ -181,5 +324,5 @@ func (h *Handlers) NotifyRepositoryDataRemoved(ctx context.Context, imsSubscribe
 // the HSS (TS 29.364 §8.1, "HSS and AS shall use Sequence Number information
 // to ensure data synchronization").
 func (h *Handlers) NotifyRepositoryDataRestored(ctx context.Context, imsSubscriberID int, serviceIndication string, sequenceNumber int, serviceData string) {
-	h.notifyRepositoryData(ctx, imsSubscriberID, serviceIndication, sequenceNumber, &serviceData, "", false)
+	h.notifyRepositoryData(ctx, imsSubscriberID, serviceIndication, sequenceNumber, &serviceData, nil, false)
 }

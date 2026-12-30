@@ -49,8 +49,13 @@ func (h *Handlers) snr(_ diam.Conn, msg *diam.Message) (*diam.Message, error) {
 
 	// Checks of the message itself first (as UDR and PUR).
 	//
-	// "{ Subs-Req-Type }" and "*{ Data-Reference }" are required by the
-	// TS 29.329 §6.1.5 ABNF: DIAMETER_MISSING_AVP (RFC 6733 §7.1.5).
+	// "{ User-Identity }", "{ Subs-Req-Type }" and "*{ Data-Reference }" are
+	// required by the TS 29.329 §6.1.5 ABNF: DIAMETER_MISSING_AVP (RFC 6733
+	// §7.1.5).
+	if !hasUserIdentity(msg) {
+		h.log.Warn("sh: SNR without User-Identity (DIAMETER_MISSING_AVP)", zap.String("origin_host", originHostOf(msg)))
+		return missingUserIdentityAnswer(h, msg, sid), nil
+	}
 	reqType, ok := enumeratedAVP(msg, avpSubsReqType)
 	if !ok {
 		return failedAVPAnswer(h, msg, sid, diam.MissingAVP,

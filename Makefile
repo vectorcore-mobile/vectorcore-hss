@@ -1,7 +1,7 @@
-.PHONY: build clean deps fuzz install uninstall ui dev-ui diamtest n5sim
+.PHONY: build clean deps fuzz install uninstall ui update-ui dev-ui diamtest n5sim
 
 BINARY=hss
-APP_VERSION=1.6.0
+APP_VERSION=1.7.0
 API_VERSION=1.4.2
 VERSION_PKG=github.com/svinson1121/vectorcore-hss/internal/version
 GO_LDFLAGS=-X $(VERSION_PKG).AppVersion=$(APP_VERSION) -X $(VERSION_PKG).APIVersion=$(API_VERSION)
@@ -18,6 +18,10 @@ build: ui deps
 
 ui: ## Build the React UI (requires Node.js / npm)
 	cd web && npm ci && npm run build
+
+update-ui: ## Update the npm modules within the ranges of web/package.json, then build the UI
+	cd web && npm update && npm run build
+	cd web && npm audit || echo "warnings are left, see above"
 
 dev-ui: ## Start Vite dev server (proxies API to localhost:8080)
 	cd web && npm ci && npm run dev

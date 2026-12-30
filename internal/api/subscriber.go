@@ -164,7 +164,8 @@ func keepSubscriberNetworkState(body, stored *models.Subscriber) {
 	body.SMSRegisterRequest, body.SMSRegistrationTimestamp = stored.SMSRegisterRequest, stored.SMSRegistrationTimestamp
 	body.MMEPCSCFRestoration = stored.MMEPCSCFRestoration
 	body.ServingAMF, body.ServingAMFTimestamp = stored.ServingAMF, stored.ServingAMFTimestamp
-	body.ServingAMFInstanceID = stored.ServingAMFInstanceID
+	body.ServingAMFInstanceID, body.ServingAMFPurged = stored.ServingAMFInstanceID, stored.ServingAMFPurged
+	body.ServingAMFRegistration = stored.ServingAMFRegistration
 	body.ServingMSC, body.ServingMSCTimestamp = stored.ServingMSC, stored.ServingMSCTimestamp
 	body.ServingVLR, body.ServingVLRTimestamp = stored.ServingVLR, stored.ServingVLRTimestamp
 	body.ServingSGSN, body.ServingSGSNTimestamp = stored.ServingSGSN, stored.ServingSGSNTimestamp
@@ -229,7 +230,11 @@ func (s *Server) updateSubscriber(ctx context.Context, input *SubscriberUpdateIn
 		}()
 	}
 	if s.geored != nil {
-		s.geored.PublishOAMPut(geored.EventSubscriberPut, input.Body)
+		if old.IMSI != input.Body.IMSI {
+			s.geored.PublishOAMRekey(geored.EventSubscriberPut, input.Body, old.IMSI)
+		} else {
+			s.geored.PublishOAMPut(geored.EventSubscriberPut, input.Body)
+		}
 	}
 	return s.getSubscriber(ctx, &SubscriberIDInput{ID: input.ID})
 }

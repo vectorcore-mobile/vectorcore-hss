@@ -21,6 +21,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/svinson1121/vectorcore-hss/internal/api"
+	"github.com/svinson1121/vectorcore-hss/internal/ausf"
 	"github.com/svinson1121/vectorcore-hss/internal/config"
 	"github.com/svinson1121/vectorcore-hss/internal/diameter"
 	"github.com/svinson1121/vectorcore-hss/internal/diameter/cx"
@@ -42,6 +43,23 @@ import (
 
 // peerListAdapter adapts diameter.PeerTracker to the api.PeerLister interface.
 type peerListAdapter struct{ pt *diameter.PeerTracker }
+
+// sharedSBIListener returns the listener of the shared 5GC server. All enabled
+// NFs have the same address there (fivegc.UseShared).
+func sharedSBIListener(cfg *config.Config) fivegc.Listener {
+	l := fivegc.Listener{
+		BindAddress: cfg.UDM.BindAddress,
+		BindPort:    cfg.UDM.BindPort,
+		TLSCertFile: cfg.UDM.TLSCertFile,
+		TLSKeyFile:  cfg.UDM.TLSKeyFile,
+		SCPAddress:  cfg.UDM.SBIClient.SCPAddress,
+	}
+	if l.SCPAddress == "" {
+		l.SCPAddress = cfg.PCF.SBIClient.SCPAddress
+	}
+	return l
+}
+
 type servicePeerListAdapter struct{ pt *peertracker.Tracker }
 type multiServicePeerListAdapter struct{ trackers []*peertracker.Tracker }
 
@@ -75,6 +93,10 @@ func (a shRepositoryAdapter) NotifyRepositoryDataRemoved(ctx context.Context, id
 
 func (a shRepositoryAdapter) NotifyRepositoryDataRestored(ctx context.Context, id int, si string, seq int, data string) {
 	a.h.NotifyRepositoryDataRestored(ctx, id, si, seq, data)
+}
+
+func (a shRepositoryAdapter) NotifyPublicIdentitiesRemoved(ctx context.Context, before, after *models.IMSSubscriber, beforeIFC, afterIFC *models.IFCProfile, replicate bool) {
+	a.h.NotifyPublicIdentitiesRemoved(ctx, before, after, beforeIFC, afterIFC, replicate)
 }
 
 type cxNotifierAdapter struct{ h *cx.Handlers }
@@ -267,6 +289,12 @@ func main() {
 	if cfg.PCF.MNC == "" {
 		cfg.PCF.MNC = cfg.HSS.MNC
 	}
+	if cfg.AUSF.MCC == "" {
+		cfg.AUSF.MCC = cfg.HSS.MCC
+	}
+	if cfg.AUSF.MNC == "" {
+		cfg.AUSF.MNC = cfg.HSS.MNC
+	}
 
 	store := pgstore.New(db, cfg.EIR.NoMatchResponse)
 
@@ -332,23 +360,38 @@ func main() {
 		}
 	}
 
+	var fiveGCNFs []fivegc.NF
+
 	var udmSrv *udm.Server
 	if cfg.UDM.Enabled {
 		udmSrv = udm.New(cfg.UDM, store, log)
+		fiveGCNFs = append(fiveGCNFs, udmSrv)
 		udmSrv.WithEIR(cfg.EIR.NoMatchResponse, cfg.EIR.IMSIIMEILogging)
 		if tacCache != nil {
 			udmSrv.WithTAC(tacCache)
+		}
+		if georedMgr != nil {
+			udmSrv.WithGeored(georedMgr)
 		}
 	}
 
 	var pcfSrv *pcf.Server
 	if cfg.PCF.Enabled {
-		pcfSrv = pcf.New(cfg.PCF, store, log)
+		pcfSrv = pcf.New(cfg.PCF, store, log).WithEmergencyDNNs(cfg.PCRF.IsEmergencyAPN)
+		fiveGCNFs = append(fiveGCNFs, pcfSrv)
+	}
+
+	if cfg.AUSF.Enabled {
+		ausfSrv, err := ausf.New(cfg.AUSF, log)
+		if err != nil {
+			log.Fatal("AUSF setup failed", zap.Error(err))
+		}
+		fiveGCNFs = append(fiveGCNFs, ausfSrv)
 	}
 
 	var fivegcSrv *fivegc.Server
-	if udmSrv != nil && pcfSrv != nil && fivegc.Compatible(cfg.UDM, cfg.PCF) {
-		fivegcSrv = fivegc.New(udmSrv, pcfSrv, log)
+	if fivegc.UseShared(cfg.UDM, cfg.PCF, cfg.AUSF) {
+		fivegcSrv = fivegc.New(sharedSBIListener(cfg), log, fiveGCNFs...)
 	}
 
 	if cfg.API.Enabled {
@@ -364,6 +407,10 @@ func main() {
 		if pcfSrv != nil {
 			sbiTrackers = append(sbiTrackers, pcfSrv.Peers())
 			sbiTrackers = append(sbiTrackers, pcfSrv.ForwardedPeers())
+		}
+		if udmSrv == nil && pcfSrv == nil && fivegcSrv != nil {
+			// AUSF without a UDM or PCF in this process.
+			sbiTrackers = append(sbiTrackers, fivegcSrv.Peers(), fivegcSrv.ForwardedPeers())
 		}
 		if len(sbiTrackers) == 1 {
 			apiSrv.WithSBIPeers(&servicePeerListAdapter{sbiTrackers[0]})
@@ -402,9 +449,16 @@ func main() {
 		readyFields = append(readyFields, zap.String("gsup", fmt.Sprintf("%s:%d", cfg.GSUP.BindAddress, cfg.GSUP.BindPort)))
 	}
 	if fivegcSrv != nil {
-		readyFields = append(readyFields, zap.String("5gc_sbi", fmt.Sprintf("%s:%d", cfg.UDM.BindAddress, cfg.UDM.BindPort)))
-		readyFields = append(readyFields, zap.String("udm", "enabled"))
-		readyFields = append(readyFields, zap.String("pcf", "enabled"))
+		readyFields = append(readyFields, zap.String("5gc_sbi", fmt.Sprintf("%s:%d", fivegcSrv.BindAddress, fivegcSrv.BindPort)))
+		if cfg.UDM.Enabled {
+			readyFields = append(readyFields, zap.String("udm", "enabled"))
+		}
+		if cfg.PCF.Enabled {
+			readyFields = append(readyFields, zap.String("pcf", "enabled"))
+		}
+		if cfg.AUSF.Enabled {
+			readyFields = append(readyFields, zap.String("ausf", "enabled"))
+		}
 	} else {
 		if cfg.UDM.Enabled {
 			readyFields = append(readyFields, zap.String("udm", fmt.Sprintf("%s:%d", cfg.UDM.BindAddress, cfg.UDM.BindPort)))
@@ -420,6 +474,7 @@ func main() {
 	select {
 	case sig := <-quit:
 		log.Info("shutting down", zap.String("signal", sig.String()))
+		fivegc.Deregister(2*time.Second, fiveGCNFs...)
 	case err := <-errCh:
 		log.Fatal("diameter error", zap.Error(err))
 	}

@@ -59,7 +59,7 @@ type subscriptionDataSets struct {
 func (s *Server) handleGetDataSets(w http.ResponseWriter, r *http.Request) {
 	imsi, err := resolveIMSI(r)
 	if err != nil {
-		problemJSON(w, http.StatusBadRequest, "MANDATORY_IE_INCORRECT", "invalid supi")
+		identityError(w, "{supi}", err)
 		return
 	}
 
@@ -69,7 +69,7 @@ func (s *Server) handleGetDataSets(w http.ResponseWriter, r *http.Request) {
 		if names == nil {
 			cause = "MANDATORY_QUERY_PARAM_MISSING"
 		}
-		problemJSON(w, http.StatusBadRequest, cause, detail)
+		badParam(w, cause, "query: dataset-names", detail)
 		return
 	}
 
@@ -78,12 +78,12 @@ func (s *Server) handleGetDataSets(w http.ResponseWriter, r *http.Request) {
 
 	sub, err := s.store.GetSubscriberByIMSI(ctx, imsi)
 	if err == repository.ErrNotFound {
-		problemJSON(w, http.StatusNotFound, "USER_NOT_FOUND", "")
+		userNotFound(w)
 		return
 	}
 	if err != nil {
 		s.log.Error("udm: get-data-sets db error", zap.String("imsi", imsi), zap.Error(err))
-		problemJSON(w, http.StatusInternalServerError, "SYSTEM_FAILURE", "")
+		systemFailure(w)
 		return
 	}
 
@@ -171,7 +171,7 @@ type snssai struct {
 func (s *Server) handleAMData(w http.ResponseWriter, r *http.Request) {
 	imsi, err := resolveIMSI(r)
 	if err != nil {
-		jsonError(w, http.StatusBadRequest, "invalid_supi")
+		identityError(w, "{supi}", err)
 		return
 	}
 
@@ -180,12 +180,12 @@ func (s *Server) handleAMData(w http.ResponseWriter, r *http.Request) {
 
 	sub, err := s.store.GetSubscriberByIMSI(ctx, imsi)
 	if err == repository.ErrNotFound {
-		jsonError(w, http.StatusNotFound, "user_not_found")
+		userNotFound(w)
 		return
 	}
 	if err != nil {
 		s.log.Error("udm: am-data db error", zap.String("imsi", imsi), zap.Error(err))
-		jsonError(w, http.StatusInternalServerError, "db_error")
+		systemFailure(w)
 		return
 	}
 
@@ -251,7 +251,7 @@ type sscModes struct {
 func (s *Server) handleSMData(w http.ResponseWriter, r *http.Request) {
 	imsi, err := resolveIMSI(r)
 	if err != nil {
-		jsonError(w, http.StatusBadRequest, "invalid_supi")
+		identityError(w, "{supi}", err)
 		return
 	}
 
@@ -260,12 +260,12 @@ func (s *Server) handleSMData(w http.ResponseWriter, r *http.Request) {
 
 	sub, err := s.store.GetSubscriberByIMSI(ctx, imsi)
 	if err == repository.ErrNotFound {
-		jsonError(w, http.StatusNotFound, "user_not_found")
+		userNotFound(w)
 		return
 	}
 	if err != nil {
 		s.log.Error("udm: sm-data db error", zap.String("imsi", imsi), zap.Error(err))
-		jsonError(w, http.StatusInternalServerError, "db_error")
+		systemFailure(w)
 		return
 	}
 
@@ -377,7 +377,7 @@ func formatSNSSAIKey(n snssai) string {
 func (s *Server) handleSMFSelectData(w http.ResponseWriter, r *http.Request) {
 	imsi, err := resolveIMSI(r)
 	if err != nil {
-		jsonError(w, http.StatusBadRequest, "invalid_supi")
+		identityError(w, "{supi}", err)
 		return
 	}
 
@@ -386,12 +386,12 @@ func (s *Server) handleSMFSelectData(w http.ResponseWriter, r *http.Request) {
 
 	sub, err := s.store.GetSubscriberByIMSI(ctx, imsi)
 	if err == repository.ErrNotFound {
-		jsonError(w, http.StatusNotFound, "user_not_found")
+		userNotFound(w)
 		return
 	}
 	if err != nil {
 		s.log.Error("udm: smf-select db error", zap.String("imsi", imsi), zap.Error(err))
-		jsonError(w, http.StatusInternalServerError, "db_error")
+		systemFailure(w)
 		return
 	}
 
@@ -431,7 +431,7 @@ func (s *Server) buildSMFSelectData(ctx context.Context, sub *models.Subscriber)
 func (s *Server) handleNSSAI(w http.ResponseWriter, r *http.Request) {
 	imsi, err := resolveIMSI(r)
 	if err != nil {
-		jsonError(w, http.StatusBadRequest, "invalid_supi")
+		identityError(w, "{supi}", err)
 		return
 	}
 
@@ -440,12 +440,12 @@ func (s *Server) handleNSSAI(w http.ResponseWriter, r *http.Request) {
 
 	sub, err := s.store.GetSubscriberByIMSI(ctx, imsi)
 	if err == repository.ErrNotFound {
-		jsonError(w, http.StatusNotFound, "user_not_found")
+		userNotFound(w)
 		return
 	}
 	if err != nil {
 		s.log.Error("udm: nssai db error", zap.String("imsi", imsi), zap.Error(err))
-		jsonError(w, http.StatusInternalServerError, "db_error")
+		systemFailure(w)
 		return
 	}
 
@@ -490,7 +490,7 @@ func (s *Server) handleSDMSubscribe(w http.ResponseWriter, r *http.Request) {
 	// Return a synthetic subscription ID.
 	var sub sdmSubscription
 	if err := json.NewDecoder(r.Body).Decode(&sub); err != nil {
-		jsonError(w, http.StatusBadRequest, "bad_request")
+		badBody(w)
 		return
 	}
 	sub.SubscriptionID = "sub-" + fmt.Sprintf("%d", time.Now().UnixNano())

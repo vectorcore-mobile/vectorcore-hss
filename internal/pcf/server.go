@@ -1,7 +1,9 @@
 package pcf
 
 import (
+	"crypto/rand"
 	"crypto/tls"
+	"encoding/hex"
 	"fmt"
 	"net"
 	"net/http"
@@ -25,7 +27,7 @@ type Server struct {
 	cfg          config.PCFConfig
 	store        repository.Repository
 	log          *zap.Logger
-	jwks         *sbi.JWKSStore
+	tokens       *sbi.TokenCheck
 	sbiClient    *sbi.Client
 	pt           *peertracker.Tracker
 	fpt          *peertracker.Tracker
@@ -35,7 +37,18 @@ type Server struct {
 	amPolicy     *amPolicyStore
 	appMu        sync.Mutex
 	appSessions  map[string]*appSession // N5 app session id → session
-	appSeq       atomic.Uint64
+	emergencyDNN func(dnn string) bool
+
+	nrf sbi.Registration
+}
+
+// newContextID names a stored context (SM policy, AM policy, app session). Its
+// URI is all a peer needs to change or delete the context, so it cannot be
+// guessed, and an ID from before a restart never names another UE's context.
+func newContextID() string {
+	var b [16]byte
+	rand.Read(b[:]) //nolint:errcheck // never returns an error (crypto/rand)
+	return hex.EncodeToString(b[:])
 }
 
 func New(cfg config.PCFConfig, store repository.Repository, log *zap.Logger) *Server {
@@ -43,11 +56,15 @@ func New(cfg config.PCFConfig, store repository.Repository, log *zap.Logger) *Se
 		cfg.NFInstanceID = sbi.NewNFInstanceID()
 		log.Info("pcf: generated NFInstanceID", zap.String("nf_instance_id", cfg.NFInstanceID))
 	}
+	tokens, err := sbi.NewTokenCheck(cfg.OAuth2Enabled, cfg.OAuth2Bypass, cfg.NRFPublicKeyFile, cfg.NFInstanceID, log, "PCF")
+	if err != nil {
+		log.Fatal("pcf: OAuth2 setup failed", zap.Error(err))
+	}
 	return &Server{
 		cfg:          cfg,
 		store:        store,
 		log:          log,
-		jwks:         &sbi.JWKSStore{},
+		tokens:       tokens,
 		sbiClient:    sbi.NewClient(cfg.SBIClient),
 		pt:           peertracker.New(),
 		fpt:          peertracker.NewWithMaxAge(2 * time.Minute),
@@ -149,6 +166,5 @@ func (s *Server) mountRoutes(r *chi.Mux) {
 }
 
 func (s *Server) wrapOAuth(scope string, h http.HandlerFunc) http.HandlerFunc {
-	wrapped := sbi.OAuthMiddleware(s.cfg.OAuth2Enabled, s.cfg.OAuth2Bypass, scope, s.jwks, s.log, h)
-	return wrapped.ServeHTTP
+	return s.tokens.Require(scope, s.log, sbi.CheckBody(h)).ServeHTTP
 }

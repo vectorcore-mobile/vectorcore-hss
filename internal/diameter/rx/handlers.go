@@ -11,7 +11,6 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/svinson1121/vectorcore-hss/internal/config"
-	"github.com/svinson1121/vectorcore-hss/internal/diameter/gx"
 	"github.com/svinson1121/vectorcore-hss/internal/repository"
 )
 
@@ -26,7 +25,7 @@ type Handlers struct {
 	originHost  string
 	originRealm string
 	peers       PeerLookup
-	tftHandling string
+	pcrf        config.PCRFConfig
 
 	mu       sync.Mutex
 	sessions map[string]*rxSession // Rx session-id → rxSession
@@ -115,7 +114,7 @@ func NewHandlers(cfg *config.Config, store repository.Repository, log *zap.Logge
 		originHost:  cfg.HSS.OriginHost,
 		originRealm: cfg.HSS.OriginRealm,
 		peers:       peers,
-		tftHandling: cfg.PCRF.TFTHandling,
+		pcrf:        cfg.PCRF,
 		sessions:    make(map[string]*rxSession),
 		pending:     make(map[txKey]chan *diam.Message),
 		async:       func(f func()) { go f() },
@@ -123,10 +122,6 @@ func NewHandlers(cfg *config.Config, store repository.Repository, log *zap.Logge
 		asaTimeout:  asaTimeout,
 		abortGrace:  abortGrace,
 	}
-}
-
-func (h *Handlers) applyTFTHandling(tft string) (string, bool) {
-	return gx.ApplyTFTHandling(tft, h.tftHandling)
 }
 
 // unableToComply answers a request that cannot be read with Result-Code

@@ -107,6 +107,19 @@ func (s *repoStore) ListShSubscriptions(_ context.Context, id, ref int, si strin
 	return out, nil
 }
 
+func (s *repoStore) ListShSubscriptionsOfSubscriber(_ context.Context, id int) ([]models.ShSubscription, error) {
+	if s.subErr != nil {
+		return nil, s.subErr
+	}
+	var out []models.ShSubscription
+	for _, o := range s.subs {
+		if o.IMSSubscriberID == id {
+			out = append(out, o)
+		}
+	}
+	return out, nil
+}
+
 func (s *repoStore) DeleteShSubscriptionsForData(_ context.Context, id, ref int, si string) error {
 	s.keep(func(o models.ShSubscription) bool {
 		return o.IMSSubscriberID == id && o.DataReference == ref && o.ServiceIndication == si

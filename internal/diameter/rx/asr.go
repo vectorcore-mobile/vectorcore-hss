@@ -14,8 +14,9 @@ import (
 const (
 	cmdASR = uint32(274)
 
-	// AbortCauseBearerReleased, Abort-Cause (TS 29.214 §5.3.1).
+	// Abort-Cause values (TS 29.214 §5.3.1).
 	AbortCauseBearerReleased = 0
+	AbortCausePSToCSHandover = 3
 
 	// asaTimeout bounds the wait for the ASA.
 	asaTimeout = 10 * time.Second
@@ -59,7 +60,7 @@ func (h *Handlers) GxSessionTerminated(gxSessionID string) {
 
 	for _, t := range targets {
 		t := t
-		h.async(func() { h.sendASR(t.sid, t.host, t.realm) })
+		h.async(func() { h.sendASR(t.sid, t.host, t.realm, AbortCauseBearerReleased) })
 		h.afterFunc(h.abortGrace, func() { h.dropAborted(t.sid) })
 	}
 	if len(targets) > 0 {
@@ -70,8 +71,8 @@ func (h *Handlers) GxSessionTerminated(gxSessionID string) {
 
 // sendASR sends the Abort-Session-Request for one Rx session (TS 29.214
 // §5.6.7) and logs the ASA.
-func (h *Handlers) sendASR(sid, afHost, afRealm string) {
-	res, err := h.exchangeASR(sid, afHost, afRealm)
+func (h *Handlers) sendASR(sid, afHost, afRealm string, cause uint32) {
+	res, err := h.exchangeASR(sid, afHost, afRealm, cause)
 	switch {
 	case err != nil:
 		h.log.Warn("rx: ASR failed", zap.String("session", sid), zap.String("af", afHost), zap.Error(err))
@@ -82,7 +83,7 @@ func (h *Handlers) sendASR(sid, afHost, afRealm string) {
 	}
 }
 
-func (h *Handlers) exchangeASR(sid, afHost, afRealm string) (uint32, error) {
+func (h *Handlers) exchangeASR(sid, afHost, afRealm string, cause uint32) (uint32, error) {
 	if afHost == "" || afRealm == "" {
 		return 0, fmt.Errorf("rx: AF Origin-Host/Realm not known for the Rx session")
 	}
@@ -102,7 +103,7 @@ func (h *Handlers) exchangeASR(sid, afHost, afRealm string) (uint32, error) {
 	// termination. BEARER_RELEASED (§5.3.1: "the bearer has been
 	// deactivated as a result from normal signalling handling") is sent;
 	// operator decision 2026-12-06.
-	msg.NewAVP(avpAbortCause, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Enumerated(AbortCauseBearerReleased))
+	msg.NewAVP(avpAbortCause, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Enumerated(cause))
 
 	ans, err := h.exchange(conn, msg, sid)
 	if err != nil {

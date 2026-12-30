@@ -2,7 +2,7 @@ package config
 
 import (
 	"fmt"
-	"log"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -19,14 +19,15 @@ type Config struct {
 	Geored    GeoredConfig    `yaml:"geored"`
 	API       APIConfig       `yaml:"api"`
 	GSUP      GSUPConfig      `yaml:"gsup"`
-	PCRF      PCRFConfig      `yaml:"pcrf"`
 	FiveGC    FiveGCConfig    `yaml:"5gc"`
 	UDM       UDMConfig       `yaml:"udm"`
 	PCF       PCFConfig       `yaml:"pcf"`
+	AUSF      AUSFConfig      `yaml:"-"` // from 5gc.ausf and 5gc.sbi only
 	Admission AdmissionConfig `yaml:"admission"`
 	Timeouts  TimeoutConfig   `yaml:"timeouts"`
 	S6c       S6cConfig       `yaml:"s6c"`
 	Sh        ShConfig        `yaml:"sh"`
+	PCRF      PCRFConfig      `yaml:"pcrf"`
 }
 
 // Sh MSISDN encodings accepted in a UDR User-Identity (ShConfig.MSISDNEncoding).
@@ -58,6 +59,30 @@ type ShConfig struct {
 type S6cConfig struct {
 	AlertRetryInterval    int `yaml:"alert_retry_interval"`
 	AlertRetryMaxInterval int `yaml:"alert_retry_max_interval"`
+}
+
+// PCRFConfig is the operator policy of the PCRF.
+type PCRFConfig struct {
+	// EmergencyAPNs: "The PCRF shall store a configurable list of Emergency
+	// APNs that are valid for the operator to which the PCRF belongs to" (TS
+	// 29.212 §4.5.15.1). Their rules, QoS and ARP are those of the APN record.
+	EmergencyAPNs []string `yaml:"emergency_apns"`
+}
+
+// IsEmergencyAPN reports whether apn is in the list. Only the first label is
+// compared, without case: Gx sessions are stored without the rest.
+func (c PCRFConfig) IsEmergencyAPN(apn string) bool {
+	label := func(s string) string {
+		s, _, _ = strings.Cut(strings.TrimSpace(s), ".")
+		return s
+	}
+	apn = label(apn)
+	for _, e := range c.EmergencyAPNs {
+		if apn != "" && strings.EqualFold(label(e), apn) {
+			return true
+		}
+	}
+	return false
 }
 
 // AdmissionConfig bounds how many Diameter handler executions may run
@@ -95,12 +120,37 @@ type FiveGCSBIConfig struct {
 	OAuth2Enabled bool            `yaml:"oauth2_enabled"`
 	OAuth2Bypass  bool            `yaml:"oauth2_bypass"`
 	Client        SBIClientConfig `yaml:"client"`
+	// NRFPublicKeyFile has the NRF's public key(s) or certificate(s) in PEM,
+	// for the signature of access tokens. Needed when tokens are checked.
+	NRFPublicKeyFile string `yaml:"nrf_public_key_file"`
 	// AdvertiseAddress is the IPv4 address registered with the NRF. Leave
 	// empty to use bind_address when concrete, else the route toward the NRF.
 	AdvertiseAddress string `yaml:"advertise_address"`
 }
 
+// NFSelection is what the NRF tells other NFs for the choice between instances
+// of the same type. TS 29.510 table 6.1.6.2.2-1: both are optional, 0 to 65535;
+// a lower priority is preferred, the capacity is a weight between instances of
+// the same priority. nil: not sent.
+type NFSelection struct {
+	Priority *int `yaml:"priority"`
+	Capacity *int `yaml:"capacity"`
+}
+
+func (n NFSelection) validate(block string) error {
+	for _, v := range []struct {
+		key string
+		val *int
+	}{{"priority", n.Priority}, {"capacity", n.Capacity}} {
+		if v.val != nil && (*v.val < 0 || *v.val > 65535) {
+			return fmt.Errorf("config: %s.%s is %d, it must be 0 to 65535", block, v.key, *v.val)
+		}
+	}
+	return nil
+}
+
 type FiveGCNFConfig struct {
+	NFSelection  `yaml:",inline"`
 	Enabled      bool   `yaml:"enabled"`
 	MCC          string `yaml:"mcc"`
 	MNC          string `yaml:"mnc"`
@@ -117,16 +167,51 @@ type FiveGCPCFConfig struct {
 	FiveGCNFConfig `yaml:",inline"`
 }
 
+// FiveGCAUSFConfig is 5gc.ausf. The lifetime and the maximum number of
+// authentication contexts are our choices, not 3GPP values.
+type FiveGCAUSFConfig struct {
+	FiveGCNFConfig `yaml:",inline"`
+	// UDMAddress is the API root of the UDM, e.g. "http://10.0.0.5:7777".
+	// Empty uses the UDM in this process, or without one those the NRF knows.
+	UDMAddress string `yaml:"udm_address"`
+	// AuthContextTTL is how long an unconfirmed authentication is kept.
+	AuthContextTTL time.Duration `yaml:"auth_context_ttl"`
+	// MaxAuthContexts limits the authentications in progress.
+	MaxAuthContexts int `yaml:"max_auth_contexts"`
+	// AllowedServingPLMNs lists the PLMNs (MCC then MNC, e.g. "00101") whose
+	// serving network name is accepted. Empty: the home PLMN only.
+	AllowedServingPLMNs []string `yaml:"allowed_serving_plmns"`
+}
+
 type FiveGCConfig struct {
-	SBI FiveGCSBIConfig `yaml:"sbi"`
-	UDM FiveGCUDMConfig `yaml:"udm"`
-	PCF FiveGCPCFConfig `yaml:"pcf"`
+	SBI  FiveGCSBIConfig  `yaml:"sbi"`
+	UDM  FiveGCUDMConfig  `yaml:"udm"`
+	PCF  FiveGCPCFConfig  `yaml:"pcf"`
+	AUSF FiveGCAUSFConfig `yaml:"ausf"`
+}
+
+// AUSFConfig is the AUSF's own settings with the shared 5gc.sbi settings.
+type AUSFConfig struct {
+	FiveGCAUSFConfig
+	BindAddress      string
+	BindPort         int
+	AdvertiseAddress string
+	TLSCertFile      string
+	TLSKeyFile       string
+	OAuth2Enabled    bool
+	OAuth2Bypass     bool
+	NRFPublicKeyFile string
+	SBIClient        SBIClientConfig
+	// DiscoverUDM: there is no udm_address and no UDM in this process, so the
+	// NRF is asked.
+	DiscoverUDM bool
 }
 
 // UDMConfig controls the 5G UDR/UDM listener (Nudm SBI interfaces).
 // VectorCore acts as both UDM and UDR — it implements the Nudm REST APIs
 // that Open5GS AUSF/AMF/SMF call, backed directly by the same PostgreSQL DB.
 type UDMConfig struct {
+	NFSelection `yaml:",inline"`
 	Enabled     bool   `yaml:"enabled"`
 	BindAddress string `yaml:"bind_address"`
 	BindPort    int    `yaml:"bind_port"`
@@ -150,6 +235,9 @@ type UDMConfig struct {
 	// OAuth2Bypass skips token validation (dev/lab mode only).
 	OAuth2Bypass bool            `yaml:"oauth2_bypass"`
 	SBIClient    SBIClientConfig `yaml:"sbi_client"`
+	// NRFPublicKeyFile has the NRF's public key(s) or certificate(s) in PEM,
+	// for the signature of access tokens. Needed when tokens are checked.
+	NRFPublicKeyFile string `yaml:"nrf_public_key_file"`
 	// SUCIDecryptionKeys holds the Home Network private keys used to decrypt
 	// encrypted SUCI (SUCI Protection Scheme Profile A / Profile B per
 	// TS 33.501 Annex C). Each entry maps a
@@ -171,6 +259,7 @@ type HNetKeyConfig struct {
 
 // PCFConfig controls the 5G PCF listener (Npcf SBI interfaces).
 type PCFConfig struct {
+	NFSelection `yaml:",inline"`
 	Enabled     bool   `yaml:"enabled"`
 	BindAddress string `yaml:"bind_address"`
 	BindPort    int    `yaml:"bind_port"`
@@ -178,15 +267,18 @@ type PCFConfig struct {
 	AdvertiseAddress string `yaml:"advertise_address"`
 	// MCC and MNC identify the home PLMN for NRF registration.
 	// If left empty they are inherited from hss.MCC / hss.MNC at startup.
-	MCC           string          `yaml:"mcc"`
-	MNC           string          `yaml:"mnc"`
-	NRFAddress    string          `yaml:"nrf_address"`
-	NFInstanceID  string          `yaml:"nf_instance_id"`
-	TLSCertFile   string          `yaml:"tls_cert_file"`
-	TLSKeyFile    string          `yaml:"tls_key_file"`
-	OAuth2Enabled bool            `yaml:"oauth2_enabled"`
-	OAuth2Bypass  bool            `yaml:"oauth2_bypass"`
-	SBIClient     SBIClientConfig `yaml:"sbi_client"`
+	MCC           string `yaml:"mcc"`
+	MNC           string `yaml:"mnc"`
+	NRFAddress    string `yaml:"nrf_address"`
+	NFInstanceID  string `yaml:"nf_instance_id"`
+	TLSCertFile   string `yaml:"tls_cert_file"`
+	TLSKeyFile    string `yaml:"tls_key_file"`
+	OAuth2Enabled bool   `yaml:"oauth2_enabled"`
+	OAuth2Bypass  bool   `yaml:"oauth2_bypass"`
+	// NRFPublicKeyFile has the NRF's public key(s) or certificate(s) in PEM,
+	// for the signature of access tokens. Needed when tokens are checked.
+	NRFPublicKeyFile string          `yaml:"nrf_public_key_file"`
+	SBIClient        SBIClientConfig `yaml:"sbi_client"`
 }
 
 // GSUPConfig controls the Osmocom GSUP/HLR listener used by OsmoMSC/OsmoSGSN
@@ -195,10 +287,6 @@ type GSUPConfig struct {
 	Enabled     bool   `yaml:"enabled"`
 	BindAddress string `yaml:"bind_address"`
 	BindPort    int    `yaml:"bind_port"`
-}
-
-type PCRFConfig struct {
-	TFTHandling string `yaml:"tft_handling"`
 }
 
 type RoamingConfig struct {
@@ -367,7 +455,6 @@ func Load(path string) (*Config, error) {
 		Roaming:   RoamingConfig{AllowUndefinedNetworks: true},
 		API:       APIConfig{Enabled: true, BindAddress: "0.0.0.0", BindPort: 8080},
 		GSUP:      GSUPConfig{Enabled: false, BindAddress: "::", BindPort: 4222},
-		PCRF:      PCRFConfig{TFTHandling: "standard"},
 		UDM:       UDMConfig{Enabled: false, BindAddress: "::", BindPort: 7777, SBIClient: SBIClientConfig{Mode: "direct", ReconnectHoldoffTime: 2 * time.Second}},
 		PCF:       PCFConfig{Enabled: false, BindAddress: "::", BindPort: 7778, SBIClient: SBIClientConfig{Mode: "direct", ReconnectHoldoffTime: 2 * time.Second}},
 		Admission: AdmissionConfig{S6aMaxConcurrent: 15, GxMaxConcurrent: 8},
@@ -378,7 +465,21 @@ func Load(path string) (*Config, error) {
 	if err := yaml.Unmarshal(data, cfg); err != nil {
 		return nil, fmt.Errorf("config: parse: %w", err)
 	}
+	if err := checkLegacyWithAUSF(cfg); err != nil {
+		return nil, err
+	}
 	normalizeFiveGC(cfg)
+	for _, nf := range []struct {
+		block string
+		sel   NFSelection
+	}{{"udm", cfg.UDM.NFSelection}, {"pcf", cfg.PCF.NFSelection}, {"ausf", cfg.AUSF.NFSelection}} {
+		if err := nf.sel.validate(nf.block); err != nil {
+			return nil, err
+		}
+	}
+	if err := validateAUSF(&cfg.AUSF, cfg.UDM.Enabled); err != nil {
+		return nil, err
+	}
 	if cfg.HSS.OriginHost == "" {
 		return nil, fmt.Errorf("config: hss.OriginHost is required")
 	}
@@ -388,7 +489,6 @@ func Load(path string) (*Config, error) {
 	if cfg.HSS.DiameterDSCP < 0 || cfg.HSS.DiameterDSCP > 63 {
 		return nil, fmt.Errorf("config: hss.DiameterDSCP must be between 0 and 63")
 	}
-	normalizePCRFConfig(&cfg.PCRF)
 	if cfg.S6c.AlertRetryInterval < 0 || cfg.S6c.AlertRetryMaxInterval < 0 {
 		return nil, fmt.Errorf("config: s6c.alert_retry_interval and s6c.alert_retry_max_interval must not be negative")
 	}
@@ -406,20 +506,6 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("config: database.db_type is required")
 	}
 	return cfg, nil
-}
-
-func normalizePCRFConfig(cfg *PCRFConfig) {
-	mode := strings.TrimSpace(cfg.TFTHandling)
-	switch mode {
-	case "", "standard", "flip-permit-in":
-		if mode == "" {
-			mode = "standard"
-		}
-		cfg.TFTHandling = mode
-	default:
-		log.Printf("Invalid pcrf.tft_handling value %q; defaulting to standard", cfg.TFTHandling)
-		cfg.TFTHandling = "standard"
-	}
 }
 
 func normalizeFiveGC(cfg *Config) {
@@ -455,6 +541,7 @@ func normalizeFiveGC(cfg *Config) {
 	cfg.UDM.MNC = cfg.FiveGC.UDM.MNC
 	cfg.UDM.NRFAddress = cfg.FiveGC.UDM.NRFAddress
 	cfg.UDM.NFInstanceID = cfg.FiveGC.UDM.NFInstanceID
+	cfg.UDM.NFSelection = cfg.FiveGC.UDM.NFSelection
 	cfg.UDM.SUCIDecryptionKeys = cfg.FiveGC.UDM.SUCIDecryptionKeys
 
 	cfg.PCF.Enabled = cfg.FiveGC.PCF.Enabled
@@ -462,6 +549,7 @@ func normalizeFiveGC(cfg *Config) {
 	cfg.PCF.MNC = cfg.FiveGC.PCF.MNC
 	cfg.PCF.NRFAddress = cfg.FiveGC.PCF.NRFAddress
 	cfg.PCF.NFInstanceID = cfg.FiveGC.PCF.NFInstanceID
+	cfg.PCF.NFSelection = cfg.FiveGC.PCF.NFSelection
 
 	if cfg.FiveGC.SBI.BindAddress != "" {
 		cfg.UDM.BindAddress = cfg.FiveGC.SBI.BindAddress
@@ -479,17 +567,92 @@ func normalizeFiveGC(cfg *Config) {
 	cfg.UDM.TLSKeyFile = cfg.FiveGC.SBI.TLSKeyFile
 	cfg.UDM.OAuth2Enabled = cfg.FiveGC.SBI.OAuth2Enabled
 	cfg.UDM.OAuth2Bypass = cfg.FiveGC.SBI.OAuth2Bypass
+	cfg.UDM.NRFPublicKeyFile = cfg.FiveGC.SBI.NRFPublicKeyFile
 	cfg.UDM.SBIClient = cfg.FiveGC.SBI.Client
 
 	cfg.PCF.TLSCertFile = cfg.FiveGC.SBI.TLSCertFile
 	cfg.PCF.TLSKeyFile = cfg.FiveGC.SBI.TLSKeyFile
 	cfg.PCF.OAuth2Enabled = cfg.FiveGC.SBI.OAuth2Enabled
 	cfg.PCF.OAuth2Bypass = cfg.FiveGC.SBI.OAuth2Bypass
+	cfg.PCF.NRFPublicKeyFile = cfg.FiveGC.SBI.NRFPublicKeyFile
 	cfg.PCF.SBIClient = cfg.FiveGC.SBI.Client
+
+	cfg.AUSF = AUSFConfig{
+		FiveGCAUSFConfig: cfg.FiveGC.AUSF,
+		BindAddress:      cfg.FiveGC.SBI.BindAddress,
+		BindPort:         cfg.FiveGC.SBI.BindPort,
+		AdvertiseAddress: cfg.FiveGC.SBI.AdvertiseAddress,
+		TLSCertFile:      cfg.FiveGC.SBI.TLSCertFile,
+		TLSKeyFile:       cfg.FiveGC.SBI.TLSKeyFile,
+		OAuth2Enabled:    cfg.FiveGC.SBI.OAuth2Enabled,
+		OAuth2Bypass:     cfg.FiveGC.SBI.OAuth2Bypass,
+		NRFPublicKeyFile: cfg.FiveGC.SBI.NRFPublicKeyFile,
+		SBIClient:        cfg.FiveGC.SBI.Client,
+	}
+}
+
+// checkLegacyWithAUSF refuses an enabled AUSF together with a UDM or PCF that
+// is only enabled in the older top-level udm: / pcf: blocks. normalizeFiveGC
+// replaces those blocks once 5gc: is in use, so the UDM or PCF would be
+// turned off without a word.
+func checkLegacyWithAUSF(cfg *Config) error {
+	if !cfg.FiveGC.AUSF.Enabled {
+		return nil
+	}
+	if cfg.UDM.Enabled && !cfg.FiveGC.UDM.Enabled {
+		return fmt.Errorf("config: 5gc.ausf cannot be used with the top-level udm: block; move the UDM settings to 5gc.udm and 5gc.sbi")
+	}
+	if cfg.PCF.Enabled && !cfg.FiveGC.PCF.Enabled {
+		return fmt.Errorf("config: 5gc.ausf cannot be used with the top-level pcf: block; move the PCF settings to 5gc.pcf and 5gc.sbi")
+	}
+	return nil
+}
+
+func validateAUSF(cfg *AUSFConfig, udmEnabled bool) error {
+	if !cfg.Enabled {
+		return nil
+	}
+	if cfg.AuthContextTTL == 0 {
+		cfg.AuthContextTTL = 30 * time.Second
+	}
+	if cfg.MaxAuthContexts == 0 {
+		cfg.MaxAuthContexts = 10000
+	}
+	if cfg.AuthContextTTL < 0 || cfg.MaxAuthContexts < 0 {
+		return fmt.Errorf("config: 5gc.ausf.auth_context_ttl and max_auth_contexts must not be negative")
+	}
+	if cfg.OAuth2Enabled && !cfg.OAuth2Bypass && cfg.NRFAddress == "" {
+		return fmt.Errorf("config: 5gc.ausf.nrf_address is required with 5gc.sbi.oauth2_enabled and without oauth2_bypass: the NRF gives the access tokens for the UDM")
+	}
+	for _, p := range cfg.AllowedServingPLMNs {
+		if (len(p) != 5 && len(p) != 6) || strings.Trim(p, "0123456789") != "" {
+			return fmt.Errorf("config: 5gc.ausf.allowed_serving_plmns: %q is not an MCC and MNC of 5 or 6 digits", p)
+		}
+	}
+	cfg.UDMAddress = strings.TrimRight(strings.TrimSpace(cfg.UDMAddress), "/")
+	if cfg.UDMAddress == "" {
+		if !udmEnabled {
+			if cfg.NRFAddress == "" {
+				return fmt.Errorf("config: 5gc.ausf needs a UDM: enable 5gc.udm, or set 5gc.ausf.udm_address, or 5gc.ausf.nrf_address to find one")
+			}
+			cfg.DiscoverUDM = true
+			return nil
+		}
+		if cfg.TLSCertFile != "" {
+			return fmt.Errorf("config: 5gc.ausf.udm_address is required with TLS, and the UDM's certificate must be valid for it")
+		}
+		return nil
+	}
+	u, err := url.Parse(cfg.UDMAddress)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
+		return fmt.Errorf("config: 5gc.ausf.udm_address %q is not an API root such as http://10.0.0.5:7777", cfg.UDMAddress)
+	}
+	return nil
 }
 
 func fiveGCConfigured(cfg FiveGCConfig) bool {
-	return cfg.UDM.Enabled || cfg.PCF.Enabled ||
+	// Only an enabled AUSF counts, so that a disabled one changes nothing.
+	return cfg.UDM.Enabled || cfg.PCF.Enabled || cfg.AUSF.Enabled ||
 		cfg.SBI.BindAddress != "" || cfg.SBI.BindPort != 0 ||
 		cfg.UDM.NRFAddress != "" || cfg.PCF.NRFAddress != "" ||
 		cfg.UDM.NFInstanceID != "" || cfg.PCF.NFInstanceID != "" ||

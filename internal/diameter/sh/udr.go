@@ -74,6 +74,28 @@ func (h *Handlers) extractIdentity(msg *diam.Message) (identity string, byMSISDN
 	return "", false, nil
 }
 
+// hasUserIdentity reports whether the request has the User-Identity that the
+// TS 29.329 §6.1.1 (UDR), §6.1.3 (PUR) and §6.1.5 (SNR) ABNF requires:
+// "{ User-Identity }".
+func hasUserIdentity(msg *diam.Message) bool {
+	for _, a := range msg.AVP {
+		if a.Code == avpUserIdentity && a.VendorID == Vendor3GPP {
+			return true
+		}
+	}
+	return false
+}
+
+// missingUserIdentityAnswer answers a request without User-Identity:
+// DIAMETER_MISSING_AVP, "The request did not contain an AVP that is required
+// by the Command Code definition", with an example of the AVP in Failed-AVP
+// (RFC 6733 §7.1.5). Every AVP inside User-Identity is optional (TS 29.329
+// §6.3.1), so the example "of correct minimum length" is an empty group.
+func missingUserIdentityAnswer(h *Handlers, msg *diam.Message, sid datatype.UTF8String) *diam.Message {
+	return failedAVPAnswer(h, msg, sid, diam.MissingAVP,
+		diam.NewAVP(avpUserIdentity, avp.Mbit|avp.Vbit, Vendor3GPP, &diam.GroupedAVP{}))
+}
+
 // lookupIMSSubscriber tries to find an IMS subscriber using several identity
 // forms: exact, normalized (scheme/+ stripped), and with a "tel:" prefix
 // (for DBs that store MSISDNs with that prefix).
@@ -177,6 +199,10 @@ func (h *Handlers) udr(_ diam.Conn, msg *diam.Message) (*diam.Message, error) {
 		return failedAVPAnswer(h, msg, udr.SessionID, diam.MissingAVP,
 			diam.NewAVP(avpDataReference, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Enumerated(0))), nil
 	}
+	if !hasUserIdentity(msg) {
+		h.log.Warn("sh: UDR without User-Identity (DIAMETER_MISSING_AVP)", zap.String("origin_host", originHostOf(msg)))
+		return missingUserIdentityAnswer(h, msg, udr.SessionID), nil
+	}
 	wants := func(ref int32) bool {
 		for _, r := range refs {
 			if r == ref {
@@ -246,8 +272,10 @@ func (h *Handlers) udr(_ diam.Conn, msg *diam.Message) (*diam.Message, error) {
 		h.log.Warn("sh: UDR invalid MSISDN in User-Identity", zap.Error(err))
 		return avputil.ConstructFailureAnswer(msg, udr.SessionID, h.originHost, h.originRealm, DiameterErrorUserUnknown), nil
 	}
+	// A User-Identity without an identity this HSS reads (Public-Identity,
+	// MSISDN) names no user it has.
 	if identity == "" {
-		h.log.Warn("sh: UDR missing identity")
+		h.log.Warn("sh: UDR User-Identity without Public-Identity or MSISDN")
 		return avputil.ConstructFailureAnswer(msg, udr.SessionID, h.originHost, h.originRealm, DiameterErrorUserUnknown), nil
 	}
 

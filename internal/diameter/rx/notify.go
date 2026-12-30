@@ -3,6 +3,7 @@ package rx
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 
 	"github.com/fiorix/go-diameter/v4/diam"
@@ -16,7 +17,8 @@ import (
 // Telling the AF about its service data flows (PCRF-4): TS 29.214 §4.4.1,
 // §4.4.2 and §4.4.6.2.
 //
-// Each Rx media component with a bearer gets one PCC rule. The PCRF asks the
+// Each Rx media component with a bearer gets one PCC rule, or one for each
+// Flow-Status of its flows. The PCRF asks the
 // PCEF to confirm the resource allocation of every rule it installs (TS
 // 29.212 §4.5.2: Event-Trigger SUCCESSFUL_RESOURCE_ALLOCATION and
 // Resource-Allocation-Notification ENABLE_NOTIFICATION). The PCEF reports a
@@ -39,6 +41,9 @@ const (
 	// ruleFailureResourceAllocationFailure, Rule-Failure-Code
 	// RESOURCE_ALLOCATION_FAILURE (TS 29.212 §5.3.38).
 	ruleFailureResourceAllocationFailure = 10
+	// ruleFailurePSToCSHandover: "the PCC rule could not be maintained
+	// because of PS to CS handover" (§5.3.38).
+	ruleFailurePSToCSHandover = 13
 )
 
 // ruleEvent is what happened to one rule of an Rx session.
@@ -62,6 +67,7 @@ func (h *Handlers) applyRuleReports(gxSessionID string, reports []gx.RuleReport)
 		sid, host, realm string
 		events           []ruleEvent
 		abort            bool
+		cause            uint32 // Abort-Cause
 	}
 	var out []outcome
 
@@ -71,6 +77,8 @@ func (h *Handlers) applyRuleReports(gxSessionID string, reports []gx.RuleReport)
 			continue
 		}
 		var events []ruleEvent
+		lost := false // a rule failed or ended
+		cause := uint32(AbortCauseBearerReleased)
 		for _, r := range reports {
 			for _, name := range r.Names {
 				mc, ok := s.components[name]
@@ -82,6 +90,10 @@ func (h *Handlers) applyRuleReports(gxSessionID string, reports []gx.RuleReport)
 					// TS 29.212 §4.5.2: the PCEF confirms that "the resources
 					// associated to a PCC rule are successfully allocated".
 					s.allocated[name] = true
+					// TS 29.214 §5.3.13, INDICATION_OF_SUCCESSFUL_RESOURCES_ALLOCATION:
+					// "the resources requested for particular service
+					// information have been successfully allocated".
+					events = append(events, ruleEvent{specificActionSuccessfulAllocation, mc})
 				case r.Status == gx.PCCRuleStatusInactive:
 					// TS 29.212 §4.5.6 / §4.5.12: the rule is removed at the
 					// PCEF ("When the PCRF receives PCC-Rule-Status set to
@@ -91,8 +103,17 @@ func (h *Handlers) applyRuleReports(gxSessionID string, reports []gx.RuleReport)
 					if s.allocated[name] {
 						action = SpecificActionReleaseOfBearer
 					}
+					// TS 29.212 §A.3.6, §B.3.11: the bearer ended because of
+					// the PS to CS handover (SRVCC). TS 29.214 §5.3.1: "used
+					// when the PCRF needs to initiate the AF session
+					// termination due to PS to CS handover".
+					if r.FailureCode == ruleFailurePSToCSHandover {
+						cause = AbortCausePSToCSHandover
+					}
+					lost = true
 					delete(s.components, name)
 					delete(s.allocated, name)
+					delete(s.chargingIDs, name)
 					events = append(events, ruleEvent{action, mc})
 				case r.Status == gx.PCCRuleStatusTemporarilyInactive:
 					h.log.Info("rx: rule temporarily inactive (loss of bearer); not reported to the AF",
@@ -110,7 +131,7 @@ func (h *Handlers) applyRuleReports(gxSessionID string, reports []gx.RuleReport)
 		if len(events) == 0 {
 			continue
 		}
-		o := outcome{sid: sid, host: s.afHost, realm: s.afRealm}
+		o := outcome{sid: sid, host: s.afHost, realm: s.afRealm, cause: cause}
 		for _, e := range events {
 			if s.actions[e.action] {
 				o.events = append(o.events, e)
@@ -120,7 +141,7 @@ func (h *Handlers) applyRuleReports(gxSessionID string, reports []gx.RuleReport)
 		// affected, the PCRF shall inform the AF by sending an ASR"
 		// (§4.4.6.2), sent like the other notifications only to an AF that
 		// subscribed (operator decision 2026-12-14).
-		if len(s.components) == 0 && len(o.events) > 0 {
+		if lost && len(s.components) == 0 && len(o.events) > 0 {
 			o.abort = true
 			s.aborted = true
 		}
@@ -135,13 +156,16 @@ func (h *Handlers) applyRuleReports(gxSessionID string, reports []gx.RuleReport)
 	for _, o := range out {
 		o := o
 		if o.abort {
-			h.async(func() { h.sendASR(o.sid, o.host, o.realm) })
+			h.async(func() { h.sendASR(o.sid, o.host, o.realm, o.cause) })
 			h.afterFunc(h.abortGrace, func() { h.dropAborted(o.sid) })
 			continue
 		}
 		byAction := map[uint32][]uint32{}
 		for _, e := range o.events {
-			byAction[e.action] = append(byAction[e.action], e.component)
+			// A component can have more than one rule.
+			if !slices.Contains(byAction[e.action], e.component) {
+				byAction[e.action] = append(byAction[e.action], e.component)
+			}
 		}
 		for action, mcs := range byAction {
 			action, mcs := action, mcs
@@ -213,7 +237,7 @@ func answerResult(ans *diam.Message) uint32 {
 // AVP without Flow-Number "refers to all Flows matching the media component
 // number" (§5.3.10). Content-Version is not sent: MediaComponentVersioning
 // is not supported.
-func (h *Handlers) sendRAR(sid, afHost, afRealm string, action uint32, components []uint32) {
+func (h *Handlers) sendRAR(sid, afHost, afRealm string, action uint32, components []uint32, more ...*diam.AVP) {
 	sort.Slice(components, func(i, j int) bool { return components[i] < components[j] })
 	if afHost == "" || afRealm == "" {
 		h.log.Warn("rx: RAR not sent: AF Origin-Host/Realm not known", zap.String("session", sid))
@@ -233,10 +257,8 @@ func (h *Handlers) sendRAR(sid, afHost, afRealm string, action uint32, component
 	msg.NewAVP(avp.DestinationHost, avp.Mbit, 0, datatype.DiameterIdentity(afHost))
 	msg.NewAVP(avp.AuthApplicationID, avp.Mbit, 0, datatype.Unsigned32(AppIDRx))
 	msg.NewAVP(avpSpecificAction, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Enumerated(action))
-	for _, mc := range components {
-		msg.NewAVP(avpFlows, avp.Mbit|avp.Vbit, Vendor3GPP, &diam.GroupedAVP{AVP: []*diam.AVP{
-			diam.NewAVP(avpMediaComponentNumber, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Unsigned32(mc)),
-		}})
+	for _, a := range append(flowsAVPs(components), more...) {
+		msg.AddAVP(a)
 	}
 	ans, err := h.exchange(conn, msg, sid)
 	switch {
@@ -248,6 +270,17 @@ func (h *Handlers) sendRAR(sid, afHost, afRealm string, action uint32, component
 		h.log.Info("rx: AF informed", zap.String("session", sid), zap.Uint32("specific_action", action),
 			zap.Uint32s("media_components", components))
 	}
+}
+
+// flowsAVPs is one Flows AVP for each media component.
+func flowsAVPs(components []uint32) []*diam.AVP {
+	var out []*diam.AVP
+	for _, mc := range components {
+		out = append(out, diam.NewAVP(avpFlows, avp.Mbit|avp.Vbit, Vendor3GPP, &diam.GroupedAVP{AVP: []*diam.AVP{
+			diam.NewAVP(avpMediaComponentNumber, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Unsigned32(mc)),
+		}}))
+	}
+	return out
 }
 
 // exchange writes a PCRF-initiated request and waits for its answer

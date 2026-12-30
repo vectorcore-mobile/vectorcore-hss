@@ -23,6 +23,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/h2c"
+	"gorm.io/gorm"
 
 	"github.com/svinson1121/vectorcore-hss/internal/models"
 )
@@ -45,6 +46,12 @@ type n5Lab struct {
 
 func newN5Lab(t *testing.T) *n5Lab {
 	t.Helper()
+	l, _, _ := newN5LabServer(t)
+	return l
+}
+
+func newN5LabServer(t *testing.T) (*n5Lab, *Server, *gorm.DB) {
+	t.Helper()
 	s, db := newTestPCFServer(t)
 	seedPCFPolicyData(t, db)
 	mustCreatePCF(t, db, &models.APN{APN: "ims", APNAMBRDown: 1530000, APNAMBRUp: 3850000, QCI: 5, ARPPriority: 1})
@@ -66,7 +73,7 @@ func newN5Lab(t *testing.T) *n5Lab {
 			return (&net.Dialer{}).DialContext(ctx, network, addr)
 		},
 	}}
-	return l
+	return l, s, db
 }
 
 func startCallbackServer(t *testing.T, ch chan<- callbackCapture) string {
@@ -124,6 +131,7 @@ func (l *n5Lab) createSMPolicy(ueIP, dnn, notifyPath string) string {
 		PduSessionType:  "IPV4",
 		Ipv4Address:     ueIP,
 		NotificationURI: l.smfURL + notifyPath,
+		SliceInfo:       json.RawMessage(`{"sst":1}`),
 	})
 	code, hdr, raw := l.do(http.MethodPost, "/npcf-smpolicycontrol/v1/sm-policies", "application/json", string(body))
 	if code != http.StatusCreated {
@@ -155,6 +163,9 @@ func (l *n5Lab) expectSMF() smfNotify {
 		l.t.Fatalf("decode SMF notify: %v %s", err, cb.Body)
 	}
 	n.path, n.raw = cb.Path, cb.Body
+	if !strings.HasPrefix(cb.UserAgent, "PCF-") {
+		l.t.Errorf("User-Agent %q, want PCF-<instance>", cb.UserAgent)
+	}
 	return n
 }
 
@@ -172,8 +183,9 @@ func expectNone(t *testing.T, ch <-chan callbackCapture, what string) {
 type smfNotify struct {
 	ResourceURI      string `json:"resourceUri"`
 	SmPolicyDecision struct {
-		PccRules map[string]*pccRule     `json:"pccRules"`
-		QosDecs  map[string]*qosDecision `json:"qosDecs"`
+		PccRules      map[string]*pccRule            `json:"pccRules"`
+		QosDecs       map[string]*qosDecision        `json:"qosDecs"`
+		TraffContDecs map[string]*trafficControlData `json:"traffContDecs"`
 	} `json:"smPolicyDecision"`
 	path string
 	raw  []byte
@@ -211,11 +223,17 @@ func TestN5RegisterInstallsNoRule(t *testing.T) {
 	expectNone(t, l.smf, "SMF")
 }
 
-// Lenient: a registration for a UE with no SM policy here (SMF using another
-// PCF, PCF restarted) is still accepted, since it installs nothing anyway.
-func TestN5RegisterWithoutPDUSessionAccepted(t *testing.T) {
+// TS 29.514 §4.2.2.2: a failed session binding is rejected, also for a
+// session that installs nothing (a registration, or no media at all).
+func TestN5SignallingWithoutPDUSessionRejected(t *testing.T) {
 	l := newN5Lab(t)
-	l.createAppSession("register.json")
+	none := `{"ascReqData":{"notifUri":"` + l.afURL + `/af","suppFeat":"0","ueIpv4":"` + ueA + `"}}`
+	for _, body := range []string{l.fixture("register.json"), none} {
+		code, _, raw := l.do(http.MethodPost, appSessionsPath, "application/json", body)
+		if code != http.StatusInternalServerError || !bytes.Contains(raw, []byte("PDU_SESSION_NOT_AVAILABLE")) {
+			t.Fatalf("got %d %s, want 500 PDU_SESSION_NOT_AVAILABLE", code, raw)
+		}
+	}
 	expectNone(t, l.smf, "SMF")
 }
 
@@ -370,6 +388,14 @@ func TestN5SMPolicyUpdateKeepsCallRule(t *testing.T) {
 	}
 }
 
+// bodyType is the Content-Type of TS 29.514 for the method.
+func bodyType(method string) string {
+	if method == http.MethodPatch {
+		return "application/merge-patch+json"
+	}
+	return "application/json"
+}
+
 func TestN5RejectsBadRequests(t *testing.T) {
 	l := newN5Lab(t)
 	l.createSMPolicy(ueA, "ims", "/smf")
@@ -387,7 +413,7 @@ func TestN5RejectsBadRequests(t *testing.T) {
 		"PATCH unknown id":  {http.MethodPatch, appSessionsPath + "/999", call, 404},
 		"delete unknown id": {http.MethodPost, appSessionsPath + "/999/delete", "", 404},
 	} {
-		if code, _, raw := l.do(c.method, c.path, "application/json", c.body); code != c.want {
+		if code, _, raw := l.do(c.method, c.path, bodyType(c.method), c.body); code != c.want {
 			t.Errorf("%s: got %d %s, want %d", name, code, raw, c.want)
 		}
 	}
@@ -448,4 +474,26 @@ func TestNRFProfileAllowsPCSCF(t *testing.T) {
 		}
 	}
 	t.Fatalf("allowedNfTypes %v without PCSCF", allowedNFTypes)
+}
+
+// TS 29.514 §5.7.3 with TS 29.214 §5.3.8; a refused PATCH changes nothing.
+func TestN5FilterRestrictions(t *testing.T) {
+	l := newN5Lab(t)
+	l.createSMPolicy(ueA, "ims", "/smf")
+	call := l.fixture("mo_invite.json")
+	id := l.createAppSession("mo_invite.json")
+	l.expectSMF()
+	for name, body := range map[string]string{
+		"deny":       strings.Replace(call, "permit in 17", "deny in 17", 1),
+		"port range": strings.Replace(call, "10.46.0.27 40000", "10.46.0.27 40000-40001", 1),
+		"assigned":   strings.Replace(call, "to 10.46.0.26 50000", "to assigned 50000", 1),
+	} {
+		for method, path := range map[string]string{http.MethodPost: appSessionsPath, http.MethodPatch: appSessionsPath + "/" + id} {
+			code, _, raw := l.do(method, path, bodyType(method), body)
+			if code != http.StatusBadRequest || !bytes.Contains(raw, []byte(`"FILTER_RESTRICTIONS"`)) {
+				t.Errorf("%s %s: got %d %s, want 400 FILTER_RESTRICTIONS", name, method, code, raw)
+			}
+		}
+	}
+	expectNone(t, l.smf, "SMF")
 }

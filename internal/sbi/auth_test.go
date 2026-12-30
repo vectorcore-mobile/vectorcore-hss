@@ -5,11 +5,14 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -18,269 +21,214 @@ import (
 	"go.uber.org/zap/zaptest/observer"
 )
 
-func TestOAuthMiddlewareLogsRequesterContextOnMissingToken(t *testing.T) {
-	core, recorded := observer.New(zap.WarnLevel)
-	log := zap.New(core)
+// Keys and tokens made with OpenSSL, not with this code. Claims: aud UDM,
+// scope "nudm-sdm nudm-ueau", exp 2000000000.
+const (
+	testRSAPublicKey = `-----BEGIN PUBLIC KEY-----
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA1DMuPnipJv7S247FRNB9
+0tOYmHFdoluuBmbU17zRBPXo8ZAALEClU72AEgEDItfnfwCRhA58eUdGZecO0UDF
+jEUDatZSY6rihcgMdIP3/KkpQDA8dr9XRE62Fc/9xZqYUN9tJ2t6izA57mkeSevt
+dTs6LEwvBzyIADNV8t7DNOcH0xkzwgtz156CWFb8tV5Nl+Iu0gAFRVju/1UFp/10
+MXHBkUEQbUD+kVTN9BMtHLfj9DabbxwWCv0+z9XAAsdAB2lgAbArcyftLoU5y5M1
+gWQooiZ/t3PxJnk8JkC4FDI5/tL9Njn/8/T2FiJ7p4s+O0JcwYMKnsPbEzkLE44p
+jwIDAQAB
+-----END PUBLIC KEY-----
+`
+	testECCertificate = `-----BEGIN CERTIFICATE-----
+MIIBizCCATGgAwIBAgIUOvGDVmyw0goZIRmwcnC68KU3+McwCgYIKoZIzj0EAwIw
+GjEYMBYGA1UEAwwPbnJmLmV4YW1wbGUub3JnMCAXDTI2MTIzMDA5MTczOFoYDzIx
+MjYxMjA2MDkxNzM4WjAaMRgwFgYDVQQDDA9ucmYuZXhhbXBsZS5vcmcwWTATBgcq
+hkjOPQIBBggqhkjOPQMBBwNCAATy/qKc+3TIYyRdEMD/qDQqozWj0lyqhd0gw0HB
+6ZEsN/fh/OIrX+cgRZLkYXa99bmtW2AF/6usOMROkTolTp8Uo1MwUTAdBgNVHQ4E
+FgQURRZ6bBjv6kO2IzoqnHHpVg5xq6UwHwYDVR0jBBgwFoAURRZ6bBjv6kO2Izoq
+nHHpVg5xq6UwDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNIADBFAiBJdNBQ
+O+gjiBsXvrz9X5oU2aSKw3x+yrQzagYW8R8/ZAIhAPEowvRqCO13IhB1AlLhV+sO
+XInEdIEQjTN042KI4j4+
+-----END CERTIFICATE-----
+`
+	testRS256Token = "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiI0OTQ3YTY5YS1mNjFiLTRiYzEtYjlkYS00N2M5YzVkMTRiNjQiLCJzdWIiOiI0ZTBiMjc2MC0wMzU2LTQyYzQtYjczOS04ZDZhYWE0OTFiNjMiLCJhdWQiOiJVRE0iLCJzY29wZSI6Im51ZG0tc2RtIG51ZG0tdWVhdSIsImV4cCI6MjAwMDAwMDAwMH0.Neb7jydCAQWnzhvQTUhF3L8fxdiINnD3ANrl25OntdLT-zh1BlKqRju0TUGyoNvSD6x05qRv9KHXkZaLxGOnEtafsiu_fnVMiaIJWEMdhlzyVnw5qhIJ9FVCwLayqCK4t0ffPjGkCj71FW1BoEGZU5hj0WfpoZlR3IeBpz9B01gHM1cEirJtT2GJY9YMOv735yiq1KIydVlJbh1vi2xI1P6pF38OPLuBpplUJva2MYL04_o3sw4WDNdRh_bFGXqr-u9mvEDbO-3uLyPSpV6G-3KOPmVxnKnsrkK7Irp7pM6fMBztXoVoicHt9sGOU8BY5RUWNTzYQ3relcOj2viHgg"
+	testES256Token = "eyJhbGciOiJFUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiI0OTQ3YTY5YS1mNjFiLTRiYzEtYjlkYS00N2M5YzVkMTRiNjQiLCJzdWIiOiI0ZTBiMjc2MC0wMzU2LTQyYzQtYjczOS04ZDZhYWE0OTFiNjMiLCJhdWQiOiJVRE0iLCJzY29wZSI6Im51ZG0tc2RtIG51ZG0tdWVhdSIsImV4cCI6MjAwMDAwMDAwMH0.BBJLQjoi9jCbOB9do3zEYykVImM9aihTkZDmVY2uHK2FIV4D7OZuLtW7zPGlecWjtqaC1Fg8rXZ4ExPydblV5Q"
+)
 
-	jwks := &JWKSStore{}
-	if err := jwks.Set([]byte(validTestJWKS(t))); err != nil {
-		t.Fatalf("jwks.Set: %v", err)
-	}
+const testInstanceID = "11111111-2222-4333-8444-555555555555"
 
-	handler := InboundMetadataMiddleware(nil, "h2c")(OAuthMiddleware(true, false, "nudm-ueau", jwks, log, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	})))
-
-	req := httptest.NewRequest(http.MethodGet, "http://example.com/nudm-ueau/v1/imsi-001/security-information/generate-auth-data", nil)
-	req.RemoteAddr = "10.0.0.2:7777"
-	req.Header.Set("User-Agent", "AUSF-ausf-1")
-	req.Header.Set("X-Forwarded-For", "192.0.2.5")
-	req.Header.Set("3gpp-Sbi-Discovery-target-nf-type", "UDM")
-
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("status: got %d body=%s", rec.Code, rec.Body.String())
-	}
-	entries := recorded.All()
-	if len(entries) != 1 {
-		t.Fatalf("expected one log entry, got %d", len(entries))
-	}
-	ctx := entries[0].ContextMap()
-	if got, want := ctx["requester_nf_type"], "AUSF"; got != want {
-		t.Fatalf("requester_nf_type: got %#v want %q", got, want)
-	}
-	if got, want := ctx["requester"], "AUSF-ausf-1"; got != want {
-		t.Fatalf("requester: got %#v want %q", got, want)
-	}
-	if got, want := ctx["requester_remote_addr"], "192.0.2.5"; got != want {
-		t.Fatalf("requester_remote_addr: got %#v want %q", got, want)
-	}
-	if got, want := ctx["via_scp"], true; got != want {
-		t.Fatalf("via_scp: got %#v want %v", got, want)
-	}
-	if got, want := ctx["required_scope"], "nudm-ueau"; got != want {
-		t.Fatalf("required_scope: got %#v want %q", got, want)
-	}
-}
-
-func TestOAuthMiddlewareLogsRequesterContextOnJWKSUnavailable(t *testing.T) {
-	core, recorded := observer.New(zap.WarnLevel)
-	log := zap.New(core)
-
-	handler := InboundMetadataMiddleware(nil, "h2c")(OAuthMiddleware(true, false, "npcf-smpolicycontrol", &JWKSStore{}, log, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	})))
-
-	req := httptest.NewRequest(http.MethodPost, "http://example.com/npcf-smpolicycontrol/v1/sm-policies", nil)
-	req.RemoteAddr = "10.0.0.10:7777"
-	req.Header.Set("User-Agent", "SMF-smf-1")
-	req.Header.Set("Authorization", "Bearer token")
-
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("status: got %d body=%s", rec.Code, rec.Body.String())
-	}
-	entries := recorded.All()
-	if len(entries) != 1 {
-		t.Fatalf("expected one log entry, got %d", len(entries))
-	}
-	ctx := entries[0].ContextMap()
-	if got, want := ctx["requester_nf_type"], "SMF"; got != want {
-		t.Fatalf("requester_nf_type: got %#v want %q", got, want)
-	}
-	if got, want := ctx["requester_remote_addr"], "10.0.0.10:7777"; got != want {
-		t.Fatalf("requester_remote_addr: got %#v want %q", got, want)
-	}
-	if got, want := ctx["via_scp"], false; got != want {
-		t.Fatalf("via_scp: got %#v want %v", got, want)
-	}
-	if got, want := ctx["required_scope"], "npcf-smpolicycontrol"; got != want {
-		t.Fatalf("required_scope: got %#v want %q", got, want)
-	}
-}
-
-func TestOAuthMiddlewareAcceptsValidToken(t *testing.T) {
-	core, recorded := observer.New(zap.DebugLevel)
-	log := zap.New(core)
-	jwks, token := testJWKSAndToken(t, map[string]any{
-		"scope": "nudm-sdm npcf-smpolicycontrol",
-		"exp":   time.Now().Add(5 * time.Minute).Unix(),
-	})
-
-	handler := OAuthMiddleware(true, false, "nudm-sdm", jwks, log, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	}))
-
-	req := httptest.NewRequest(http.MethodGet, "http://example.com/nudm-sdm/v2/imsi-001/am-data", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("status: got %d body=%s", rec.Code, rec.Body.String())
-	}
-	if len(recorded.All()) != 1 {
-		t.Fatalf("expected one debug log entry, got %d", len(recorded.All()))
-	}
-}
-
-func TestOAuthMiddlewareRejectsMissingScope(t *testing.T) {
-	jwks, token := testJWKSAndToken(t, map[string]any{
-		"scp": []string{"nudm-ueau"},
-		"exp": time.Now().Add(5 * time.Minute).Unix(),
-	})
-
-	handler := OAuthMiddleware(true, false, "nudm-sdm", jwks, zap.NewNop(), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	}))
-
-	req := httptest.NewRequest(http.MethodGet, "http://example.com/nudm-sdm/v2/imsi-001/am-data", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("status: got %d body=%s", rec.Code, rec.Body.String())
-	}
-}
-
-func TestOAuthMiddlewareRejectsExpiredToken(t *testing.T) {
-	jwks, token := testJWKSAndToken(t, map[string]any{
-		"scope": "nudm-sdm",
-		"exp":   time.Now().Add(-1 * time.Minute).Unix(),
-	})
-
-	handler := OAuthMiddleware(true, false, "nudm-sdm", jwks, zap.NewNop(), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	}))
-
-	req := httptest.NewRequest(http.MethodGet, "http://example.com/nudm-sdm/v2/imsi-001/am-data", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("status: got %d body=%s", rec.Code, rec.Body.String())
-	}
-}
-
-func testJWKSAndToken(t *testing.T, claims map[string]any) (*JWKSStore, string) {
+func newTestCheck(t *testing.T, pemKeys string, nfTypes ...string) *TokenCheck {
 	t.Helper()
-	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	file := filepath.Join(t.TempDir(), "nrf.pem")
+	if err := os.WriteFile(file, []byte(pemKeys), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := NewTokenCheck(true, false, file, testInstanceID, zap.NewNop(), nfTypes...)
 	if err != nil {
-		t.Fatalf("rsa.GenerateKey: %v", err)
+		t.Fatal(err)
 	}
-	kid := "test-key-1"
-	jwksJSON := marshalTestJWKS(t, kid, &privateKey.PublicKey)
-	jwks := &JWKSStore{}
-	if err := jwks.Set(jwksJSON); err != nil {
-		t.Fatalf("jwks.Set: %v", err)
-	}
-	return jwks, signRS256Token(t, kid, privateKey, claims)
+	return c
 }
 
-func validTestJWKS(t *testing.T) string {
+func TestTokenFromOpenSSL(t *testing.T) {
+	both := newTestCheck(t, testRSAPublicKey+testECCertificate, "UDM", "UDR")
+	before := time.Unix(1999999999, 0)
+	for name, token := range map[string]string{"RS256": testRS256Token, "ES256": testES256Token} {
+		if err := both.validate(token, "nudm-ueau", before); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if err := both.validate(token, "nudm-ueau", time.Unix(2000000000, 0)); err == nil {
+			t.Errorf("%s: accepted when expired", name)
+		}
+		if err := both.validate(token, "nudm-uecm", before); err != errScope {
+			t.Errorf("%s: other scope: %v", name, err)
+		}
+		if err := newTestCheck(t, testRSAPublicKey+testECCertificate, "PCF").validate(token, "nudm-ueau", before); err == nil {
+			t.Errorf("%s: a token for a UDM is accepted by a PCF", name)
+		}
+		p := strings.Split(token, ".")
+		claims, _ := base64.RawURLEncoding.DecodeString(p[1])
+		p[1] = base64.RawURLEncoding.EncodeToString([]byte(strings.Replace(string(claims), "nudm-sdm", "nudm-uecm", 1)))
+		if err := both.validate(strings.Join(p, "."), "nudm-ueau", before); err == nil {
+			t.Errorf("%s: accepted with changed claims", name)
+		}
+	}
+	if err := newTestCheck(t, testECCertificate, "UDM").validate(testRS256Token, "nudm-ueau", before); err == nil {
+		t.Error("RS256 token accepted without its key")
+	}
+}
+
+// signToken signs claims with RS256, or puts alg in the header as given.
+func signToken(t *testing.T, key *rsa.PrivateKey, alg string, claims map[string]any) string {
 	t.Helper()
-	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	raw, err := json.Marshal(claims)
 	if err != nil {
-		t.Fatalf("rsa.GenerateKey: %v", err)
+		t.Fatal(err)
 	}
-	return string(marshalTestJWKS(t, "test-key", &privateKey.PublicKey))
+	enc := base64.RawURLEncoding.EncodeToString
+	in := enc([]byte(`{"alg":"`+alg+`"}`)) + "." + enc(raw)
+	sum := sha256.Sum256([]byte(in))
+	sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, sum[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return in + "." + enc(sig)
 }
 
-func marshalTestJWKS(t *testing.T, kid string, pub *rsa.PublicKey) []byte {
-	t.Helper()
-	raw, err := json.Marshal(map[string]any{
-		"keys": []map[string]any{
-			{
-				"kid": kid,
-				"kty": "RSA",
-				"alg": "RS256",
-				"use": "sig",
-				"n":   base64.RawURLEncoding.EncodeToString(pub.N.Bytes()),
-				"e":   encodeInt(pub.E),
-			},
-		},
-	})
+// The answers of TS 29.500 §6.7.3.
+func TestTokenCheckAnswers(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
-		t.Fatalf("json.Marshal JWKS: %v", err)
+		t.Fatal(err)
 	}
-	return raw
-}
-
-func signRS256Token(t *testing.T, kid string, privateKey *rsa.PrivateKey, claims map[string]any) string {
-	t.Helper()
-	headerRaw, err := json.Marshal(map[string]any{
-		"alg": "RS256",
-		"typ": "JWT",
-		"kid": kid,
-	})
+	der, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
 	if err != nil {
-		t.Fatalf("json.Marshal header: %v", err)
+		t.Fatal(err)
 	}
-	payloadRaw, err := json.Marshal(claims)
-	if err != nil {
-		t.Fatalf("json.Marshal claims: %v", err)
-	}
+	check := newTestCheck(t, string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})), "UDM", "UDR")
+	core, logs := observer.New(zap.DebugLevel)
+	h := InboundMetadataMiddleware(nil, "h2c")(check.Require("nudm-ueau", zap.New(core), http.HandlerFunc(
+		func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })))
 
-	header := base64.RawURLEncoding.EncodeToString(headerRaw)
-	payload := base64.RawURLEncoding.EncodeToString(payloadRaw)
-	signingInput := header + "." + payload
-	sum := sha256.Sum256([]byte(signingInput))
-	sig, err := rsa.SignPKCS1v15(rand.Reader, privateKey, crypto.SHA256, sum[:])
-	if err != nil {
-		t.Fatalf("rsa.SignPKCS1v15: %v", err)
+	exp := time.Now().Add(time.Hour).Unix()
+	good := func(change func(map[string]any)) map[string]any {
+		c := map[string]any{"iss": "nrf", "sub": "ausf", "aud": "UDM", "scope": "nudm-ueau", "exp": exp}
+		if change != nil {
+			change(c)
+		}
+		return c
 	}
-	return signingInput + "." + base64.RawURLEncoding.EncodeToString(sig)
-}
-
-func encodeInt(v int) string {
-	if v == 0 {
-		return ""
+	bearer := func(alg string, c map[string]any) string { return "Bearer " + signToken(t, key, alg, c) }
+	const realm = `Bearer realm="http://udm.example.org/nudm-ueau/v1"`
+	const invalid = realm + `, error="invalid_token"`
+	for _, c := range []struct {
+		name, auth, want string
+		code             int
+	}{
+		{"no token", "", realm, 401},
+		{"other scheme", "Basic abc", realm, 401},
+		{"empty token", "Bearer ", realm, 401},
+		{"not a token", "Bearer abc", invalid, 401},
+		{"NF type", bearer("RS256", good(nil)), "", 204},
+		{"scheme in lower case", strings.Replace(bearer("RS256", good(nil)), "Bearer", "bearer", 1), "", 204},
+		{"own instance", bearer("RS256", good(func(c map[string]any) { c["aud"] = []string{"x", testInstanceID} })), "", 204},
+		{"other instance", bearer("RS256", good(func(c map[string]any) { c["aud"] = []string{"x"} })), invalid, 401},
+		{"other NF type", bearer("RS256", good(func(c map[string]any) { c["aud"] = "PCF" })), invalid, 401},
+		{"no audience", bearer("RS256", good(func(c map[string]any) { delete(c, "aud") })), invalid, 401},
+		{"no expiry", bearer("RS256", good(func(c map[string]any) { delete(c, "exp") })), invalid, 401},
+		{"expired", bearer("RS256", good(func(c map[string]any) { c["exp"] = 1 })), invalid, 401},
+		{"alg none", bearer("none", good(nil)), invalid, 401},
+		{"alg HS256", bearer("HS256", good(nil)), invalid, 401},
+		{"unknown claim", bearer("RS256", good(func(c map[string]any) { c["producerNfSetId"] = "s" })), "", 204},
+		{"other scope", bearer("RS256", good(func(c map[string]any) { c["scope"] = "nudm-sdm" })),
+			realm + `, error="insufficient_scope", scope="nudm-ueau"`, 403},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "http://udm.example.org/nudm-ueau/v1/imsi-001010000000001/security-information/generate-auth-data", nil)
+		req.Header.Set("User-Agent", "AUSF-ausf-1")
+		if c.auth != "" {
+			req.Header.Set("Authorization", c.auth)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if got := rec.Header().Get("WWW-Authenticate"); rec.Code != c.code || got != c.want {
+			t.Errorf("%s: %d %q, want %d %q", c.name, rec.Code, got, c.code, c.want)
+		}
 	}
-	var b []byte
-	for v > 0 {
-		b = append([]byte{byte(v & 0xff)}, b...)
-		v >>= 8
-	}
-	return base64.RawURLEncoding.EncodeToString(b)
-}
-
-func TestParseJWKSRejectsEmptyKeys(t *testing.T) {
-	_, err := parseJWKS([]byte(`{"keys":[]}`))
-	if err == nil || !strings.Contains(err.Error(), "no usable keys") {
-		t.Fatalf("parseJWKS error: %v", err)
-	}
-}
-
-func TestValidateJWTRejectsUnknownKid(t *testing.T) {
-	jwks, _ := testJWKSAndToken(t, map[string]any{
-		"scope": "nudm-sdm",
-		"exp":   time.Now().Add(5 * time.Minute).Unix(),
-	})
-	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatalf("rsa.GenerateKey: %v", err)
-	}
-	token := signRS256Token(t, "other-key", privateKey, map[string]any{
-		"scope": "nudm-sdm",
-		"exp":   time.Now().Add(5 * time.Minute).Unix(),
-	})
-	_, err = validateJWT(token, jwks, "nudm-sdm", time.Now())
-	if err == nil || !strings.Contains(err.Error(), `no jwk for kid "other-key"`) {
-		t.Fatalf("validateJWT error: %v", err)
+	for _, e := range logs.All() {
+		m := e.ContextMap()
+		if m["requester_nf_type"] != "AUSF" || m["required_scope"] != "nudm-ueau" {
+			t.Fatalf("log entry without the requester or scope: %v", m)
+		}
+		for k, v := range m {
+			if s, ok := v.(string); ok && strings.Contains(s, "eyJ") {
+				t.Fatalf("a token is in the log field %s", k)
+			}
+		}
 	}
 }
 
-func TestClaimScopesSupportsSpaceSeparatedAndScpArray(t *testing.T) {
-	claims := &jwtClaims{Scope: "a b", Scp: []any{"c", "d"}}
-	got := claimScopes(claims)
-	want := []string{"a", "b", "c", "d"}
-	if fmt.Sprint(got) != fmt.Sprint(want) {
-		t.Fatalf("claimScopes: got %v want %v", got, want)
+func TestTokenCheckSetup(t *testing.T) {
+	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	keyFile := filepath.Join(t.TempDir(), "nrf.pem")
+	if err := os.WriteFile(keyFile, []byte(testRSAPublicKey), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// TS 29.500 §6.7.3: no token may be fine, a token is always checked.
+	for _, c := range []struct {
+		enabled, bypass           bool
+		file                      string
+		noToken, badToken, goodTk int
+	}{
+		{false, false, "", 204, 503, 503},
+		{false, true, "", 204, 503, 503},
+		{false, false, keyFile, 204, 401, 204},
+		{true, true, keyFile, 204, 401, 204},
+		{true, false, keyFile, 401, 401, 204},
+		{true, false, "", 401, 503, 503},
+	} {
+		check, err := NewTokenCheck(c.enabled, c.bypass, c.file, "id", zap.NewNop(), "UDM")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for auth, want := range map[string]int{"": c.noToken, "Bearer abc": c.badToken, "Bearer " + testRS256Token: c.goodTk} {
+			req := httptest.NewRequest(http.MethodGet, "http://udm.example.org/nudm-sdm/v2/x", nil)
+			if auth != "" {
+				req.Header.Set("Authorization", auth)
+			}
+			rec := httptest.NewRecorder()
+			check.Require("nudm-sdm", zap.NewNop(), ok).ServeHTTP(rec, req)
+			if rec.Code != want {
+				t.Errorf("enabled %v, bypass %v, key %v, %.10q: %d, want %d", c.enabled, c.bypass, c.file != "", auth, rec.Code, want)
+			}
+		}
+	}
+	for _, enabled := range []bool{true, false} {
+		if _, err := NewTokenCheck(enabled, false, "/does/not/exist", "id", zap.NewNop(), "UDM"); err == nil {
+			t.Error("a missing key file is accepted")
+		}
+	}
+	for name, raw := range map[string]string{
+		"empty": "", "no PEM": "abc",
+		"private key": string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte{1}})),
+		"broken key":  string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: []byte{1}})),
+	} {
+		if _, err := parsePublicKeys([]byte(raw)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
 	}
 }

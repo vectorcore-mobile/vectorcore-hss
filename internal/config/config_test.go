@@ -1,8 +1,6 @@
 package config
 
 import (
-	"bytes"
-	"log"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -163,26 +161,8 @@ database:
 	}
 }
 
-func TestLoadDefaultsPCRFTFTHandlingWhenMissing(t *testing.T) {
-	cfgText := `
-hss:
-  OriginHost: hss01.example.org
-  OriginRealm: example.org
-database:
-  db_type: sqlite
-  database: ":memory:"
-`
-	path := writeTestConfig(t, cfgText)
-	cfg, err := Load(path)
-	if err != nil {
-		t.Fatalf("Load() error = %v", err)
-	}
-	if cfg.PCRF.TFTHandling != "standard" {
-		t.Fatalf("expected standard TFT handling, got %q", cfg.PCRF.TFTHandling)
-	}
-}
-
-func TestLoadDefaultsPCRFTFTHandlingWhenEmpty(t *testing.T) {
+// pcrf.tft_handling is gone (audit 43); a file that still has it loads.
+func TestLoadIgnoresRemovedTFTHandling(t *testing.T) {
 	cfgText := `
 hss:
   OriginHost: hss01.example.org
@@ -191,70 +171,10 @@ database:
   db_type: sqlite
   database: ":memory:"
 pcrf:
-  tft_handling: ""
+  tft_handling: flip-permit-in
 `
-	path := writeTestConfig(t, cfgText)
-	cfg, err := Load(path)
-	if err != nil {
+	if _, err := Load(writeTestConfig(t, cfgText)); err != nil {
 		t.Fatalf("Load() error = %v", err)
-	}
-	if cfg.PCRF.TFTHandling != "standard" {
-		t.Fatalf("expected standard TFT handling, got %q", cfg.PCRF.TFTHandling)
-	}
-}
-
-func TestLoadDefaultsPCRFTFTHandlingWhenNull(t *testing.T) {
-	cfgText := `
-hss:
-  OriginHost: hss01.example.org
-  OriginRealm: example.org
-database:
-  db_type: sqlite
-  database: ":memory:"
-pcrf:
-  tft_handling: null
-`
-	path := writeTestConfig(t, cfgText)
-	cfg, err := Load(path)
-	if err != nil {
-		t.Fatalf("Load() error = %v", err)
-	}
-	if cfg.PCRF.TFTHandling != "standard" {
-		t.Fatalf("expected standard TFT handling, got %q", cfg.PCRF.TFTHandling)
-	}
-}
-
-func TestLoadInvalidPCRFTFTHandlingLogsWarningAndDefaults(t *testing.T) {
-	var buf bytes.Buffer
-	oldOutput := log.Writer()
-	oldFlags := log.Flags()
-	log.SetOutput(&buf)
-	log.SetFlags(0)
-	defer func() {
-		log.SetOutput(oldOutput)
-		log.SetFlags(oldFlags)
-	}()
-
-	cfgText := `
-hss:
-  OriginHost: hss01.example.org
-  OriginRealm: example.org
-database:
-  db_type: sqlite
-  database: ":memory:"
-pcrf:
-  tft_handling: broken
-`
-	path := writeTestConfig(t, cfgText)
-	cfg, err := Load(path)
-	if err != nil {
-		t.Fatalf("Load() error = %v", err)
-	}
-	if cfg.PCRF.TFTHandling != "standard" {
-		t.Fatalf("expected standard TFT handling, got %q", cfg.PCRF.TFTHandling)
-	}
-	if !strings.Contains(buf.String(), `Invalid pcrf.tft_handling value "broken"; defaulting to standard`) {
-		t.Fatalf("expected invalid config warning, got %q", buf.String())
 	}
 }
 
@@ -397,5 +317,21 @@ func TestLoadShMSISDNEncoding(t *testing.T) {
 func TestLoadShMSISDNEncodingRejectsUnknown(t *testing.T) {
 	if _, err := Load(writeTestConfig(t, s6cTestConfigBase+"sh:\n  msisdn_encoding: bcd\n")); err == nil {
 		t.Fatal("Load() accepted unknown sh.msisdn_encoding")
+	}
+}
+
+func TestEmergencyAPNs(t *testing.T) {
+	base := "hss:\n  OriginHost: hss01.example.org\n  OriginRealm: example.org\ndatabase:\n  db_type: sqlite\n  database: \":memory:\"\n"
+	cfg, err := Load(writeTestConfig(t, base+"pcrf:\n  emergency_apns: [\"sos\", \"e911.mnc001.mcc001.gprs\"]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for apn, want := range map[string]bool{"sos": true, "SOS": true, "sos.mnc001.mcc001.gprs": true, "e911": true, "ims": false, "so": false, "": false} {
+		if got := cfg.PCRF.IsEmergencyAPN(apn); got != want {
+			t.Errorf("IsEmergencyAPN(%q) = %v", apn, got)
+		}
+	}
+	if cfg, err = Load(writeTestConfig(t, base)); err != nil || cfg.PCRF.IsEmergencyAPN("sos") || cfg.PCRF.IsEmergencyAPN("") {
+		t.Errorf("no list: %v, %v", cfg, err)
 	}
 }

@@ -56,11 +56,12 @@ Form fields:
 | `SIM Vendor` | Vendor/manufacturer label for stock tracking. |
 | `Batch Name` | Batch or lot label for grouped SIM imports. |
 | `Algorithm Profile` | Optional custom Milenage profile. Leave blank to use standard Milenage constants. |
+| `5G Authentication Method` | `5G AKA` (default) or `EAP-AKA'`, for 5G access only. The AMF must support EAP-AKA'; the one of Open5GS 2.8.0 does not, and the UE is then refused. |
 | `eSIM` | Marks the SIM as eSIM-capable. Enables the `LPA` field. |
 | `LPA (eSIM activation code)` | eSIM activation/bootstrap code used for eSIM workflows. |
 | `Ki` | 128-bit authentication key, entered as 32 hex characters. Required on create. On edit, leaving it blank keeps the existing value. |
 | `OPc` | Operator variant key, entered as 32 hex characters. Required on create. On edit, leaving it blank keeps the existing value. |
-| `AMF` | Authentication Management Field. Usually `8000`. |
+| `AMF` | Authentication Management Field. Usually `8000`. For 4G and 5G its first bit (the separation bit) is always sent as 1, for Wi-Fi as 1 (EAP-AKA') or 0 (EAP-AKA), whatever is entered here. |
 | `KID` | Optional key identifier metadata. |
 | `PSK` | Optional pre-shared-key field for SIM-related workflows or vendor metadata. |
 | `DES` | Optional DES-related metadata field. |
@@ -475,7 +476,7 @@ Purpose: guided multi-step subscriber creation flow opened from the sidebar butt
 | `eSIM` | Marks the SIM as eSIM-capable. |
 | `Ki` | 32-hex-character authentication key. Required. |
 | `OPc` | 32-hex-character operator key. Required. |
-| `AMF` | Authentication Management Field. |
+| `AMF` | Authentication Management Field. Usually `8000`. |
 | `PIN1` | Optional SIM PIN1. |
 | `PIN2` | Optional SIM PIN2. |
 | `PUK1` | Optional PUK1. |

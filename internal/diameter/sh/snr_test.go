@@ -3,6 +3,7 @@ package sh
 import (
 	"context"
 	"encoding/xml"
+	"strings"
 	"testing"
 	"time"
 
@@ -272,7 +273,7 @@ func TestSNR_MessageChecks(t *testing.T) {
 // TS 29.328 §6.1.2.1 step 6 and §6.1.4.1: an update by PUR sends an Sh-Notif
 // with the new data to every other subscribed AS, with the identity it
 // subscribed with and its Private Identity if it gave one (D13); not to the
-// AS that made the update, and not after a subscription expired (§6.1.3.1
+// AS that made the update for the identity it updated, and not after a subscription expired (§6.1.3.1
 // step 4).
 func TestPUR_NotifiesSubscribers(t *testing.T) {
 	store := newRepoStore()
@@ -322,6 +323,32 @@ func TestPUR_NotifiesSubscribers(t *testing.T) {
 	// The expired subscription is gone, the others are kept.
 	if len(store.subs) != 3 {
 		t.Fatalf("subscriptions %+v, want 3", store.subs)
+	}
+}
+
+// §6.1.2.1 step 6: "for an alias of that IMS Public User Identity to any AS
+// that is subscribed to Notifications for ... that alias": the updating AS
+// gets the Sh-Notif for its subscription under an alias, not for the one under
+// the identity it updated, which it may write as an equal SIP URI. "Updated"
+// is "added, modified or removed" (§6.1.2.1), so also for a removal.
+func TestPUR_NotifiesUpdatingASForAlias(t *testing.T) {
+	for name, data := range map[string]string{"update": "<new/>", "removal": ""} {
+		t.Run(name, func(t *testing.T) {
+			h := newShTestHandlers(newRepoStore())
+			sent := capturePNR(h)
+			// as.test.net, in another case, is the AS of buildPUR.
+			for _, id := range []string{testIMPUIMSI, testTelPlus} {
+				requireResultCode(t, snr(t, h, withOriginHost(buildSNR(id, SubsReqTypeSubscribe, testSI), "AS.test.net")), diam.Success)
+			}
+			updated := strings.Replace(testIMPUIMSI, "@ims.", "@IMS.", 1)
+			if updated == testIMPUIMSI {
+				t.Fatal("test identity has no @ims. domain")
+			}
+			requireResultCode(t, pur(t, h, buildPUR(updated, shData(testSI, "4", data))), diam.Success)
+			if len(*sent) != 1 || (*sent)[0].publicIdentity != testTelPlus || (*sent)[0].destHost != "as.test.net" {
+				t.Fatalf("Sh-Notifs %+v, want one, for the alias %s", *sent, testTelPlus)
+			}
+		})
 	}
 }
 

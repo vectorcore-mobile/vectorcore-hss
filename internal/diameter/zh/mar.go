@@ -2,7 +2,6 @@ package zh
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"time"
 
@@ -126,33 +125,17 @@ func (h *Handlers) marResync(ctx context.Context, msg *diam.Message, mar *MAR, i
 		return nil, ans, nil
 	}
 
-	// TS 33.102 §6.3.5: AUTS is verified (step 4) and, if it verifies,
-	// SQN_HE is reset (step 5) to SQN_MS + 100, as for Cx and the S6a AIR.
-	// If it does not verify, "6. The HE/AuC sends an authentication data
-	// response with a new batch of authentication vectors" from the
-	// unchanged SQN (operator decisions 2026-12-14, fix G).
-	sqnMS, err := crypto.ResyncSQNFull(auc, profile, info)
-	if errors.Is(err, crypto.ErrResyncMACS) {
-		h.log.Warn("zh: MAR AUTS does not verify; SQN not reset", zap.String("imsi", imsi))
-		return auc, nil, nil
-	}
-	unable := func() *diam.Message {
-		return avputil.ConstructBaseFailureAnswer(msg, mar.SessionID, h.originHost, h.originRealm, diam.UnableToComply)
-	}
+	// TS 33.102 §6.3.5 steps 4 to 6: reset to SQN_MS if AUTS verifies, new
+	// vectors either way.
+	updated, reset, err := crypto.Resynchronise(ctx, h.store, auc, profile, info)
 	if err != nil {
 		h.log.Error("zh: MAR AUTS not processed", zap.String("imsi", imsi), zap.Error(err))
-		return nil, unable(), err
+		return nil, avputil.ConstructBaseFailureAnswer(msg, mar.SessionID, h.originHost, h.originRealm, diam.UnableToComply), err
 	}
-	newSQN := sqnMS + 100
-	if err := h.store.ResyncSQN(ctx, auc.AUCID, newSQN); err != nil {
-		h.log.Error("zh: MAR SQN reset failed", zap.String("imsi", imsi), zap.Error(err))
-		return nil, unable(), err
-	}
-	h.pub.PublishSQNUpdate(auc.AUCID, newSQN)
-	reloaded, err := h.store.GetAUCByIMSI(ctx, imsi)
-	if err != nil {
-		return nil, unable(), err
+	if !reset {
+		h.log.Warn("zh: MAR AUTS does not verify; SQN not reset", zap.String("imsi", imsi))
+		return updated, nil, nil
 	}
 	h.log.Info("zh: MAR SQN re-synchronised", zap.String("imsi", imsi))
-	return reloaded, nil, nil
+	return updated, nil, nil
 }

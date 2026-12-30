@@ -87,6 +87,11 @@ func (s *Server) updateIFCProfile(ctx context.Context, input *IFCProfileUpdateIn
 	if s.cx != nil && existing.XMLData != input.Body.XMLData {
 		s.cx.IFCProfileChanged(input.ID)
 	}
+	// It also names the Public Identities: tell the ASs subscribed with one
+	// that is gone (TS 29.328 §6.1.4.1).
+	if existing.XMLData != input.Body.XMLData {
+		s.notifyIFCProfileIdentities(ctx, &existing, input.Body)
+	}
 	return s.getIFCProfile(ctx, &IFCProfileIDInput{ID: input.ID})
 }
 

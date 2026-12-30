@@ -17,6 +17,9 @@ const (
 	ULAFlagSeparationIndication = uint32(1 << 0)
 	ULAFlagMMERegisteredForSMS  = uint32(1 << 1)
 
+	// PUAFlagFreezeMTMSI is PUA-Flags bit 0 (TS 29.272 table 7.3.48/1).
+	PUAFlagFreezeMTMSI = uint32(1 << 0)
+
 	ULRFlagS6aIndicator      = uint32(1 << 1)
 	ULRFlagSMSOnlyIndication = uint32(1 << 7)
 
@@ -92,6 +95,21 @@ type PUR struct {
 	OriginRealm      datatype.DiameterIdentity `avp:"Origin-Realm,omitempty"`
 	UserName         datatype.UTF8String       `avp:"User-Name"`
 	AuthSessionState int32                     `avp:"Auth-Session-State,omitempty"`
+	EPSLocation      EPSLocationInformation    `avp:"EPS-Location-Information,omitempty"`
+}
+
+// EPSLocationInformation is EPS-Location-Information (TS 29.272 §7.3.111),
+// without the SGSN-Location-Information.
+type EPSLocationInformation struct {
+	MME MMELocationInformation `avp:"MME-Location-Information,omitempty"`
+}
+
+// MMELocationInformation has what the HSS stores of MME-Location-Information
+// (TS 29.272 §7.3.115).
+type MMELocationInformation struct {
+	ECGI datatype.OctetString `avp:"E-UTRAN-Cell-Global-Identity,omitempty"`
+	TAI  datatype.OctetString `avp:"Tracking-Area-Identity,omitempty"`
+	Age  datatype.Unsigned32  `avp:"Age-Of-Location-Information,omitempty"`
 }
 
 type AMBR struct {

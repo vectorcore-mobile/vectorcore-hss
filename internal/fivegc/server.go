@@ -1,10 +1,12 @@
 package fivegc
 
 import (
+	"context"
 	"crypto/tls"
 	"fmt"
 	"net"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -13,56 +15,55 @@ import (
 	"golang.org/x/net/http2/h2c"
 
 	"github.com/svinson1121/vectorcore-hss/internal/config"
-	"github.com/svinson1121/vectorcore-hss/internal/pcf"
 	"github.com/svinson1121/vectorcore-hss/internal/peertracker"
 	"github.com/svinson1121/vectorcore-hss/internal/sbi"
-	"github.com/svinson1121/vectorcore-hss/internal/udm"
 )
 
-type Server struct {
-	bindAddress string
-	bindPort    int
-	tlsCertFile string
-	tlsKeyFile  string
-	scpAddress  string
-	log         *zap.Logger
-	udm         *udm.Server
-	pcf         *pcf.Server
-	pt          *peertracker.Tracker
-	fpt         *peertracker.Tracker
+// NF is a network function whose routes can be served by the shared listener.
+type NF interface {
+	MountRoutes(r *chi.Mux)
+	StartNRFRegistration()
+	Deregister(ctx context.Context)
+	UsePeerTrackers(pt, fpt *peertracker.Tracker)
 }
 
-func New(udmSrv *udm.Server, pcfSrv *pcf.Server, log *zap.Logger) *Server {
+// Listener is the address and TLS setup the NFs share.
+type Listener struct {
+	BindAddress string
+	BindPort    int
+	TLSCertFile string
+	TLSKeyFile  string
+	SCPAddress  string
+}
+
+// Server serves any combination of NFs on one SBI listener.
+type Server struct {
+	Listener
+	log *zap.Logger
+	nfs []NF
+	pt  *peertracker.Tracker
+	fpt *peertracker.Tracker
+}
+
+func New(l Listener, log *zap.Logger, nfs ...NF) *Server {
 	s := &Server{
-		log: log,
-		udm: udmSrv,
-		pcf: pcfSrv,
-		pt:  peertracker.New(),
-		fpt: peertracker.NewWithMaxAge(2 * time.Minute),
+		Listener: l,
+		log:      log,
+		nfs:      nfs,
+		pt:       peertracker.New(),
+		fpt:      peertracker.NewWithMaxAge(2 * time.Minute),
 	}
-	if udmSrv != nil {
-		udmCfg := udmSrv.Config()
-		s.bindAddress = udmCfg.BindAddress
-		s.bindPort = udmCfg.BindPort
-		s.tlsCertFile = udmCfg.TLSCertFile
-		s.tlsKeyFile = udmCfg.TLSKeyFile
-		s.scpAddress = udmCfg.SBIClient.SCPAddress
-		udmSrv.UsePeerTrackers(s.pt, s.fpt)
-	}
-	if pcfSrv != nil {
-		pcfCfg := pcfSrv.Config()
-		if s.bindAddress == "" {
-			s.bindAddress = pcfCfg.BindAddress
-			s.bindPort = pcfCfg.BindPort
-			s.tlsCertFile = pcfCfg.TLSCertFile
-			s.tlsKeyFile = pcfCfg.TLSKeyFile
-		}
-		if s.scpAddress == "" {
-			s.scpAddress = pcfCfg.SBIClient.SCPAddress
-		}
-		pcfSrv.UsePeerTrackers(s.pt, s.fpt)
+	for _, nf := range nfs {
+		nf.UsePeerTrackers(s.pt, s.fpt)
 	}
 	return s
+}
+
+// UseShared reports whether the enabled NFs are served by the shared listener.
+// The AUSF has no listener of its own. A UDM or a PCF without an AUSF is
+// shared only with the other one, and only when both use the same address.
+func UseShared(udmCfg config.UDMConfig, pcfCfg config.PCFConfig, ausfCfg config.AUSFConfig) bool {
+	return ausfCfg.Enabled || udmCfg.Enabled && pcfCfg.Enabled && Compatible(udmCfg, pcfCfg)
 }
 
 func Compatible(udmCfg config.UDMConfig, pcfCfg config.PCFConfig) bool {
@@ -72,27 +73,39 @@ func Compatible(udmCfg config.UDMConfig, pcfCfg config.PCFConfig) bool {
 		udmCfg.TLSKeyFile == pcfCfg.TLSKeyFile
 }
 
-func (s *Server) Start() error {
-	r := chi.NewRouter()
-	if s.udm != nil {
-		s.udm.MountRoutes(r)
-	}
-	if s.pcf != nil {
-		s.pcf.MountRoutes(r)
-	}
+// Peers returns the peers connected to the shared listener.
+func (s *Server) Peers() *peertracker.Tracker { return s.pt }
 
-	addr := net.JoinHostPort(s.bindAddress, fmt.Sprintf("%d", s.bindPort))
+// ForwardedPeers returns the peers behind an SCP.
+func (s *Server) ForwardedPeers() *peertracker.Tracker { return s.fpt }
+
+func (s *Server) router() *chi.Mux {
+	r := chi.NewRouter()
+	for _, nf := range s.nfs {
+		nf.MountRoutes(r)
+	}
+	// The UDM and the PCF mount their own /health.
+	if !r.Match(chi.NewRouteContext(), http.MethodGet, "/health") {
+		r.Get("/health", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"status":"ok"}`))
+		})
+	}
+	return r
+}
+
+func (s *Server) Start() error {
+	r := s.router()
+
+	addr := net.JoinHostPort(s.BindAddress, fmt.Sprintf("%d", s.BindPort))
 	s.log.Info("5gc: shared SBI listening", zap.String("addr", addr))
 
-	if s.udm != nil {
-		go s.udm.StartNRFRegistration()
-	}
-	if s.pcf != nil {
-		go s.pcf.StartNRFRegistration()
+	for _, nf := range s.nfs {
+		go nf.StartNRFRegistration()
 	}
 
-	if s.tlsCertFile != "" && s.tlsKeyFile != "" {
-		cert, err := tls.LoadX509KeyPair(s.tlsCertFile, s.tlsKeyFile)
+	if s.TLSCertFile != "" && s.TLSKeyFile != "" {
+		cert, err := tls.LoadX509KeyPair(s.TLSCertFile, s.TLSKeyFile)
 		if err != nil {
 			return fmt.Errorf("5gc: load TLS cert: %w", err)
 		}
@@ -123,7 +136,7 @@ func (s *Server) connState(transport string) func(net.Conn, http.ConnState) {
 		switch state {
 		case http.StateNew, http.StateActive, http.StateIdle:
 			s.pt.Add(peertracker.Peer{
-				Name:       sbi.PeerDisplayName(remote, s.scpAddress),
+				Name:       sbi.PeerDisplayName(remote, s.SCPAddress),
 				RemoteAddr: remote,
 				Transport:  transport,
 			})
@@ -131,4 +144,20 @@ func (s *Server) connState(transport string) func(net.Conn, http.ConnState) {
 			s.pt.Remove(remote)
 		}
 	}
+}
+
+// Deregister removes the NFs from the NRF, all at the same time. It takes no
+// longer than the timeout, so an NRF that is down does not hold up a shutdown.
+func Deregister(timeout time.Duration, nfs ...NF) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	var wg sync.WaitGroup
+	for _, nf := range nfs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			nf.Deregister(ctx)
+		}()
+	}
+	wg.Wait()
 }

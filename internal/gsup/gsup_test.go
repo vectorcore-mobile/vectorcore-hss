@@ -55,9 +55,9 @@ func (m *mockStore) GetAUCByID(_ context.Context, id int) (*models.AUC, error) {
 
 func (m *mockStore) AtomicGetAndIncrementSQN(_ context.Context, aucID int, delta int64) (*models.AUC, error) {
 	if m.auc != nil && m.auc.AUCID == aucID {
-		before := *m.auc
 		m.auc.SQN += delta
-		return &before, nil
+		updated := *m.auc // as the real store
+		return &updated, nil
 	}
 	return nil, repository.ErrNotFound
 }
@@ -244,9 +244,15 @@ func (m *mockStore) UpsertEIR(_ context.Context, _ *models.EIR) error           
 func (m *mockStore) DeleteEIRByID(_ context.Context, _ int) error                         { return nil }
 
 // UDM methods — not exercised by GSUP tests.
+func (m *mockStore) ModifyServingAMF(_ context.Context, _, _ string, _ *bool, _ *string) error {
+	return nil
+}
+
 func (m *mockStore) UpdateServingAMF(_ context.Context, _ string, _ *repository.ServingAMFUpdate) error {
 	return nil
 }
+func (m *mockStore) PutAuthEvent(context.Context, *models.AuthEvent) error    { return nil }
+func (m *mockStore) RemoveAuthEvent(context.Context, *models.AuthEvent) error { return nil }
 func (m *mockStore) UpsertServingPDUSession(_ context.Context, _ *models.ServingPDUSession) error {
 	return nil
 }
@@ -740,6 +746,12 @@ func TestGSUP_PurgeMS(t *testing.T) {
 				}
 			}
 
+			// Freeze P-TMSI, an empty field (07 00), only when purged.
+			fz := resp.Get(IEFreezePTMSI)
+			if (fz != nil) != tc.purged || (fz != nil && len(fz.Data) != 0) {
+				t.Fatalf("Freeze P-TMSI = %+v, purged %v", fz, tc.purged)
+			}
+
 			// Published before the answer.
 			want := 0
 			if tc.purged {
@@ -1046,8 +1058,24 @@ func TestGSUP_SendAuthInfo_Resync(t *testing.T) {
 	if n := len(airTuples(t, conn, air)); n != 2 {
 		t.Fatalf("got %d tuples, want 2", n)
 	}
-	if want := int64(sqnMS) + 100 + 2*32; store.auc.SQN != want {
+	if want := int64(sqnMS) + 2*32; store.auc.SQN != want {
 		t.Errorf("SQN after resync: got %d, want %d", store.auc.SQN, want)
+	}
+
+	// TS 33.102 §6.3.5 step 6: AUTS that does not verify still gets vectors,
+	// from the SQN as it was.
+	before := store.auc.SQN
+	auts[13] ^= 0xff
+	bad := NewMsg(MsgSendAuthInfoReq).
+		Add(IEIMSITag, encodeIMSI(testIMSI)).
+		Add(IERANDTag, rand).
+		Add(IEAUTSTag, auts).
+		AddByte(IENumberOfRequestedVec, 2)
+	if n := len(airTuples(t, conn, bad)); n != 2 {
+		t.Fatalf("AUTS that does not verify: got %d tuples, want 2", n)
+	}
+	if want := before + 2*32; store.auc.SQN != want {
+		t.Errorf("SQN after AUTS that does not verify: got %d, want %d", store.auc.SQN, want)
 	}
 }
 

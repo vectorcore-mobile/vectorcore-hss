@@ -69,3 +69,27 @@ func loadGxTestDicts(t *testing.T) {
 		}
 	})
 }
+
+type gxAddPublisher struct {
+	geored.NoopTypedPublisher
+	added []geored.PayloadGxSessionAdd
+}
+
+func (p *gxAddPublisher) PublishGxSessionAdd(a geored.PayloadGxSessionAdd) {
+	p.added = append(p.added, a)
+}
+
+// The GeoRed event of a CCR-I has what the other nodes need to bind an Rx
+// session and to reach the PCEF (TS 29.213 §5.2).
+func TestCCRInitialPublishesBindingData(t *testing.T) {
+	pub := &gxAddPublisher{}
+	_, store := runCCRPub(t, CCRequestTypeInitial, pub)
+	if len(pub.added) != 1 || len(store.upserts) != 1 {
+		t.Fatalf("published %d, stored %d", len(pub.added), len(store.upserts))
+	}
+	p, r := pub.added[0], store.upserts[0]
+	if p.PGWPeer == nil || *p.PGWPeer != "smf" || p.PGWRealm == nil || *p.PGWRealm != "epc" ||
+		p.Timestamp == nil || !p.Timestamp.Equal(*r.ServingPGWTimestamp) {
+		t.Fatalf("published %+v", p)
+	}
+}

@@ -40,13 +40,21 @@ func (h *Handlers) CCR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	// Framed-IPv6-Prefix (RFC 3162) gives the PDN's IPv6 /64, the Rx binding
 	// key for IPv6 (TS 29.213 §4).
 	ueIPv6Prefix, _ := avputil.IPv6BindingKey(avputil.FramedIPv6PrefixRaw(msg))
-	if ueIP == "" || ueIPv6Prefix == "" {
+	var storedAccess models.AccessInfo
+	var emergencyAPN string // of a stored session without a subscriber
+	if ueIP == "" || ueIPv6Prefix == "" || reqType == CCRequestTypeUpdate {
 		if stored, err := h.store.GetServingAPNBySession(ctx, sessionID); err == nil {
 			if ueIP == "" && stored.UEIP != nil {
 				ueIP = *stored.UEIP
 			}
 			if ueIPv6Prefix == "" && stored.UEIPv6Prefix != nil {
 				ueIPv6Prefix = *stored.UEIPv6Prefix
+			}
+			if reqType == CCRequestTypeUpdate {
+				storedAccess = stored.AccessInfo
+				if stored.SubscriberID == 0 {
+					emergencyAPN = stored.APNName
+				}
 			}
 		}
 	}
@@ -91,18 +99,52 @@ func (h *Handlers) CCR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		}
 	}
 
+	// The UE asks for resources of its own. TS 29.212 §4.5.1: "If the PCRF
+	// does not accept one or more of the traffic mapping filters provided by
+	// the PCEF in a CC Request (e.g. because the PCRF does not allow the UE to
+	// request enhanced QoS for services not known to the PCRF), the PCRF shall
+	// reject the request using a CC Answer with the Gx experimental result
+	// code DIAMETER_ERROR_TRAFFIC_MAPPING_INFO_REJECTED (5144)." This PCRF
+	// makes no rules for UE requests, so the UE has no filters it could
+	// change or delete either. In an emergency session the request "shall be
+	// rejected" with this code in any case (§4.5.15.2.1).
+	if reqType == CCRequestTypeUpdate && hasEventTrigger(msg, eventTriggerResourceModificationRequest) {
+		h.log.Info("gx: UE-initiated resource request rejected", zap.String("session", sessionID))
+		ans.NewAVP(avp.ExperimentalResult, avp.Mbit, 0, &diam.GroupedAVP{AVP: []*diam.AVP{
+			diam.NewAVP(avp.VendorID, avp.Mbit, 0, datatype.Unsigned32(Vendor3GPP)),
+			diam.NewAVP(avp.ExperimentalResultCode, avp.Mbit, 0, datatype.Unsigned32(diameterErrorTrafficMappingInfoRejected)),
+		}})
+		return ans, nil
+	}
+
+	access := accessReport(msg, storedAccess)
+	if reqType == CCRequestTypeInitial {
+		for _, a := range EventTriggers() {
+			ans.AddAVP(a)
+		}
+	}
+
+	if mode := bearerControlMode(msg); mode != nil {
+		ans.AddAVP(mode)
+	}
+
 	// CCR-I or CCR-U: look up subscriber and APN, install policy.
 	imsi := extractIMSI(ccr.SubscriptionIDs)
 	apnName := stripAPNFQDN(string(ccr.CalledStationID))
+	if apnName == "" {
+		apnName = emergencyAPN
+	}
 
 	h.log.Debug("gx: CCR identity", zap.String("imsi", imsi), zap.String("apn", apnName))
 
 	// Subscriber lookup (best-effort — policy still applied if not found).
 	var sub *models.Subscriber
+	noSubscriber := imsi == ""
 	if imsi != "" {
 		var err error
 		sub, err = h.store.GetSubscriberByIMSI(ctx, imsi)
 		if err == repository.ErrNotFound {
+			noSubscriber = true
 			h.log.Warn("gx: CCR unknown IMSI", zap.String("imsi", imsi))
 		} else if err != nil {
 			h.log.Error("gx: CCR subscriber lookup failed", zap.Error(err))
@@ -117,7 +159,11 @@ func (h *Handlers) CCR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		nowStr := now.Format(time.RFC3339)
 		pgwHost := string(ccr.OriginHost)
 		pgwRealm := string(ccr.OriginRealm)
-		ratStr := ratTypeName(int(ccr.RATType))
+		rat := 0
+		if access.Info.RATType != nil {
+			rat = *access.Info.RATType
+		}
+		ratStr := ratTypeName(rat)
 		rec := &models.EmergencySubscriber{
 			IMSI:                &imsi,
 			ServingPGW:          &pgwHost,
@@ -169,6 +215,17 @@ func (h *Handlers) CCR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		h.log.Error("gx: CCR failed to resolve charging rules", zap.Error(err))
 	}
 
+	// TS 29.212 §4.5.15.2.2.1, a session of an emergency APN: the PCRF "shall
+	// provision PCC Rules restricting the access to Emergency Services ... as
+	// required by local operator policies", here the APN's charging rules.
+	// The default bearer's QoS and ARP are the APN's too, not a subscriber's.
+	if reqType == CCRequestTypeInitial && h.pcrf.IsEmergencyAPN(apnName) {
+		h.log.Info("gx: emergency session", zap.String("session", sessionID), zap.String("apn", apnName))
+		if len(rules) == 0 {
+			h.log.Warn("gx: the emergency APN has no charging rules: access is not restricted to emergency services", zap.String("apn", apnName))
+		}
+	}
+
 	// Supported-Features (TS 29.212 §5.4.1): negotiated on the initial
 	// CCR/CCA only; "Once the PCRF and PCEF have negotiated the set of
 	// supported features during session establishment, the set of common
@@ -203,7 +260,7 @@ func (h *Handlers) CCR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		if rule.TFTGroupID != nil {
 			tfts, _ = h.store.GetTFTsByGroupID(ctx, *rule.TFTGroupID)
 		}
-		ruleAVP := buildChargingRuleDefinition(rule, tfts, ueIP, h.tftHandling, h.log)
+		ruleAVP := buildChargingRuleDefinition(rule, tfts, ueIP, h.log)
 		ans.NewAVP(avpChargingRuleInstall, avp.Mbit|avp.Vbit, Vendor3GPP, &diam.GroupedAVP{
 			AVP: []*diam.AVP{ruleAVP},
 		})
@@ -211,7 +268,16 @@ func (h *Handlers) CCR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 
 	// Track session in serving_apn on CCR-I and CCR-U.
 	// Store even when apnRecord is nil (APN not configured in DB) — subscriber presence is enough.
-	if sub != nil && (reqType == CCRequestTypeInitial || reqType == CCRequestTypeUpdate) {
+	// TS 29.212 §4.5.15.1: "For emergency APNs, the IMSI may not be present. The
+	// PCEF, BBERF and PCRF shall support request for PCC/QoS Rules that do not
+	// include an IMSI": such a session is stored without a subscriber, so that
+	// Rx can bind the emergency call to it.
+	noSubscriber = noSubscriber && (emergencyAPN != "" || h.pcrf.IsEmergencyAPN(apnName))
+	if (sub != nil || noSubscriber) && (reqType == CCRequestTypeInitial || reqType == CCRequestTypeUpdate) {
+		subscriberID, msisdn := 0, (*string)(nil)
+		if sub != nil {
+			subscriberID, msisdn = sub.SubscriberID, sub.MSISDN
+		}
 		now := time.Now().UTC()
 		pgw := conn.RemoteAddr().String()
 		pgwHost := string(ccr.OriginHost)
@@ -231,7 +297,7 @@ func (h *Handlers) CCR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 			ipVersion = apnRecord.IPVersion
 		}
 		record := &models.ServingAPN{
-			SubscriberID:        sub.SubscriberID,
+			SubscriberID:        subscriberID,
 			APNID:               apnID,
 			APNName:             apnName,
 			PCRFSessionID:       &sessionID,
@@ -244,23 +310,36 @@ func (h *Handlers) CCR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 			ServingPGWPeer:      &pgwHost,
 			LastModified:        now.Format(time.RFC3339),
 			PCEFRestoration:     pcefRestoration,
+			AccessInfo:          access.Info,
 		}
 		if err := h.store.UpsertServingAPN(ctx, record); err != nil {
 			h.log.Error("gx: CCR failed to upsert serving_apn", zap.Error(err))
-		} else if reqType == CCRequestTypeInitial {
+		} else if reqType == CCRequestTypeInitial || access.AccessChanged || access.ChargingIDChanged {
 			apnIDPtr := &apnID
 			apnNamePtr := &apnName
 			h.pub.PublishGxSessionAdd(geored.PayloadGxSessionAdd{
 				PCRFSessionID:   sessionID,
 				IMSI:            imsi,
-				MSISDN:          sub.MSISDN,
+				MSISDN:          msisdn,
+				NoSubscriber:    noSubscriber,
 				APNID:           apnIDPtr,
 				APNName:         apnNamePtr,
 				PGWIP:           record.ServingPGW,
 				UEIP:            ueIPPtr,
 				PCEFRestoration: pcefRestoration,
+				PGWPeer:         record.ServingPGWPeer,
+				PGWRealm:        record.ServingPGWRealm,
+				UEIPv6Prefix:    ueIPv6PrefixPtr,
+				IPVersion:       ipVersion,
+				Timestamp:       &now,
+				AccessInfo:      access.Info,
 			})
 		}
+	}
+
+	if reqType == CCRequestTypeUpdate && h.onAccessReport != nil &&
+		(access.AccessChanged || access.ChargingIDChanged || len(access.ChargingIDs) > 0) {
+		h.onAccessReport(sessionID, access)
 	}
 
 	// Result-Code goes last, matching PyHSS behaviour.
@@ -296,39 +375,50 @@ func (h *Handlers) resolveChargingRules(ctx context.Context, apnRecord *models.A
 	return h.store.GetChargingRulesByIDs(ctx, ids)
 }
 
-// buildDefaultBearerQoS builds the Default-EPS-Bearer-QoS AVP from APN fields.
-func buildDefaultBearerQoS(a *models.APN) *diam.GroupedAVP {
-	cap_ := uint32(1) // PRE-EMPTION_CAPABILITY_DISABLED
-	vuln := uint32(0) // PRE-EMPTION_VULNERABILITY_ENABLED
+// ARP holds the values of an Allocation-Retention-Priority AVP (TS 29.212
+// §5.3.32).
+type ARP struct {
+	Priority      uint32
+	Capability    uint32 // Pre-emption-Capability: 0 enabled, 1 disabled
+	Vulnerability uint32 // Pre-emption-Vulnerability: 0 enabled, 1 disabled
+}
+
+// APNARP returns the ARP of an APN record.
+func APNARP(a *models.APN) ARP {
+	arp := ARP{Priority: 4, Capability: 1, Vulnerability: 0}
+	if a.ARPPriority != 0 {
+		arp.Priority = uint32(a.ARPPriority)
+	}
 	if a.ARPPreemptionCapability != nil && *a.ARPPreemptionCapability {
-		cap_ = 0
+		arp.Capability = 0
 	}
 	if a.ARPPreemptionVulnerability != nil && !*a.ARPPreemptionVulnerability {
-		vuln = 1
+		arp.Vulnerability = 1
 	}
+	return arp
+}
 
+// buildDefaultBearerQoS builds the Default-EPS-Bearer-QoS AVP from APN fields.
+func buildDefaultBearerQoS(a *models.APN) *diam.GroupedAVP {
+	arp := APNARP(a)
 	qci := uint32(9)
 	if a.QCI != 0 {
 		qci = uint32(a.QCI)
-	}
-	prio := uint32(4)
-	if a.ARPPriority != 0 {
-		prio = uint32(a.ARPPriority)
 	}
 
 	return &diam.GroupedAVP{AVP: []*diam.AVP{
 		diam.NewAVP(avpQoSClassIdentifier, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Enumerated(qci)),
 		diam.NewAVP(avpAllocationRetentionPri, avp.Vbit, Vendor3GPP, &diam.GroupedAVP{AVP: []*diam.AVP{
-			diam.NewAVP(avpPriorityLevel, avp.Vbit, Vendor3GPP, datatype.Unsigned32(prio)),
-			diam.NewAVP(avpPreemptionCapability, avp.Vbit, Vendor3GPP, datatype.Enumerated(cap_)),
-			diam.NewAVP(avpPreemptionVulnerability, avp.Vbit, Vendor3GPP, datatype.Enumerated(vuln)),
+			diam.NewAVP(avpPriorityLevel, avp.Vbit, Vendor3GPP, datatype.Unsigned32(arp.Priority)),
+			diam.NewAVP(avpPreemptionCapability, avp.Vbit, Vendor3GPP, datatype.Enumerated(arp.Capability)),
+			diam.NewAVP(avpPreemptionVulnerability, avp.Vbit, Vendor3GPP, datatype.Enumerated(arp.Vulnerability)),
 		}}),
 	}}
 }
 
 // buildChargingRuleDefinition builds a full Charging-Rule-Definition AVP from a
 // ChargingRule model including QoS parameters, MBR/GBR, precedence, and TFT flow filters.
-func buildChargingRuleDefinition(rule models.ChargingRule, tfts []models.TFT, ueIP string, tftHandling string, log *zap.Logger) *diam.AVP {
+func buildChargingRuleDefinition(rule models.ChargingRule, tfts []models.TFT, ueIP string, log *zap.Logger) *diam.AVP {
 	if log == nil {
 		log = zap.NewNop()
 	}
@@ -377,13 +467,11 @@ func buildChargingRuleDefinition(rule models.ChargingRule, tfts []models.TFT, ue
 	for _, tft := range tfts {
 		tftStr := strings.ReplaceAll(tft.TFTString, "{{UE_IP}}", ueIP)
 		tftStr = strings.ReplaceAll(tftStr, "{UE_IP}", ueIP)
-		effectiveTFT, rewritten := ApplyTFTHandling(tftStr, tftHandling)
-		if rewritten {
-			log.Debug("TFT rewrite applied: mode=flip-permit-in original=\"" + tftStr + "\" effective=\"" + effectiveTFT + "\"")
-		} else if shouldRewritePermitInTFT(tftStr, tftHandling) {
-			log.Warn("Unable to rewrite malformed permit-in TFT; passing unchanged: \"" + tftStr + "\"")
+		if out, ok := PermitOut(tftStr); ok {
+			tftStr = out
+		} else {
+			log.Warn("gx: TFT is not a permit filter; sent unchanged", zap.String("rule", rule.RuleName), zap.String("tft", tftStr))
 		}
-		tftStr = effectiveTFT
 		defAVPs = append(defAVPs, diam.NewAVP(avpFlowInformation, avp.Vbit, Vendor3GPP, &diam.GroupedAVP{AVP: []*diam.AVP{
 			diam.NewAVP(avpFlowDirection, avp.Vbit, Vendor3GPP, datatype.Enumerated(tft.Direction)),
 			diam.NewAVP(avpFlowDescription, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.IPFilterRule(tftStr)),
@@ -409,17 +497,23 @@ func buildChargingRuleDefinition(rule models.ChargingRule, tfts []models.TFT, ue
 	return diam.NewAVP(avpChargingRuleDefinition, avp.Mbit|avp.Vbit, Vendor3GPP, &diam.GroupedAVP{AVP: defAVPs})
 }
 
-func ApplyTFTHandling(tft string, mode string) (string, bool) {
-	if !shouldRewritePermitInTFT(tft, mode) {
-		return tft, false
+// PermitOut returns a filter as the Gx Flow-Description has it: "Direction
+// shall be keyword "out"", "the IPFilterRule "source" parameters correspond to
+// the "remote" parameters in the packet filter and the IPFilterRule
+// "destination" parameters correspond to the "local" (UE end) parameters"
+// (TS 29.212 §5.4.2). The direction the filter applies in is Flow-Direction's
+// (§5.3.65). "permit in ... from UE to remote", as on Rx, has its ends
+// swapped. ok is false, and the filter unchanged, when it cannot be read.
+func PermitOut(filter string) (out string, ok bool) {
+	tokens := strings.Fields(filter)
+	if len(tokens) < 2 || !strings.EqualFold(tokens[0], "permit") {
+		return filter, false
 	}
-
-	tokens := strings.Fields(tft)
-	if len(tokens) < 7 ||
-		!strings.EqualFold(tokens[0], "permit") ||
-		!strings.EqualFold(tokens[1], "in") ||
-		!strings.EqualFold(tokens[3], "from") {
-		return tft, false
+	if strings.EqualFold(tokens[1], "out") {
+		return filter, true
+	}
+	if len(tokens) < 7 || !strings.EqualFold(tokens[1], "in") || !strings.EqualFold(tokens[3], "from") {
+		return filter, false
 	}
 
 	toIdx := -1
@@ -430,7 +524,7 @@ func ApplyTFTHandling(tft string, mode string) (string, bool) {
 		}
 	}
 	if toIdx == -1 || toIdx == 4 || toIdx == len(tokens)-1 {
-		return tft, false
+		return filter, false
 	}
 
 	optionIdx := len(tokens)
@@ -441,7 +535,7 @@ func ApplyTFTHandling(tft string, mode string) (string, bool) {
 		}
 	}
 	if optionIdx == toIdx+1 {
-		return tft, false
+		return filter, false
 	}
 
 	src := tokens[4:toIdx]
@@ -455,16 +549,6 @@ func ApplyTFTHandling(tft string, mode string) (string, bool) {
 	rewritten = append(rewritten, src...)
 	rewritten = append(rewritten, tokens[optionIdx:]...)
 	return strings.Join(rewritten, " "), true
-}
-
-func shouldRewritePermitInTFT(tft string, mode string) bool {
-	if mode != "flip-permit-in" {
-		return false
-	}
-	tokens := strings.Fields(tft)
-	return len(tokens) >= 2 &&
-		strings.EqualFold(tokens[0], "permit") &&
-		strings.EqualFold(tokens[1], "in")
 }
 
 func isIPFilterRuleOption(token string) bool {

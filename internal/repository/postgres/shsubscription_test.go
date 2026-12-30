@@ -205,3 +205,21 @@ func checkShSubscriptionsBatch(t *testing.T, s *Store) {
 		t.Fatalf("after unsubscribe %+v", all)
 	}
 }
+
+// Every subscription to one subscriber's data, whatever its
+// Service-Indication, and none of another subscriber's.
+func TestListShSubscriptionsOfSubscriber(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	if err := s.UpsertShSubscriptions(ctx, []*models.ShSubscription{
+		shSub(1, "A", "as1.test.net", "tel:+15550100"),
+		shSub(1, "B", "as2.test.net", "tel:+15550100"),
+		shSub(2, "A", "as1.test.net", "tel:+15550101"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ListShSubscriptionsOfSubscriber(ctx, 1)
+	if err != nil || len(got) != 2 || got[0].ServiceIndication != "A" || got[1].ServiceIndication != "B" {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+}

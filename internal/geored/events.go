@@ -9,6 +9,8 @@ package geored
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/svinson1121/vectorcore-hss/internal/models"
 )
 
 // EventType identifies the kind of state change being replicated.
@@ -82,6 +84,9 @@ type PayloadServingMME struct {
 	CellID            *string    `json:"cell_id,omitempty"`
 	ECI               *string    `json:"eci,omitempty"`
 	LocationTimestamp *time.Time `json:"location_timestamp,omitempty"`
+	// LocationCleared: this node has no last seen location, the peer deletes
+	// its own. Older nodes ignore it.
+	LocationCleared bool `json:"location_cleared,omitempty"`
 	// MMEPCSCFRestoration, see models.Subscriber.
 	MMEPCSCFRestoration *bool `json:"mme_pcscf_restoration,omitempty"`
 	// The MME's registration for SMS (TS 29.272 §5.2.1.1.3: the HSS "shall
@@ -152,6 +157,17 @@ type PayloadGxSessionAdd struct {
 	Timestamp     *time.Time `json:"timestamp,omitempty"`
 	// PCEFRestoration, see models.ServingAPN.
 	PCEFRestoration *bool `json:"pcef_restoration,omitempty"`
+	// The PCEF peer and its realm (the Gx RAR goes there) and the IPv6
+	// prefix: without them a node cannot bind an Rx session to this Gx
+	// session (TS 29.213 §5.2). Timestamp is the time of the last CCR.
+	PGWPeer      *string `json:"pgw_peer,omitempty"`
+	PGWRealm     *string `json:"pgw_realm,omitempty"`
+	UEIPv6Prefix *string `json:"ue_ipv6_prefix,omitempty"`
+	IPVersion    int     `json:"ip_version,omitempty"`
+	// NoSubscriber: an emergency session of a UE that is not a subscriber
+	// (models.EmergencyGxSession). Older nodes find no subscriber and skip it.
+	NoSubscriber bool `json:"no_subscriber,omitempty"`
+	models.AccessInfo
 }
 
 // PayloadServingAAA sets the 3GPP AAA Server serving the subscriber; nil
@@ -227,6 +243,10 @@ type PayloadShSubscriptionsOfAS struct {
 // models here (would create a cycle since models has no knowledge of geored).
 type PayloadOAMPut struct {
 	Record json.RawMessage `json:"record"`
+	// PreviousKey is set when the change gave the record another key: the
+	// IMSI of a subscriber or the MSISDN of an IMS subscriber before it. The
+	// peer finds its record by it. Older nodes ignore it.
+	PreviousKey string `json:"previous_key,omitempty"`
 }
 
 type PayloadOAMDel struct {

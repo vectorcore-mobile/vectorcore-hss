@@ -43,7 +43,7 @@ type amPolicyData struct {
 func (s *Server) handleUDRAMPolicyData(w http.ResponseWriter, r *http.Request) {
 	imsi, err := resolveUEID(r)
 	if err != nil {
-		jsonError(w, http.StatusBadRequest, "invalid_ueid")
+		identityError(w, "{ueId}", err)
 		return
 	}
 
@@ -52,12 +52,12 @@ func (s *Server) handleUDRAMPolicyData(w http.ResponseWriter, r *http.Request) {
 
 	sub, err := s.store.GetSubscriberByIMSI(ctx, imsi)
 	if err == repository.ErrNotFound {
-		jsonError(w, http.StatusNotFound, "user_not_found")
+		userNotFound(w)
 		return
 	}
 	if err != nil {
 		s.log.Error("udr: am-policy db error", zap.String("imsi", imsi), zap.Error(err))
-		jsonError(w, http.StatusInternalServerError, "db_error")
+		systemFailure(w)
 		return
 	}
 
@@ -104,7 +104,7 @@ type arp struct {
 func (s *Server) handleUDRSMPolicyData(w http.ResponseWriter, r *http.Request) {
 	imsi, err := resolveUEID(r)
 	if err != nil {
-		jsonError(w, http.StatusBadRequest, "invalid_ueid")
+		identityError(w, "{ueId}", err)
 		return
 	}
 
@@ -113,12 +113,12 @@ func (s *Server) handleUDRSMPolicyData(w http.ResponseWriter, r *http.Request) {
 
 	sub, err := s.store.GetSubscriberByIMSI(ctx, imsi)
 	if err == repository.ErrNotFound {
-		jsonError(w, http.StatusNotFound, "user_not_found")
+		userNotFound(w)
 		return
 	}
 	if err != nil {
 		s.log.Error("udr: sm-policy db error", zap.String("imsi", imsi), zap.Error(err))
-		jsonError(w, http.StatusInternalServerError, "db_error")
+		systemFailure(w)
 		return
 	}
 
@@ -202,7 +202,7 @@ type uePolicySet struct {
 func (s *Server) handleUDRUEPolicySet(w http.ResponseWriter, r *http.Request) {
 	imsi, err := resolveUEID(r)
 	if err != nil {
-		jsonError(w, http.StatusBadRequest, "invalid_ueid")
+		identityError(w, "{ueId}", err)
 		return
 	}
 
@@ -211,11 +211,11 @@ func (s *Server) handleUDRUEPolicySet(w http.ResponseWriter, r *http.Request) {
 
 	// Verify subscriber exists.
 	if _, err := s.store.GetSubscriberByIMSI(ctx, imsi); err == repository.ErrNotFound {
-		jsonError(w, http.StatusNotFound, "user_not_found")
+		userNotFound(w)
 		return
 	} else if err != nil {
 		s.log.Error("udr: ue-policy-set db error", zap.String("imsi", imsi), zap.Error(err))
-		jsonError(w, http.StatusInternalServerError, "db_error")
+		systemFailure(w)
 		return
 	}
 
@@ -235,7 +235,7 @@ type smsManagementData struct {
 func (s *Server) handleUDRSMSManagement(w http.ResponseWriter, r *http.Request) {
 	imsi, err := resolveUEID(r)
 	if err != nil {
-		jsonError(w, http.StatusBadRequest, "invalid_ueid")
+		identityError(w, "{ueId}", err)
 		return
 	}
 
@@ -243,11 +243,11 @@ func (s *Server) handleUDRSMSManagement(w http.ResponseWriter, r *http.Request) 
 	defer cancel()
 
 	if _, err := s.store.GetSubscriberByIMSI(ctx, imsi); err == repository.ErrNotFound {
-		jsonError(w, http.StatusNotFound, "user_not_found")
+		userNotFound(w)
 		return
 	} else if err != nil {
 		s.log.Error("udr: sms-management db error", zap.String("imsi", imsi), zap.Error(err))
-		jsonError(w, http.StatusInternalServerError, "db_error")
+		systemFailure(w)
 		return
 	}
 
