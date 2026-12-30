@@ -95,6 +95,24 @@ func (h *Handlers) CCR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		}
 	}
 
+	// The UE asks for resources of its own. TS 29.212 §4.5.1: "If the PCRF
+	// does not accept one or more of the traffic mapping filters provided by
+	// the PCEF in a CC Request (e.g. because the PCRF does not allow the UE to
+	// request enhanced QoS for services not known to the PCRF), the PCRF shall
+	// reject the request using a CC Answer with the Gx experimental result
+	// code DIAMETER_ERROR_TRAFFIC_MAPPING_INFO_REJECTED (5144)." This PCRF
+	// makes no rules for UE requests, so the UE has no filters it could
+	// change or delete either. In an emergency session the request "shall be
+	// rejected" with this code in any case (§4.5.15.2.1).
+	if reqType == CCRequestTypeUpdate && hasEventTrigger(msg, eventTriggerResourceModificationRequest) {
+		h.log.Info("gx: UE-initiated resource request rejected", zap.String("session", sessionID))
+		ans.NewAVP(avp.ExperimentalResult, avp.Mbit, 0, &diam.GroupedAVP{AVP: []*diam.AVP{
+			diam.NewAVP(avp.VendorID, avp.Mbit, 0, datatype.Unsigned32(Vendor3GPP)),
+			diam.NewAVP(avp.ExperimentalResultCode, avp.Mbit, 0, datatype.Unsigned32(diameterErrorTrafficMappingInfoRejected)),
+		}})
+		return ans, nil
+	}
+
 	access := accessReport(msg, storedAccess)
 	if reqType == CCRequestTypeInitial {
 		for _, a := range EventTriggers() {

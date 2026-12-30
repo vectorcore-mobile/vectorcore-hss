@@ -139,3 +139,29 @@ func TestAccessInformationOfCCRs(t *testing.T) {
 		t.Errorf("new session: %+v", last())
 	}
 }
+
+// TS 29.212 §4.5.1: a resource request of the UE is refused with 5144; there
+// is no rule for its filters.
+func TestUEInitiatedResourceRequestRejected(t *testing.T) {
+	ans, store := runCCR(t, CCRequestTypeUpdate, accessEnum(avpEventTrigger, eventTriggerResourceModificationRequest))
+	if a, _ := ans.FindAVP(avp.ResultCode, 0); a != nil {
+		t.Errorf("Result-Code %v next to the Experimental-Result", a)
+	}
+	a, err := ans.FindAVP(avp.ExperimentalResultCode, 0)
+	if err != nil || a.Data.(datatype.Unsigned32) != 5144 {
+		t.Fatalf("Experimental-Result-Code %v, %v, want 5144", a, err)
+	}
+	for _, code := range []uint32{avpCCRequestType, avpCCRequestNumber} {
+		if a, _ := ans.FindAVP(code, 0); a == nil {
+			t.Errorf("CCA without AVP %d", code)
+		}
+	}
+	if len(store.upserts) != 0 {
+		t.Error("the refused CCR-U changed the session")
+	}
+	// Any other event is answered as before.
+	ans, _ = runCCR(t, CCRequestTypeUpdate, accessEnum(avpEventTrigger, eventTriggerRATChange))
+	if a, _ := ans.FindAVP(avp.ResultCode, 0); a == nil || a.Data.(datatype.Unsigned32) != diam.Success {
+		t.Errorf("RAT_CHANGE: Result-Code %v", a)
+	}
+}

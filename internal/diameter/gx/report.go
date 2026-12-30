@@ -23,9 +23,23 @@ const (
 	eventTriggerRATChange                    = 2
 	eventTriggerIPCANChange                  = 7
 	eventTriggerChargingCorrelationExchange  = 28
+	eventTriggerResourceModificationRequest  = 23
+
+	// DIAMETER_ERROR_TRAFFIC_MAPPING_INFO_REJECTED (§5.5.3).
+	diameterErrorTrafficMappingInfoRejected = 5144
 	// Resource-Allocation-Notification ENABLE_NOTIFICATION (§5.3.50).
 	ResourceAllocationNotificationEnable = 0
 )
+
+// hasEventTrigger reports whether the PCEF gave trigger in a CCR.
+func hasEventTrigger(msg *diam.Message, trigger int) bool {
+	for _, a := range msg.AVP {
+		if v, ok := a.Data.(datatype.Enumerated); ok && a.Code == avpEventTrigger && a.VendorID == Vendor3GPP && int(v) == trigger {
+			return true
+		}
+	}
+	return false
+}
 
 // RuleReport is one Charging-Rule-Report (§5.3.18). Status and FailureCode
 // are -1 when absent.
