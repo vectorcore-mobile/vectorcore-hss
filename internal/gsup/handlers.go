@@ -83,23 +83,20 @@ func (s *Server) handleAIR(p *peer, msg *Msg) {
 			return
 		}
 		resync := append(append([]byte{}, randIE.Data...), autsIE.Data...)
-		newSQN, err := crypto.ResyncSQNFull(auc, profile, resync)
+		// TS 33.102 §6.3.5 steps 4 to 6: reset to SQN_MS if AUTS verifies, new
+		// vectors either way.
+		var reset bool
+		auc, reset, err = crypto.Resynchronise(ctx, s.store, auc, profile, resync)
 		if err != nil {
 			s.log.Error("gsup: AIR resync failed", zap.String("imsi", imsi), zap.Error(err))
 			sendError(p, MsgSendAuthInfoErr, imsi, CauseNetworkFailure)
 			return
 		}
-		if err := s.store.ResyncSQN(ctx, auc.AUCID, newSQN+100); err != nil {
-			s.log.Error("gsup: AIR resync update failed", zap.String("imsi", imsi), zap.Error(err))
-			sendError(p, MsgSendAuthInfoErr, imsi, CauseNetworkFailure)
-			return
+		if reset {
+			s.log.Info("gsup: AIR SQN re-synchronised", zap.String("imsi", imsi))
+		} else {
+			s.log.Warn("gsup: AIR AUTS does not verify; SQN not reset", zap.String("imsi", imsi))
 		}
-		if auc, err = s.store.GetAUCByIMSI(ctx, imsi); err != nil {
-			s.log.Error("gsup: AIR resync reload failed", zap.String("imsi", imsi), zap.Error(err))
-			sendError(p, MsgSendAuthInfoErr, imsi, CauseNetworkFailure)
-			return
-		}
-		s.log.Info("gsup: AIR SQN resync", zap.String("imsi", imsi), zap.Int64("sqn_ms", newSQN))
 	}
 
 	// AMF bit 0 is the separation bit (TS 33.102 Annex H): osmo-hlr sets it

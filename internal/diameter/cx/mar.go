@@ -2,7 +2,6 @@ package cx
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"time"
 
@@ -165,35 +164,19 @@ func (h *Handlers) marResync(ctx context.Context, msg *diam.Message, mar *MAR, s
 		return nil, h.unableToComply(msg, mar.SessionID), nil
 	}
 
-	// TS 33.102 §6.3.5: the HSS cannot tell whether SQN_HE "would be
-	// accepted by the USIM" (steps 2, 3; the USIM's parameters, Annex C), so
-	// it always verifies AUTS (step 4) and, if it verifies, resets SQN_HE
-	// (step 5) as the S6a AIR does: to SQN_MS + 100 (operator decision
-	// 2026-12-14).
-	sqnMS, err := crypto.ResyncSQNFull(auc, profile, info)
-	if errors.Is(err, crypto.ErrResyncMACS) {
-		// "6. The HE/AuC sends an authentication data response with a new
-		// batch of authentication vectors": also when AUTS does not verify,
-		// from the unchanged SQN (operator decision 2026-12-14).
-		h.log.Warn("cx: MAR AUTS does not verify; SQN not reset", zap.String("imsi", imsi))
-		return auc, nil, nil
-	}
+	// TS 33.102 §6.3.5 steps 4 to 6: reset to SQN_MS if AUTS verifies, new
+	// vectors either way.
+	updated, reset, err := crypto.Resynchronise(ctx, h.store, auc, profile, info)
 	if err != nil {
 		h.log.Error("cx: MAR AUTS not processed", zap.String("imsi", imsi), zap.Error(err))
 		return nil, h.unableToComply(msg, mar.SessionID), err
 	}
-	newSQN := sqnMS + 100
-	if err := h.store.ResyncSQN(ctx, auc.AUCID, newSQN); err != nil {
-		h.log.Error("cx: MAR SQN reset failed", zap.String("imsi", imsi), zap.Error(err))
-		return nil, h.unableToComply(msg, mar.SessionID), err
-	}
-	h.pub.PublishSQNUpdate(auc.AUCID, newSQN)
-	reloaded, err := h.store.GetAUCByIMSI(ctx, imsi)
-	if err != nil {
-		return nil, h.unableToComply(msg, mar.SessionID), err
+	if !reset {
+		h.log.Warn("cx: MAR AUTS does not verify; SQN not reset", zap.String("imsi", imsi))
+		return updated, nil, nil
 	}
 	h.log.Info("cx: MAR SQN re-synchronised", zap.String("imsi", imsi))
-	return reloaded, nil, nil
+	return updated, nil, nil
 }
 
 // marAssignSCSCF applies TS 29.228 §6.3.1 step 5 ("Check the registration

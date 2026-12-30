@@ -122,8 +122,8 @@ func answerSQN(t *testing.T, ans *diam.Message) int64 {
 }
 
 // TS 29.228 §6.3.1 step 4, TS 33.102 §6.3.5: from the assigned S-CSCF, a
-// verified AUTS resets the SQN to SQN_MS + 100 (as the S6a AIR) and the new
-// vector is generated from it; both SQNs go to the other GeoRed nodes.
+// verified AUTS resets the SQN to SQN_MS and the new vector has the next one;
+// the other GeoRed nodes get a value above it.
 func TestMARResyncResetsSQN(t *testing.T) {
 	h, store, pub := newResyncTest(t)
 	store.auc.SQN = 32 * 5
@@ -134,14 +134,14 @@ func TestMARResyncResetsSQN(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireResultCodeSuccess(t, ans)
-	if len(store.resets) != 1 || store.resets[0] != sqnMS+100 {
-		t.Fatalf("SQN resets %v, want [%d]", store.resets, sqnMS+100)
+	if len(store.resets) != 1 || store.resets[0] != sqnMS {
+		t.Fatalf("SQN resets %v, want [%d]", store.resets, sqnMS)
 	}
-	if got := answerSQN(t, ans); got != sqnMS+100 {
-		t.Fatalf("challenge SQN %d, want %d", got, sqnMS+100)
+	if got := answerSQN(t, ans); got != sqnMS+32 {
+		t.Fatalf("challenge SQN %d, want %d", got, sqnMS+32)
 	}
-	if want := []int64{sqnMS + 100, sqnMS + 132}; len(pub.sqns) != 2 || pub.sqns[0] != want[0] || pub.sqns[1] != want[1] {
-		t.Fatalf("GeoRed SQNs %v, want %v", pub.sqns, want)
+	if len(pub.sqns) != 1 || pub.sqns[0] != sqnMS+64 {
+		t.Fatalf("GeoRed SQNs %v, want [%d]", pub.sqns, sqnMS+64)
 	}
 	if store.updates != 0 {
 		t.Fatal("S-CSCF data stored by a synchronisation failure MAR")
@@ -162,11 +162,11 @@ func TestMARResyncBadMACKeepsSQN(t *testing.T) {
 	if len(store.resets) != 0 {
 		t.Fatalf("SQN reset %v for an AUTS that does not verify", store.resets)
 	}
-	if got := answerSQN(t, ans); got != 32*5 {
-		t.Fatalf("challenge SQN %d, want %d", got, 32*5)
+	if got := answerSQN(t, ans); got != 32*6 {
+		t.Fatalf("challenge SQN %d, want %d", got, 32*6)
 	}
-	if len(pub.sqns) != 1 || pub.sqns[0] != 32*6 {
-		t.Fatalf("GeoRed SQNs %v, want [%d]", pub.sqns, 32*6)
+	if len(pub.sqns) != 1 || pub.sqns[0] != 32*7 {
+		t.Fatalf("GeoRed SQNs %v, want [%d]", pub.sqns, 32*7)
 	}
 }
 
@@ -220,8 +220,8 @@ func TestMARPublishesSQN(t *testing.T) {
 	if _, err := h.MAR(nil, newMARRequest(scscfA, scscfPeer, false)); err != nil {
 		t.Fatal(err)
 	}
-	if len(pub.sqns) != 1 || pub.sqns[0] != 32*8 {
-		t.Fatalf("GeoRed SQNs %v, want [%d]", pub.sqns, 32*8)
+	if len(pub.sqns) != 1 || pub.sqns[0] != 32*9 {
+		t.Fatalf("GeoRed SQNs %v, want [%d]", pub.sqns, 32*9)
 	}
 }
 

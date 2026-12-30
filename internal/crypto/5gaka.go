@@ -59,33 +59,6 @@ func Generate5GAKAVector(
 	}, nil
 }
 
-// ResyncAnd5GAKAVector handles an AUTS resync and re-generates a 5G-AKA vector.
-// randHex and autsHex are the hex strings received from the AUSF.
-func ResyncAnd5GAKAVector(
-	auc *models.AUC,
-	profile *models.AlgorithmProfile,
-	snn string,
-	randBytes, autsBytes []byte,
-	store repository.Repository,
-	ctx context.Context,
-) (*FiveGAKAVector, error) {
-	// Reconstruct the 30-byte resyncInfo expected by ResyncSQNFull: RAND(16) || AUTS(14)
-	resyncInfo := append(randBytes, autsBytes...)
-	newSQN, err := ResyncSQNFull(auc, profile, resyncInfo)
-	if err != nil {
-		return nil, err
-	}
-	if err := store.ResyncSQN(ctx, auc.AUCID, newSQN); err != nil {
-		return nil, err
-	}
-	// Reload AUC with updated SQN.
-	updated, err := store.GetAUCByID(ctx, auc.AUCID)
-	if err != nil {
-		return nil, err
-	}
-	return Generate5GAKAVector(updated, profile, snn, store, ctx)
-}
-
 // deriveKAUSF is TS 33.501 Annex A.2: KDF with KEY = CK || IK, FC = 0x6A,
 // P0 = serving network name, P1 = SQN XOR AK.
 func deriveKAUSF(ck, ik []byte, snn string, sqnXorAK []byte) []byte {

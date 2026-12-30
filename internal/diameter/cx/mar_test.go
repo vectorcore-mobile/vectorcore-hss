@@ -28,9 +28,9 @@ func (s *marStore) GetAUCByIMSI(_ context.Context, imsi string) (*models.AUC, er
 }
 
 func (s *marStore) AtomicGetAndIncrementSQN(_ context.Context, _ int, delta int64) (*models.AUC, error) {
-	before := *s.auc
 	s.auc.SQN += delta
-	return &before, nil
+	updated := *s.auc // as the real store
+	return &updated, nil
 }
 
 const (

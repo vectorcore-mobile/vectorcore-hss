@@ -93,19 +93,30 @@ func (s *Server) handleGenerateAuthData(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	var vec *crypto.FiveGAKAVector
 	if req.ResynchronizationInfo != nil {
-		// AUTS resync: UE rejected our challenge — recover SQN and regenerate.
+		// TS 33.501 §6.1.3.3.2: the UDM/ARPF acts as in TS 33.102 §6.3.5.
+		// Steps 4 to 6 there: reset to SQN_MS if AUTS verifies, a new vector
+		// either way.
 		randBytes, err1 := hex.DecodeString(req.ResynchronizationInfo.Rand)
 		autsBytes, err2 := hex.DecodeString(req.ResynchronizationInfo.Auts)
 		if err1 != nil || err2 != nil {
 			jsonError(w, http.StatusBadRequest, "invalid_resync_info")
 			return
 		}
-		vec, err = crypto.ResyncAnd5GAKAVector(auc, profile, snn, randBytes, autsBytes, s.store, ctx)
-	} else {
-		vec, err = crypto.Generate5GAKAVector(auc, profile, snn, s.store, ctx)
+		var reset bool
+		auc, reset, err = crypto.Resynchronise(ctx, s.store, auc, profile, append(randBytes, autsBytes...))
+		if err != nil {
+			s.log.Error("udm: auth resync failed", append(metaFields, zap.String("imsi", imsi), zap.Error(err))...)
+			jsonError(w, http.StatusInternalServerError, "vector_generation_failed")
+			return
+		}
+		if reset {
+			s.log.Info("udm: auth SQN re-synchronised", append(metaFields, zap.String("imsi", imsi))...)
+		} else {
+			s.log.Warn("udm: auth AUTS does not verify; SQN not reset", append(metaFields, zap.String("imsi", imsi))...)
+		}
 	}
+	vec, err := crypto.Generate5GAKAVector(auc, profile, snn, s.store, ctx)
 	if err != nil {
 		s.log.Error("udm: auth vector generation failed", append(metaFields, zap.String("imsi", imsi), zap.Error(err))...)
 		jsonError(w, http.StatusInternalServerError, "vector_generation_failed")

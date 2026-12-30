@@ -47,9 +47,9 @@ func (s *aucStore) GetAUCByIMSI(_ context.Context, imsi string) (*models.AUC, er
 }
 
 func (s *aucStore) AtomicGetAndIncrementSQN(_ context.Context, _ int, delta int64) (*models.AUC, error) {
-	before := *s.auc
 	s.auc.SQN += delta
-	return &before, nil
+	updated := *s.auc // as the real store
+	return &updated, nil
 }
 
 func (s *aucStore) ResyncSQN(_ context.Context, _ int, sqn int64) error {
@@ -194,14 +194,14 @@ func TestZhMARPublishesSQN(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireResultCode(t, ans, diam.Success)
-	if len(store.resets) != 0 || len(pub.sqns) != 1 || pub.sqns[0] != 32*6 {
-		t.Fatalf("resets %v, published %v; want none, [%d]", store.resets, pub.sqns, 32*6)
+	if len(store.resets) != 0 || len(pub.sqns) != 1 || pub.sqns[0] != 32*7 {
+		t.Fatalf("resets %v, published %v; want none, [%d]", store.resets, pub.sqns, 32*7)
 	}
 }
 
 // TS 29.109 §4.2 step 2 -> TS 33.203 -> TS 33.102 §6.3.5: a verified AUTS
-// resets the SQN to SQN_MS + 100 and the vector is generated from it,
-// DIAMETER_SUCCESS; both SQNs go to the other GeoRed nodes.
+// resets the SQN to SQN_MS and the vector has the next one, DIAMETER_SUCCESS;
+// the other GeoRed nodes get a value above it.
 func TestZhMARResyncResetsSQN(t *testing.T) {
 	h, store, pub := newResyncTest(t, 32*5)
 	const sqnMS = int64(32*40 + 3)
@@ -210,14 +210,14 @@ func TestZhMARResyncResetsSQN(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireResultCode(t, ans, diam.Success)
-	if len(store.resets) != 1 || store.resets[0] != sqnMS+100 {
-		t.Fatalf("SQN resets %v, want [%d]", store.resets, sqnMS+100)
+	if len(store.resets) != 1 || store.resets[0] != sqnMS {
+		t.Fatalf("SQN resets %v, want [%d]", store.resets, sqnMS)
 	}
-	if got := answerSQN(t, ans); got != sqnMS+100 {
-		t.Fatalf("challenge SQN %d, want %d", got, sqnMS+100)
+	if got := answerSQN(t, ans); got != sqnMS+32 {
+		t.Fatalf("challenge SQN %d, want %d", got, sqnMS+32)
 	}
-	if len(pub.sqns) != 2 || pub.sqns[0] != sqnMS+100 || pub.sqns[1] != sqnMS+100+32 {
-		t.Fatalf("published %v, want [%d %d]", pub.sqns, sqnMS+100, sqnMS+132)
+	if len(pub.sqns) != 1 || pub.sqns[0] != sqnMS+64 {
+		t.Fatalf("published %v, want [%d]", pub.sqns, sqnMS+64)
 	}
 }
 
@@ -232,8 +232,8 @@ func TestZhMARResyncBadMACS(t *testing.T) {
 	if len(store.resets) != 0 {
 		t.Fatalf("SQN reset %v on a bad MAC-S", store.resets)
 	}
-	if got := answerSQN(t, ans); got != 32*5 {
-		t.Fatalf("challenge SQN %d, want the unchanged %d", got, 32*5)
+	if got := answerSQN(t, ans); got != 32*6 {
+		t.Fatalf("challenge SQN %d, want %d, the next after the unchanged one", got, 32*6)
 	}
 }
 

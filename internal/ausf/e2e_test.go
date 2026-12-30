@@ -339,14 +339,14 @@ func TestEndToEndResync(t *testing.T) {
 
 	e.checkSQNs(2, sqn)
 
-	// A forged AUTS.
+	// A forged AUTS: TS 33.102 §6.3.5 step 6, a new challenge from the SQN as
+	// it was.
 	resync["auts"] = wrong[:28]
-	code, _, res := e.call("POST", e.ausf.URL+"/nausf-auth/v1/ue-authentications",
-		map[string]any{"supiOrSuci": testSUCI, "servingNetworkName": testSNN, "resynchronizationInfo": resync})
-	if code != 500 || res["cause"] != "AV_GENERATION_PROBLEM" {
-		t.Errorf("forged AUTS: %d %v", code, res["cause"])
+	after := e.confirmOK(e.challenge(testSUCI, resync), testSUPI)
+	if after != sqn+32 {
+		t.Errorf("SQN %d after a forged AUTS, want %d", after, sqn+32)
 	}
-	e.checkSQNs(2, sqn)
+	e.checkSQNs(3, after)
 }
 
 func TestEndToEndErrors(t *testing.T) {

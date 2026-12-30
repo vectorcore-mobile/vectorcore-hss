@@ -68,24 +68,25 @@ func (h *Handlers) air(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		return avputil.ConstructFailureAnswer(msg, air.SessionID, h.originHost, h.originRealm, avputil.DiameterAuthenticationDataUnavailable), err
 	}
 
-	// SQN resync — Re-synchronization-Info is 30 bytes: RAND(16) || AUTS(14)
+	// SQN resync — Re-synchronization-Info is 30 bytes: RAND(16) || AUTS(14).
+	// TS 29.272 §5.2.3.1.3: "the HSS shall check the AUTS parameter before
+	// sending new authentication vectors ... For details see TS 33.102":
+	// §6.3.5 steps 4 to 6, reset to SQN_MS if AUTS verifies, new vectors
+	// either way.
 	if air.RequestedEUTRANAuthInfo != nil {
 		resync := []byte(air.RequestedEUTRANAuthInfo.ResyncInfo)
 		if len(resync) == 30 {
-			newSQN, err := crypto.ResyncSQNFull(auc, profile, resync)
+			var reset bool
+			auc, reset, err = crypto.Resynchronise(ctx, h.store, auc, profile, resync)
 			if err != nil {
-				h.log.Error("s6a: AIR resync failed", zap.Error(err))
+				h.log.Error("s6a: AIR resync failed", zap.String("imsi", imsi), zap.Error(err))
 				h.RecordAuthFailure(imsi, peer, "SQN resync failed", visitedPLMN)
 				return avputil.ConstructFailureAnswer(msg, air.SessionID, h.originHost, h.originRealm, avputil.DiameterAuthenticationDataUnavailable), err
 			}
-			if err := h.store.ResyncSQN(ctx, auc.AUCID, newSQN+100); err != nil {
-				h.RecordAuthFailure(imsi, peer, "SQN resync update failed", visitedPLMN)
-				return avputil.ConstructFailureAnswer(msg, air.SessionID, h.originHost, h.originRealm, avputil.DiameterAuthenticationDataUnavailable), err
-			}
-			auc, err = h.store.GetAUCByIMSI(ctx, imsi)
-			if err != nil {
-				h.RecordAuthFailure(imsi, peer, "SQN reload failed", visitedPLMN)
-				return avputil.ConstructFailureAnswer(msg, air.SessionID, h.originHost, h.originRealm, avputil.DiameterAuthenticationDataUnavailable), err
+			if reset {
+				h.log.Info("s6a: AIR SQN re-synchronised", zap.String("imsi", imsi))
+			} else {
+				h.log.Warn("s6a: AIR AUTS does not verify; SQN not reset", zap.String("imsi", imsi))
 			}
 		}
 	}
