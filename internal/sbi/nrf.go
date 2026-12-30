@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -36,7 +37,6 @@ type NFService struct {
 	Scheme            string       `json:"scheme"`
 	NFServiceStatus   string       `json:"nfServiceStatus"`
 	IPEndPoints       []IPEndPoint `json:"ipEndPoints"`
-	APIPrefix         string       `json:"apiPrefix,omitempty"`
 }
 
 type APIVersion struct {
@@ -72,10 +72,15 @@ func PLMNListFromConfig(mcc, mnc string) []PLMN {
 	return []PLMN{{MCC: mcc, MNC: mnc}}
 }
 
+// MakeService describes one service, versions being URI versions such as "v1".
+//
+// There is no apiPrefix: TS 29.510 table 6.1.6.2.3-1 has it for "optional path
+// segment(s)" of the apiRoot, in front of the API name (TS 29.501 §4.4.1), and
+// we have none. apiFullVersion has the form MAJOR.MINOR.PATCH (§4.3.1.1).
 func MakeService(name, scheme, ip string, port int, versions []string) NFService {
 	var vers []APIVersion
 	for _, v := range versions {
-		vers = append(vers, APIVersion{APIVersionInURI: v, APIFullVersion: v + ".0.0"})
+		vers = append(vers, APIVersion{APIVersionInURI: v, APIFullVersion: strings.TrimPrefix(v, "v") + ".0.0"})
 	}
 	return NFService{
 		ServiceInstanceID: name,
@@ -84,7 +89,6 @@ func MakeService(name, scheme, ip string, port int, versions []string) NFService
 		Scheme:            scheme,
 		NFServiceStatus:   "REGISTERED",
 		IPEndPoints:       []IPEndPoint{{IPv4Address: ip, Port: port}},
-		APIPrefix:         name,
 	}
 }
 

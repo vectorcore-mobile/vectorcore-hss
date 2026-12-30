@@ -33,9 +33,6 @@ func (s *Server) nfProfile() sbi.NFProfile {
 	}
 	svc := sbi.MakeService("nausf-auth", sbi.SchemeFromTLS(s.cfg.TLSCertFile), ip, s.cfg.BindPort, []string{"v1"})
 	svc.Versions[0].APIFullVersion = apiFullVersion
-	// TS 29.510: apiPrefix is an optional path in front of the API name. There
-	// is none; the UDM and PCF send the service name there (DEV-005).
-	svc.APIPrefix = ""
 	return sbi.NFProfile{
 		NFInstanceID:   s.cfg.NFInstanceID,
 		NFInstanceName: "vectorcore-ausf",
