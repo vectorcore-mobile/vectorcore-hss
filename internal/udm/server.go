@@ -17,6 +17,7 @@ package udm
 import (
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -271,28 +272,84 @@ func jsonOK(w http.ResponseWriter, v interface{}) {
 	json.NewEncoder(w).Encode(v)
 }
 
-func jsonError(w http.ResponseWriter, code int, cause string) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(code)
-	json.NewEncoder(w).Encode(map[string]string{"cause": cause})
-}
-
 // problemDetails is the TS 29.571 ProblemDetails error body.
 type problemDetails struct {
-	Title  string `json:"title,omitempty"`
-	Status int    `json:"status"`
-	Detail string `json:"detail,omitempty"`
-	Cause  string `json:"cause,omitempty"`
+	Title         string         `json:"title,omitempty"`
+	Status        int            `json:"status"`
+	Detail        string         `json:"detail,omitempty"`
+	Cause         string         `json:"cause,omitempty"`
+	InvalidParams []invalidParam `json:"invalidParams,omitempty"`
 }
 
-// problemJSON writes a spec-compliant application/problem+json error.
-func problemJSON(w http.ResponseWriter, code int, cause, detail string) {
+// invalidParam is the TS 29.571 InvalidParam. Param is a JSON Pointer for a
+// member of the body, "query: " and the name for a query parameter, or the name
+// in braces for a variable part of the path (table 5.2.4.6-1).
+type invalidParam struct {
+	Param  string `json:"param"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// Causes of TS 29.500 table 5.2.7.2-1, TS 29.503 tables 6.1.7.3-1, 6.2.7.3-1
+// and 6.3.7.3-1, and TS 29.504 table 6.1.6-2.
+const (
+	causeInvalidMsgFormat     = "INVALID_MSG_FORMAT"
+	causeMandatoryIEIncorrect = "MANDATORY_IE_INCORRECT"
+	causeMandatoryIEMissing   = "MANDATORY_IE_MISSING"
+	causeOptionalIEIncorrect  = "OPTIONAL_IE_INCORRECT"
+	causeSystemFailure        = "SYSTEM_FAILURE"
+	causeUserNotFound         = "USER_NOT_FOUND"
+)
+
+// problemJSON writes an application/problem+json error.
+func problemJSON(w http.ResponseWriter, code int, cause, detail string, params ...invalidParam) {
 	w.Header().Set("Content-Type", "application/problem+json")
+	if code == http.StatusNotImplemented {
+		// TS 29.503 table 6.3.3.2.4.2.2-2: "This response shall not be cached."
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	w.WriteHeader(code)
 	json.NewEncoder(w).Encode(problemDetails{
-		Title:  http.StatusText(code),
-		Status: code,
-		Detail: detail,
-		Cause:  cause,
+		Title:         http.StatusText(code),
+		Status:        code,
+		Detail:        detail,
+		Cause:         cause,
+		InvalidParams: params,
 	})
+}
+
+// badParam is a 400 for one parameter. TS 29.500 table 5.2.7.2-1 NOTE 1:
+// invalidParams "shall be included [...] indicating unsupported, missing or
+// incorrect IE(s) or query parameter(s)".
+func badParam(w http.ResponseWriter, cause, param, reason string) {
+	problemJSON(w, http.StatusBadRequest, cause, reason, invalidParam{Param: param, Reason: reason})
+}
+
+func badBody(w http.ResponseWriter) {
+	problemJSON(w, http.StatusBadRequest, causeInvalidMsgFormat, "body is not valid JSON of the expected type")
+}
+
+func userNotFound(w http.ResponseWriter) {
+	problemJSON(w, http.StatusNotFound, causeUserNotFound, "")
+}
+
+func systemFailure(w http.ResponseWriter) {
+	problemJSON(w, http.StatusInternalServerError, causeSystemFailure, "")
+}
+
+// identityError answers a request whose UE identity, the path variable param,
+// was not accepted by ParseSUPIWithKeys.
+func identityError(w http.ResponseWriter, param string, err error) {
+	switch {
+	case errors.Is(err, errNotIMSI):
+		userNotFound(w)
+	// TS 29.503 table 6.3.7.3-1.
+	case errors.Is(err, errUnsupportedScheme):
+		problemJSON(w, http.StatusNotImplemented, "UNSUPPORTED_PROTECTION_SCHEME", "")
+	case errors.Is(err, errUnknownHNKey):
+		problemJSON(w, http.StatusForbidden, "INVALID_HN_PUBLIC_KEY_IDENTIFIER", "")
+	case errors.Is(err, errSchemeOutput):
+		problemJSON(w, http.StatusForbidden, "INVALID_SCHEME_OUTPUT", "")
+	default:
+		badParam(w, causeMandatoryIEIncorrect, param, "not a valid UE identity")
+	}
 }

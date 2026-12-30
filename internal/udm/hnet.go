@@ -82,14 +82,14 @@ func LoadHNetKeys(cfgKeys []config.HNetKeyConfig) (*HNetKeyStore, error) {
 // Returns the decoded MSIN string on success.
 func (s *HNetKeyStore) Decrypt(scheme, keyID int, schemeOutput []byte) (string, error) {
 	if scheme != suciProfileA && scheme != suciProfileB {
-		return "", fmt.Errorf("udm: encrypted SUCI scheme %d not supported", scheme)
+		return "", fmt.Errorf("%w: %d", errUnsupportedScheme, scheme)
 	}
 	k, ok := s.keys[keyID]
 	if !ok {
-		return "", fmt.Errorf("udm: no Home Network key loaded for key_id %d", keyID)
+		return "", fmt.Errorf("%w: %d", errUnknownHNKey, keyID)
 	}
 	if k.scheme != scheme {
-		return "", fmt.Errorf("udm: key_id %d is scheme %d, SUCI has scheme %d", keyID, k.scheme, scheme)
+		return "", fmt.Errorf("%w: %d is for scheme %d, SUCI has scheme %d", errUnknownHNKey, keyID, k.scheme, scheme)
 	}
 
 	ephLen := ephPubLenA
@@ -97,7 +97,7 @@ func (s *HNetKeyStore) Decrypt(scheme, keyID int, schemeOutput []byte) (string, 
 		ephLen = ephPubLenB
 	}
 	if len(schemeOutput) < ephLen+macTagLen {
-		return "", errors.New("udm: SUCI scheme output too short")
+		return "", fmt.Errorf("%w: scheme output too short", errSchemeOutput)
 	}
 
 	ephPubBytes := schemeOutput[:ephLen]
@@ -106,11 +106,11 @@ func (s *HNetKeyStore) Decrypt(scheme, keyID int, schemeOutput []byte) (string, 
 
 	ephPub, err := parseEphemeralKey(scheme, ephPubBytes)
 	if err != nil {
-		return "", fmt.Errorf("udm: parse ephemeral public key: %w", err)
+		return "", fmt.Errorf("%w: ephemeral public key: %w", errSchemeOutput, err)
 	}
 	sharedSecret, err := k.priv.ECDH(ephPub)
 	if err != nil {
-		return "", fmt.Errorf("udm: ECDH failed: %w", err)
+		return "", fmt.Errorf("%w: ECDH: %w", errSchemeOutput, err)
 	}
 
 	okm := x963KDF(sharedSecret, ephPubBytes, kdfOutLen)
@@ -123,7 +123,7 @@ func (s *HNetKeyStore) Decrypt(scheme, keyID int, schemeOutput []byte) (string, 
 	h.Write(encMSIN)
 	expectedMAC := h.Sum(nil)[:macTagLen]
 	if !hmac.Equal(expectedMAC, macTag) {
-		return "", errors.New("udm: SUCI MAC verification failed")
+		return "", fmt.Errorf("%w: wrong MAC", errSchemeOutput)
 	}
 
 	// Decrypt: AES-128-CTR(enc_key, icb, enc_msin)

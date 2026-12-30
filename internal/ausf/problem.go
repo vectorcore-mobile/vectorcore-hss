@@ -30,7 +30,8 @@ const (
 )
 
 // invalidParam is the TS 29.571 InvalidParam. Param is a JSON Pointer for an
-// attribute of the body, or "header " and the name of an HTTP header.
+// attribute of the body, or "header: " and the name of an HTTP header
+// (table 5.2.4.6-1).
 type invalidParam struct {
 	Param  string `json:"param"`
 	Reason string `json:"reason,omitempty"`

@@ -86,8 +86,6 @@ func TestGenerateAuthDataRequest(t *testing.T) {
 	}
 }
 
-// Every error row of HANDOFF §7: our UDM's own form and the standard
-// ProblemDetails.
 func TestGenerateAuthDataErrors(t *testing.T) {
 	for _, c := range []struct {
 		name, ue    string
@@ -96,13 +94,10 @@ func TestGenerateAuthDataErrors(t *testing.T) {
 		wantStatus  int
 		wantedCause string
 	}{
-		{"own user_not_found", testSUPI, 404, `{"cause":"user_not_found"}`, 404, "USER_NOT_FOUND"},
-		{"own invalid_supi, SUCI", testSUCI, 400, `{"cause":"invalid_supi"}`, 403, "AUTHENTICATION_REJECTED"},
-		{"own invalid_supi, SUPI", testSUPI, 400, `{"cause":"invalid_supi"}`, 400, "MANDATORY_IE_INCORRECT"},
-		{"own invalid_resync_info", testSUPI, 400, `{"cause":"invalid_resync_info"}`, 400, "OPTIONAL_IE_INCORRECT"},
-		{"own vector_generation_failed", testSUPI, 500, `{"cause":"vector_generation_failed"}`, 500, "AV_GENERATION_PROBLEM"},
-		{"own profile_error", testSUPI, 500, `{"cause":"profile_error"}`, 500, "AV_GENERATION_PROBLEM"},
-		{"own db_error", testSUPI, 500, `{"cause":"db_error"}`, 500, "AV_GENERATION_PROBLEM"},
+		{"400 for the SUPI", testSUPI, 400, `{"cause":"MANDATORY_IE_INCORRECT","invalidParams":[{"param":"{supiOrSuci}"}]}`, 400, "MANDATORY_IE_INCORRECT"},
+		{"400 for AUTS", testSUPI, 400, `{"cause":"OPTIONAL_IE_INCORRECT","invalidParams":[{"param":"/resynchronizationInfo"}]}`, 400, "OPTIONAL_IE_INCORRECT"},
+		{"400 for our own IE", testSUPI, 400, `{"cause":"MANDATORY_IE_MISSING","invalidParams":[{"param":"/ausfInstanceId"}]}`, 500, "UNSPECIFIED_NF_FAILURE"},
+		{"SYSTEM_FAILURE", testSUPI, 500, `{"status":500,"cause":"SYSTEM_FAILURE"}`, 500, "AV_GENERATION_PROBLEM"},
 
 		{"USER_NOT_FOUND", testSUPI, 404, `{"status":404,"cause":"USER_NOT_FOUND"}`, 404, "USER_NOT_FOUND"},
 		{"404 without cause", testSUPI, 404, `{"status":404}`, 404, "USER_NOT_FOUND"},

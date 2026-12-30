@@ -196,7 +196,7 @@ func (s *Server) authorizeServingNetwork(snn, origNet string) *problem {
 	}
 	from := origNetPattern.FindStringSubmatch(origNet)
 	if from == nil {
-		return badIE(causeOptionalIEIncorrect, "header "+origNetHeader, "malformed")
+		return badIE(causeOptionalIEIncorrect, "header: "+origNetHeader, "malformed")
 	}
 	if plmnKey(from[1], from[2]) != plmn || !equalNID(from[3], name[3]) {
 		return refused

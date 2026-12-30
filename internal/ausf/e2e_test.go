@@ -360,9 +360,10 @@ func TestEndToEndErrors(t *testing.T) {
 	}{
 		"unknown SUPI":      {"imsi-001010000000099", 404, "USER_NOT_FOUND"},
 		"unknown SUCI":      {"suci-0-001-01-0000-0-0-0000000099", 404, "USER_NOT_FOUND"},
-		"SUCI with bad MAC": {"suci-0-274-012-0-1-27-" + string(bad), 403, "AUTHENTICATION_REJECTED"},
-		"SUCI, unknown key": {"suci-0-274-012-0-1-99-" + profileAOut, 403, "AUTHENTICATION_REJECTED"},
-		"not an IMSI":       {"nai-user@example.org", 400, "MANDATORY_IE_INCORRECT"},
+		"SUCI with bad MAC": {"suci-0-274-012-0-1-27-" + string(bad), 403, "INVALID_SCHEME_OUTPUT"},
+		"SUCI, unknown key": {"suci-0-274-012-0-1-99-" + profileAOut, 403, "INVALID_HN_PUBLIC_KEY_IDENTIFIER"},
+		"SUCI, scheme 12":   {"suci-0-274-012-0-c-27-" + profileAOut, 501, "UNSUPPORTED_PROTECTION_SCHEME"},
+		"not an IMSI":       {"nai-user@example.org", 404, "USER_NOT_FOUND"},
 	} {
 		code, h, res := e.call("POST", e.ausf.URL+"/nausf-auth/v1/ue-authentications", map[string]any{"supiOrSuci": c.ue, "servingNetworkName": testSNN})
 		if code != c.status || res["cause"] != c.cause || h.Get("Content-Type") != "application/problem+json" {

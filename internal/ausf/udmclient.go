@@ -140,7 +140,7 @@ func (c *sbiUDMClient) generateAuthData(ctx context.Context, supiOrSuci string, 
 		return nil, err
 	}
 	if status != http.StatusOK {
-		return nil, translateAuthDataError(status, raw, isSUCI(supiOrSuci))
+		return nil, translateAuthDataError(status, raw)
 	}
 	return parseAuthInfoResult(raw, supiOrSuci)
 }
@@ -198,22 +198,12 @@ func parseAuthInfoResult(raw []byte, supiOrSuci string) (*heAV, error) {
 	return out, nil
 }
 
-// udmCause reads the cause of an error answer: ProblemDetails, or the plain
-// {"cause":"..."} of our own UDM.
-func udmCause(raw []byte) (cause string, isJSON bool) {
-	var body struct {
-		Cause string `json:"cause"`
-	}
-	if json.Unmarshal(raw, &body) != nil {
-		return "", false
-	}
-	return body.Cause, true
-}
-
 // translateAuthDataError maps an error of generate-auth-data to the AUSF's
 // own (TS 29.503 table 6.3.7.3-1 to TS 29.509 table 6.1.7.3-1).
-func translateAuthDataError(status int, raw []byte, suci bool) *problem {
-	cause, isJSON := udmCause(raw)
+func translateAuthDataError(status int, raw []byte) *problem {
+	var pd problem
+	isJSON := json.Unmarshal(raw, &pd) == nil
+	cause := pd.Cause
 	switch cause {
 	case causeUserNotFound:
 		return newProblem(http.StatusNotFound, causeUserNotFound, "")
@@ -225,18 +215,17 @@ func translateAuthDataError(status int, raw []byte, suci bool) *problem {
 		// Not one of the AUSF's causes; the nearest is AUTHENTICATION_REJECTED,
 		// "cannot be authenticated with this authentication method".
 		return newProblem(http.StatusForbidden, causeAuthenticationRejected, "")
-
-	// DEVIATION(DEV-001): our UDM sends its own lower-case causes, not ProblemDetails.
-	case "user_not_found":
-		return newProblem(http.StatusNotFound, causeUserNotFound, "")
-	case "invalid_supi":
-		if suci {
-			// DEVIATION(DEV-002): our UDM has one cause for every SUCI failure.
-			return newProblem(http.StatusForbidden, causeAuthenticationRejected, "SUCI not accepted by the UDM")
+	}
+	if status == http.StatusBadRequest {
+		// The parameters that came from the AMF are its errors, the others ours.
+		for _, p := range pd.InvalidParams {
+			switch {
+			case strings.HasPrefix(p.Param, "{supi"):
+				return badIE(causeMandatoryIEIncorrect, "/supiOrSuci", "not accepted by the UDM")
+			case strings.HasPrefix(p.Param, "/resynchronizationInfo"):
+				return badIE(causeOptionalIEIncorrect, "/resynchronizationInfo", "not accepted by the UDM")
+			}
 		}
-		return badIE(causeMandatoryIEIncorrect, "/supiOrSuci", "SUPI not accepted by the UDM")
-	case "invalid_resync_info":
-		return badIE(causeOptionalIEIncorrect, "/resynchronizationInfo", "not accepted by the UDM")
 	}
 
 	switch {

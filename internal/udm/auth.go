@@ -55,19 +55,19 @@ func (s *Server) handleGenerateAuthData(w http.ResponseWriter, r *http.Request) 
 	imsi, err := ParseSUPIWithKeys(supiRaw, s.hnet)
 	if err != nil {
 		s.log.Warn("udm: auth bad SUPI", append(metaFields, zap.String("supi", supiRaw), zap.Error(err))...)
-		jsonError(w, http.StatusBadRequest, "invalid_supi")
+		identityError(w, "{supiOrSuci}", err)
 		return
 	}
 
 	var req authRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		jsonError(w, http.StatusBadRequest, "bad_request")
+		badBody(w)
 		return
 	}
 
 	snn := req.ServingNetworkName
 	if snn == "" {
-		jsonError(w, http.StatusBadRequest, "missing_serving_network_name")
+		badParam(w, causeMandatoryIEMissing, "/servingNetworkName", "missing")
 		return
 	}
 
@@ -77,19 +77,19 @@ func (s *Server) handleGenerateAuthData(w http.ResponseWriter, r *http.Request) 
 	auc, err := s.store.GetAUCByIMSI(ctx, imsi)
 	if err == repository.ErrNotFound {
 		s.log.Warn("udm: auth unknown IMSI", append(metaFields, zap.String("imsi", imsi))...)
-		jsonError(w, http.StatusNotFound, "user_not_found")
+		userNotFound(w)
 		return
 	}
 	if err != nil {
 		s.log.Error("udm: auth db error", append(metaFields, zap.String("imsi", imsi), zap.Error(err))...)
-		jsonError(w, http.StatusInternalServerError, "db_error")
+		systemFailure(w)
 		return
 	}
 
 	profile, err := crypto.LoadProfile(ctx, s.store, auc.AlgorithmProfileID)
 	if err != nil {
 		s.log.Error("udm: auth profile load error", append(metaFields, zap.String("imsi", imsi), zap.Error(err))...)
-		jsonError(w, http.StatusInternalServerError, "profile_error")
+		systemFailure(w)
 		return
 	}
 
@@ -99,15 +99,16 @@ func (s *Server) handleGenerateAuthData(w http.ResponseWriter, r *http.Request) 
 		// either way.
 		randBytes, err1 := hex.DecodeString(req.ResynchronizationInfo.Rand)
 		autsBytes, err2 := hex.DecodeString(req.ResynchronizationInfo.Auts)
-		if err1 != nil || err2 != nil {
-			jsonError(w, http.StatusBadRequest, "invalid_resync_info")
+		// TS 29.503 A.4, Rand and Auts: 32 and 28 hexadecimal digits.
+		if err1 != nil || err2 != nil || len(randBytes) != 16 || len(autsBytes) != 14 {
+			badParam(w, causeOptionalIEIncorrect, "/resynchronizationInfo", "rand or auts is not valid")
 			return
 		}
 		var reset bool
 		auc, reset, err = crypto.Resynchronise(ctx, s.store, auc, profile, append(randBytes, autsBytes...))
 		if err != nil {
 			s.log.Error("udm: auth resync failed", append(metaFields, zap.String("imsi", imsi), zap.Error(err))...)
-			jsonError(w, http.StatusInternalServerError, "vector_generation_failed")
+			systemFailure(w)
 			return
 		}
 		if reset {
@@ -119,7 +120,7 @@ func (s *Server) handleGenerateAuthData(w http.ResponseWriter, r *http.Request) 
 	vec, err := crypto.Generate5GAKAVector(auc, profile, snn, s.store, ctx)
 	if err != nil {
 		s.log.Error("udm: auth vector generation failed", append(metaFields, zap.String("imsi", imsi), zap.Error(err))...)
-		jsonError(w, http.StatusInternalServerError, "vector_generation_failed")
+		systemFailure(w)
 		return
 	}
 

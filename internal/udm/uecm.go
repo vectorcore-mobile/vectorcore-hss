@@ -51,13 +51,13 @@ func (s *Server) handleAMFRegistrationPut(w http.ResponseWriter, r *http.Request
 	metaFields := sbi.RequestMetaFromContext(r.Context()).LogFields()
 	imsi, err := resolveIMSI(r)
 	if err != nil {
-		jsonError(w, http.StatusBadRequest, "invalid_supi")
+		identityError(w, "{supi}", err)
 		return
 	}
 
 	var reg amfRegistration
 	if err := json.NewDecoder(r.Body).Decode(&reg); err != nil {
-		jsonError(w, http.StatusBadRequest, "bad_request")
+		badBody(w)
 		return
 	}
 
@@ -75,12 +75,12 @@ func (s *Server) handleAMFRegistrationPut(w http.ResponseWriter, r *http.Request
 		Timestamp:     &ts,
 	})
 	if err == repository.ErrNotFound {
-		jsonError(w, http.StatusNotFound, "user_not_found")
+		userNotFound(w)
 		return
 	}
 	if err != nil {
 		s.log.Error("udm: amf reg db error", append(metaFields, zap.String("imsi", imsi), zap.Error(err))...)
-		jsonError(w, http.StatusInternalServerError, "db_error")
+		systemFailure(w)
 		return
 	}
 	s.maybeRecordPEI(ctx, imsi, reg.PEI, metaFields)
@@ -98,7 +98,7 @@ func (s *Server) handleAMFRegistrationDelete(w http.ResponseWriter, r *http.Requ
 	metaFields := sbi.RequestMetaFromContext(r.Context()).LogFields()
 	imsi, err := resolveIMSI(r)
 	if err != nil {
-		jsonError(w, http.StatusBadRequest, "invalid_supi")
+		identityError(w, "{supi}", err)
 		return
 	}
 
@@ -136,7 +136,7 @@ type pduSessionRegistration struct {
 func (s *Server) handleGetRegistrations(w http.ResponseWriter, r *http.Request) {
 	imsi, err := resolveIMSI(r)
 	if err != nil {
-		jsonError(w, http.StatusBadRequest, "invalid_supi")
+		identityError(w, "{supi}", err)
 		return
 	}
 
@@ -145,11 +145,11 @@ func (s *Server) handleGetRegistrations(w http.ResponseWriter, r *http.Request) 
 
 	sub, err := s.store.GetSubscriberByIMSI(ctx, imsi)
 	if err == repository.ErrNotFound {
-		jsonError(w, http.StatusNotFound, "user_not_found")
+		userNotFound(w)
 		return
 	}
 	if err != nil {
-		jsonError(w, http.StatusInternalServerError, "db_error")
+		systemFailure(w)
 		return
 	}
 
@@ -185,19 +185,19 @@ func (s *Server) handleSMFRegistrationPut(w http.ResponseWriter, r *http.Request
 	metaFields := sbi.RequestMetaFromContext(r.Context()).LogFields()
 	imsi, err := resolveIMSI(r)
 	if err != nil {
-		jsonError(w, http.StatusBadRequest, "invalid_supi")
+		identityError(w, "{supi}", err)
 		return
 	}
 	pduSessionIDStr := chi.URLParam(r, "pduSessionId")
 	pduSessionID, err := strconv.Atoi(pduSessionIDStr)
 	if err != nil {
-		jsonError(w, http.StatusBadRequest, "invalid_pdu_session_id")
+		badParam(w, causeMandatoryIEIncorrect, "{pduSessionId}", "not a number")
 		return
 	}
 
 	var reg smfPDURegistration
 	if err := json.NewDecoder(r.Body).Decode(&reg); err != nil {
-		jsonError(w, http.StatusBadRequest, "bad_request")
+		badBody(w)
 		return
 	}
 
@@ -215,7 +215,7 @@ func (s *Server) handleSMFRegistrationPut(w http.ResponseWriter, r *http.Request
 	}
 	if err := s.store.UpsertServingPDUSession(ctx, rec); err != nil {
 		s.log.Error("udm: smf reg db error", append(metaFields, zap.String("imsi", imsi), zap.Error(err))...)
-		jsonError(w, http.StatusInternalServerError, "db_error")
+		systemFailure(w)
 		return
 	}
 
@@ -231,12 +231,12 @@ func (s *Server) handleSMFRegistrationDelete(w http.ResponseWriter, r *http.Requ
 	metaFields := sbi.RequestMetaFromContext(r.Context()).LogFields()
 	imsi, err := resolveIMSI(r)
 	if err != nil {
-		jsonError(w, http.StatusBadRequest, "invalid_supi")
+		identityError(w, "{supi}", err)
 		return
 	}
 	pduSessionID, err := strconv.Atoi(chi.URLParam(r, "pduSessionId"))
 	if err != nil {
-		jsonError(w, http.StatusBadRequest, "invalid_pdu_session_id")
+		badParam(w, causeMandatoryIEIncorrect, "{pduSessionId}", "not a number")
 		return
 	}
 
