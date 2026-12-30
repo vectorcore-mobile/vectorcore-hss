@@ -109,7 +109,11 @@ func (c *sbiUDMClient) send(ctx context.Context, r udmRequest) (*udmAnswer, erro
 		}
 		return nil, selectErr
 	}
-	udms = udms[:min(len(udms), maxUDMTries)]
+	tries := maxUDMTries
+	if r.udm != "" {
+		tries-- // it was the first
+	}
+	udms = udms[:min(len(udms), tries)]
 	for i, udm := range udms {
 		if try(udm, len(udms)-i) {
 			break

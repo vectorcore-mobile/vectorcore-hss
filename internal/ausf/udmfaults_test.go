@@ -82,3 +82,14 @@ func TestUDMDownAndNRFHangs(t *testing.T) {
 		t.Error("the hanging NRF is asked for each request")
 	}
 }
+
+func TestReportTriesThree(t *testing.T) {
+	l := newUDMLab(t)
+	for i, n := range []string{"a", "b", "c", "d", "e"} {
+		l.udm(n, i, "")
+		l.status[n] = 503
+	}
+	_, err := l.client().reportResult(context.Background(), testSUPI, l.roots["e"], authEvent{})
+	wantProblem(t, err, 504, "UPSTREAM_SERVER_ERROR")
+	l.wantLog("report", "e POST auth-events, nrf, a POST auth-events, b POST auth-events")
+}
