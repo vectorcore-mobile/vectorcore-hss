@@ -23,6 +23,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/h2c"
+	"gorm.io/gorm"
 
 	"github.com/svinson1121/vectorcore-hss/internal/models"
 )
@@ -45,6 +46,12 @@ type n5Lab struct {
 
 func newN5Lab(t *testing.T) *n5Lab {
 	t.Helper()
+	l, _, _ := newN5LabServer(t)
+	return l
+}
+
+func newN5LabServer(t *testing.T) (*n5Lab, *Server, *gorm.DB) {
+	t.Helper()
 	s, db := newTestPCFServer(t)
 	seedPCFPolicyData(t, db)
 	mustCreatePCF(t, db, &models.APN{APN: "ims", APNAMBRDown: 1530000, APNAMBRUp: 3850000, QCI: 5, ARPPriority: 1})
@@ -66,7 +73,7 @@ func newN5Lab(t *testing.T) *n5Lab {
 			return (&net.Dialer{}).DialContext(ctx, network, addr)
 		},
 	}}
-	return l
+	return l, s, db
 }
 
 func startCallbackServer(t *testing.T, ch chan<- callbackCapture) string {

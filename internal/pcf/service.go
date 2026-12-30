@@ -283,7 +283,9 @@ func (m *mediaService) gates() [][]mediaFlow {
 // shall describe if uplink and/or downlink gate(s) is/are open or closed" (TS
 // 29.512 §4.2.6.2.2). It is always sent: once a gate was closed, leaving it
 // out would not open it.
-func buildAppRules(appID string, services map[string]*mediaService) map[string]appRule {
+//
+// callARP, if not nil, replaces the ARP of the media type.
+func buildAppRules(appID string, services map[string]*mediaService, callARP *arp) map[string]appRule {
 	rules := make(map[string]appRule, len(services))
 	for _, m := range services {
 		for i, flows := range m.gates() {
@@ -299,6 +301,9 @@ func buildAppRules(appID string, services map[string]*mediaService) map[string]a
 				MaxbrDl: sbi.FormatBitRate(int(dl)),
 				// As over Rx: dedicated IMS flows never pre-empt and may be pre-empted.
 				Arp: &arp{PriorityLevel: int32(m.qos.ARPPriority), PreemptCap: "NOT_PREEMPT", PreemptVuln: "PREEMPTABLE"},
+			}
+			if callARP != nil {
+				qd.Arp = callARP
 			}
 			if m.qos.GBR {
 				qd.GbrUl, qd.GbrDl = qd.MaxbrUl, qd.MaxbrDl

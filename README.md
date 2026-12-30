@@ -380,6 +380,7 @@ pcrf:
   # their charging rules, and the ARP of the default bearer and the calls. An
   # Rx session on such an APN without an emergency Service-URN is refused (5066).
   # Phones that are not subscribers, or give no IMSI, can call on these APNs.
+  # The PCF uses the same list as the Emergency DNNs of 5G (N7, N5 servUrn).
   emergency_apns: []        # e.g. ["sos"]
 
 logging:

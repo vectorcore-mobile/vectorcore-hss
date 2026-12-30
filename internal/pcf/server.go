@@ -37,6 +37,7 @@ type Server struct {
 	amPolicy     *amPolicyStore
 	appMu        sync.Mutex
 	appSessions  map[string]*appSession // N5 app session id → session
+	emergencyDNN func(dnn string) bool
 
 	nrf sbi.Registration
 }

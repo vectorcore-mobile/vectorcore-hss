@@ -377,7 +377,7 @@ func main() {
 
 	var pcfSrv *pcf.Server
 	if cfg.PCF.Enabled {
-		pcfSrv = pcf.New(cfg.PCF, store, log)
+		pcfSrv = pcf.New(cfg.PCF, store, log).WithEmergencyDNNs(cfg.PCRF.IsEmergencyAPN)
 		fiveGCNFs = append(fiveGCNFs, pcfSrv)
 	}
 

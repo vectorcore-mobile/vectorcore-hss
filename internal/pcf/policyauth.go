@@ -39,6 +39,7 @@ type appSessionContextReqData struct {
 	MedComponents map[string]*mediaComponent `json:"medComponents,omitempty"`
 	EvSubsc       json.RawMessage            `json:"evSubsc,omitempty"`
 	NotifURI      string                     `json:"notifUri"`
+	ServUrn       string                     `json:"servUrn,omitempty"`
 	SponStatus    string                     `json:"sponStatus,omitempty"`
 	Supi          string                     `json:"supi,omitempty"`
 	Gpsi          string                     `json:"gpsi,omitempty"`
@@ -156,12 +157,11 @@ func (s *Server) handleAppSessionCreate(w http.ResponseWriter, r *http.Request) 
 		writeProblem(w, http.StatusBadRequest, "INVALID_MSG_FORMAT", err.Error())
 		return
 	}
-	rules := buildAppRules(id, services)
 	dropRemoved(req.MedComponents)
 
 	assoc := s.findSMPolicyForUE(req.UeIpv4, req.UeIpv6, req.Dnn)
 	logFields := []zap.Field{zap.String("app_session", id), zap.String("ue_ipv4", req.UeIpv4),
-		zap.String("ue_ipv6", req.UeIpv6), zap.String("dnn", req.Dnn), zap.Int("rules", len(rules))}
+		zap.String("ue_ipv6", req.UeIpv6), zap.String("dnn", req.Dnn)}
 	if assoc == nil {
 		// TS 29.514 §4.2.2.2: "If the PCF fails in executing session binding,
 		// the PCF shall reject the Npcf_PolicyAuthorization_Create service
@@ -173,6 +173,17 @@ func (s *Server) handleAppSessionCreate(w http.ResponseWriter, r *http.Request) 
 		writeProblem(w, http.StatusInternalServerError, "PDU_SESSION_NOT_AVAILABLE", "no SM policy association for the UE address")
 		return
 	}
+	if assoc.Emergency && !emergencyURN(req.ServUrn) {
+		// TS 29.514 §4.2.2.18: "When the new AF session context does not
+		// indicate emergency traffic and the session binding function detects
+		// that the binding is to a PDU session established to the Emergency
+		// DNN, the PCF shall reject the HTTP POST request".
+		s.log.Warn("pcf: N5 app session rejected, no emergency servUrn on an emergency PDU session", logFields...)
+		writeProblem(w, http.StatusForbidden, "UNAUTHORIZED_NON_EMERGENCY_SESSION", "servUrn is not an emergency service URN")
+		return
+	}
+	rules := buildAppRules(id, services, assoc.callARP())
+	logFields = append(logFields, zap.Int("rules", len(rules)))
 
 	sess := &appSession{
 		ID:          id,
@@ -243,10 +254,6 @@ func (s *Server) handleAppSessionPatch(w http.ResponseWriter, r *http.Request) {
 	// within this Npcf_PolicyAuthorization_Update", removing the rest at
 	// once (notifyAppRules sends them as null). A component the merge patch
 	// leaves out is unchanged, so it is part of that information.
-	rules := buildAppRules(id, services)
-	next.Services, next.Rules = services, rules
-	dropRemoved(next.Req.MedComponents)
-
 	assoc, bound := s.getAssociation(next.SMPolicyID)
 	if !bound {
 		// The SM policy is being deleted: bind to the UE's new one, if any.
@@ -259,6 +266,9 @@ func (s *Server) handleAppSessionPatch(w http.ResponseWriter, r *http.Request) {
 		}
 		next.SMPolicyID = assoc.ID
 	}
+	rules := buildAppRules(id, services, assoc.callARP())
+	next.Services, next.Rules = services, rules
+	dropRemoved(next.Req.MedComponents)
 
 	s.appMu.Lock()
 	s.appSessions[id] = &next

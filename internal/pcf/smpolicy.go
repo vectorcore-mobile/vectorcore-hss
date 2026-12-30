@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -108,7 +109,11 @@ type smPolicyAssociation struct {
 	ResourceURI string // absolute URI returned to the SMF in Location
 	Context     smPolicyContextData
 	Decision    smPolicyDecision
+	Emergency   bool // on an Emergency DNN
 }
+
+// defaultSessRuleID names the session rule every decision has.
+const defaultSessRuleID = "sess-default"
 
 type smPolicyNotification struct {
 	ResourceURI      string            `json:"resourceUri"`
@@ -135,6 +140,8 @@ type smPolicyUpdateData struct {
 	SuppFeat                *string          `json:"suppFeat,omitempty"`
 	Ipv4Address             *string          `json:"ipv4Address,omitempty"`
 	Ipv6AddressPrefix       *string          `json:"ipv6AddressPrefix,omitempty"`
+	// RepPolicyCtrlReqTriggers are the policy control request triggers met.
+	RepPolicyCtrlReqTriggers []string `json:"repPolicyCtrlReqTriggers,omitempty"`
 }
 
 func (s *Server) registerSMPolicyRoutes(r chi.Router) {
@@ -193,9 +200,16 @@ func (s *Server) handleSMPolicyUpdate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"cause":"CONTEXT_NOT_FOUND"}`, http.StatusNotFound)
 		return
 	}
-	nextContext, err := mergeSMPolicyContext(r.Body, assoc.Context)
+	nextContext, triggers, err := mergeSMPolicyContext(r.Body, assoc.Context)
 	if err != nil {
 		http.Error(w, `{"cause":"INVALID_REQUEST"}`, http.StatusBadRequest)
+		return
+	}
+	if assoc.Emergency && slices.Contains(triggers, "RES_MO_RE") {
+		// TS 29.512 §4.2.3.9.1: a request "for an IMS Emergency service with
+		// the "repPolicyCtrlReqTriggers" attribute containing the "RES_MO_RE"
+		// value (i.e. UE-initiated resource reservation) shall be rejected".
+		writeProblem(w, http.StatusForbidden, "ERROR_TRAFFIC_MAPPING_INFO_REJECTED", "resource reservation by the UE on an emergency PDU session")
 		return
 	}
 	refreshed, err := s.buildAssociation(r.Context(), nextContext)
@@ -240,19 +254,26 @@ func (s *Server) handleSMPolicyDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) buildAssociation(ctx context.Context, in smPolicyContextData) (*smPolicyAssociation, error) {
-	resolved, err := policy.ResolveSessionPolicy(ctx, s.store, in.Supi, in.Dnn)
+	resolve := policy.ResolveSessionPolicy
+	subsAmbr, subsQos := in.SubsSessAmbr, in.SubsDefQos
+	emergency := s.isEmergencyDNN(in.Dnn)
+	if emergency {
+		// TS 29.512 §4.2.2.9: operator policy only, not the subscription.
+		resolve = policy.ResolveEmergencyPolicy
+		subsAmbr, subsQos = nil, nil
+	}
+	resolved, err := resolve(ctx, s.store, in.Supi, in.Dnn)
 	if err != nil {
 		return nil, err
 	}
-	const defaultSessRuleID = "sess-default"
 	decision := smPolicyDecision{
 		SessRules: map[string]sessionRule{
 			defaultSessRuleID: {
 				SessRuleID:   defaultSessRuleID,
-				AuthSessAmbr: chooseAMBR(in.SubsSessAmbr, &ambr{Uplink: resolved.SessionAMBRUplink, Downlink: resolved.SessionAMBRDownlink}),
+				AuthSessAmbr: chooseAMBR(subsAmbr, &ambr{Uplink: resolved.SessionAMBRUplink, Downlink: resolved.SessionAMBRDownlink}),
 				DefQos: &qos{
-					Var5qi: choose5QI(in.SubsDefQos, resolved.DefaultQos5QI),
-					Arp:    chooseARP(in.SubsDefQos, resolved.DefaultARP, resolved.DefaultPreemptCap, resolved.DefaultPreemptVuln),
+					Var5qi: choose5QI(subsQos, resolved.DefaultQos5QI),
+					Arp:    chooseARP(subsQos, resolved.DefaultARP, resolved.DefaultPreemptCap, resolved.DefaultPreemptVuln),
 				},
 			},
 		},
@@ -296,11 +317,17 @@ func (s *Server) buildAssociation(ctx context.Context, in smPolicyContextData) (
 		}
 		decision.PccRules[rule.ID] = pcc
 	}
+	if emergency && len(decision.PccRules) == 0 {
+		// "shall provision PCC Rules restricting the access to Emergency
+		// Services" (§4.2.2.9).
+		s.log.Warn("pcf: the emergency DNN has no charging rules: access is not restricted to emergency services", zap.String("dnn", in.Dnn))
+	}
 	return &smPolicyAssociation{
-		ID:       newContextID(),
-		seq:      s.assocSeq.Add(1),
-		Context:  in,
-		Decision: decision,
+		Emergency: emergency,
+		ID:        newContextID(),
+		seq:       s.assocSeq.Add(1),
+		Context:   in,
+		Decision:  decision,
 	}, nil
 }
 
@@ -458,15 +485,15 @@ func notificationTarget(base, op string) string {
 	return base + "/" + op
 }
 
-func mergeSMPolicyContext(body io.Reader, base smPolicyContextData) (smPolicyContextData, error) {
+func mergeSMPolicyContext(body io.Reader, base smPolicyContextData) (smPolicyContextData, []string, error) {
 	if body == nil {
-		return base, nil
+		return base, nil, nil
 	}
 	var update smPolicyUpdateData
 	if err := json.NewDecoder(body).Decode(&update); err != nil && err != io.EOF {
-		return smPolicyContextData{}, err
+		return smPolicyContextData{}, nil, err
 	}
-	return applySMPolicyUpdate(base, update), nil
+	return applySMPolicyUpdate(base, update), update.RepPolicyCtrlReqTriggers, nil
 }
 
 func applySMPolicyUpdate(base smPolicyContextData, update smPolicyUpdateData) smPolicyContextData {
