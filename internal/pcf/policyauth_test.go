@@ -211,11 +211,17 @@ func TestN5RegisterInstallsNoRule(t *testing.T) {
 	expectNone(t, l.smf, "SMF")
 }
 
-// Lenient: a registration for a UE with no SM policy here (SMF using another
-// PCF, PCF restarted) is still accepted, since it installs nothing anyway.
-func TestN5RegisterWithoutPDUSessionAccepted(t *testing.T) {
+// TS 29.514 §4.2.2.2: a failed session binding is rejected, also for a
+// session that installs nothing (a registration, or no media at all).
+func TestN5SignallingWithoutPDUSessionRejected(t *testing.T) {
 	l := newN5Lab(t)
-	l.createAppSession("register.json")
+	none := `{"ascReqData":{"notifUri":"` + l.afURL + `/af","suppFeat":"0","ueIpv4":"` + ueA + `"}}`
+	for _, body := range []string{l.fixture("register.json"), none} {
+		code, _, raw := l.do(http.MethodPost, appSessionsPath, "application/json", body)
+		if code != http.StatusInternalServerError || !bytes.Contains(raw, []byte("PDU_SESSION_NOT_AVAILABLE")) {
+			t.Fatalf("got %d %s, want 500 PDU_SESSION_NOT_AVAILABLE", code, raw)
+		}
+	}
 	expectNone(t, l.smf, "SMF")
 }
 

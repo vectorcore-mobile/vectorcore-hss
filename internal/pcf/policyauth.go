@@ -91,7 +91,7 @@ type appSessionContextUpdateDataPatch struct {
 type appSession struct {
 	ID          string
 	ResourceURI string
-	SMPolicyID  string // "" when no SM policy matched (signalling only)
+	SMPolicyID  string
 	Req         appSessionContextReqData
 	Rules       map[string]appRule // pccRuleId → rule
 	// SuppFeat are the features negotiated at creation (TS 29.514 §5.8),
@@ -167,14 +167,15 @@ func (s *Server) handleAppSessionCreate(w http.ResponseWriter, r *http.Request) 
 	logFields := []zap.Field{zap.String("app_session", id), zap.String("ue_ipv4", req.UeIpv4),
 		zap.String("ue_ipv6", req.UeIpv6), zap.String("dnn", req.Dnn), zap.Int("rules", len(rules))}
 	if assoc == nil {
-		if len(rules) > 0 {
-			s.log.Warn("pcf: N5 app session rejected, no SM policy for UE", logFields...)
-			writeProblem(w, http.StatusInternalServerError, "PDU_SESSION_NOT_AVAILABLE", "no SM policy association for the UE address")
-			return
-		}
-		// Signalling only: nothing to install, so a missing PDU session
-		// must not fail the P-CSCF's REGISTER (it answers 412 otherwise).
-		s.log.Warn("pcf: N5 app session without SM policy accepted (signalling only, no rules)", logFields...)
+		// TS 29.514 §4.2.2.2: "If the PCF fails in executing session binding,
+		// the PCF shall reject the Npcf_PolicyAuthorization_Create service
+		// operation with an HTTP "500 Internal Server Error" response
+		// including the "cause" attribute set to
+		// "PDU_SESSION_NOT_AVAILABLE"". TS 29.513 §6.2 says the same. It
+		// applies to a registration (signalling only) too.
+		s.log.Warn("pcf: N5 app session rejected, no SM policy for UE", logFields...)
+		writeProblem(w, http.StatusInternalServerError, "PDU_SESSION_NOT_AVAILABLE", "no SM policy association for the UE address")
+		return
 	}
 
 	sess := &appSession{
@@ -183,15 +184,13 @@ func (s *Server) handleAppSessionCreate(w http.ResponseWriter, r *http.Request) 
 		Req:         req,
 		Rules:       rules,
 		SuppFeat:    negotiateFeatures(req.SuppFeat),
-	}
-	if assoc != nil {
-		sess.SMPolicyID = assoc.ID
+		SMPolicyID:  assoc.ID,
 	}
 	s.appMu.Lock()
 	s.appSessions[id] = sess
 	s.appMu.Unlock()
 
-	if assoc != nil && len(rules) > 0 {
+	if len(rules) > 0 {
 		s.notifyAppRules(r.Context(), assoc, nil, rules)
 	}
 	s.log.Info("pcf: N5 app session created", append(logFields, zap.String("sm_policy", sess.SMPolicyID))...)
@@ -282,31 +281,26 @@ func (s *Server) handleAppSessionPatch(w http.ResponseWriter, r *http.Request) {
 
 	assoc, bound := s.getAssociation(next.SMPolicyID)
 	if !bound {
-		// Unbound so far (registration without a PDU session) or the SM
-		// policy went away: bind again now.
+		// The SM policy is being deleted: bind to the UE's new one, if any.
 		assoc = s.findSMPolicyForUE(next.Req.UeIpv4, next.Req.UeIpv6, next.Req.Dnn)
-		next.SMPolicyID = ""
-		if assoc != nil {
-			next.SMPolicyID = assoc.ID
-		} else if len(rules) > 0 {
+		if assoc == nil {
 			s.log.Warn("pcf: N5 app session update rejected, no SM policy for UE",
 				zap.String("app_session", id), zap.String("ue_ipv4", next.Req.UeIpv4))
 			writeProblem(w, http.StatusInternalServerError, "PDU_SESSION_NOT_AVAILABLE", "no SM policy association for the UE address")
 			return
 		}
+		next.SMPolicyID = assoc.ID
 	}
 
 	s.appMu.Lock()
 	s.appSessions[id] = &next
 	s.appMu.Unlock()
 
-	if assoc != nil {
-		old := cur.Rules
-		if !bound || cur.SMPolicyID != next.SMPolicyID {
-			old = nil // the SMF never got the old rules on this session
-		}
-		s.notifyAppRules(r.Context(), assoc, old, rules)
+	old := cur.Rules
+	if !bound {
+		old = nil // the SMF never got the old rules on this session
 	}
+	s.notifyAppRules(r.Context(), assoc, old, rules)
 	s.log.Info("pcf: N5 app session updated", zap.String("app_session", id),
 		zap.String("sm_policy", next.SMPolicyID), zap.Int("rules", len(rules)))
 	writeAppSession(w, http.StatusOK, &next)
