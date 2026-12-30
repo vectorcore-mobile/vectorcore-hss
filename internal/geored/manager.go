@@ -129,6 +129,13 @@ func (m *Manager) PublishOAMPut(evType EventType, record interface{}) {
 	m.Publish(newEvent(evType, PayloadOAMPut{Record: raw}))
 }
 
+// PublishOAMRekey is PublishOAMPut for a record whose key changed, see
+// PayloadOAMPut.PreviousKey.
+func (m *Manager) PublishOAMRekey(evType EventType, record interface{}, previousKey string) {
+	raw, _ := json.Marshal(record)
+	m.Publish(newEvent(evType, PayloadOAMPut{Record: raw, PreviousKey: previousKey}))
+}
+
 func (m *Manager) PublishOAMDel(evType EventType, id interface{}) {
 	m.Publish(newEvent(evType, PayloadOAMDel{ID: id}))
 }

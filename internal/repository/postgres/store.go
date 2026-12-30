@@ -830,6 +830,21 @@ func (s *Store) UpsertSubscriber(ctx context.Context, rec *models.Subscriber) er
 		Create(rec).Error
 }
 
+// RenameSubscriber gives the subscriber with previousIMSI another IMSI.
+func (s *Store) RenameSubscriber(ctx context.Context, previousIMSI, imsi string) error {
+	defer s.InvalidateCache(previousIMSI)
+	defer s.InvalidateCache(imsi)
+	return s.db.WithContext(ctx).Model(&models.Subscriber{}).
+		Where("imsi = ?", previousIMSI).Update("imsi", imsi).Error
+}
+
+// RenameIMSSubscriber gives the IMS subscriber with previousMSISDN another
+// MSISDN.
+func (s *Store) RenameIMSSubscriber(ctx context.Context, previousMSISDN, msisdn string) error {
+	return s.db.WithContext(ctx).Model(&models.IMSSubscriber{}).
+		Where("msisdn = ?", previousMSISDN).Update("msisdn", msisdn).Error
+}
+
 func (s *Store) DeleteSubscriberByIMSI(ctx context.Context, imsi string) error {
 	s.InvalidateCache(imsi)
 	return s.db.WithContext(ctx).Where("imsi = ?", imsi).Delete(&models.Subscriber{}).Error

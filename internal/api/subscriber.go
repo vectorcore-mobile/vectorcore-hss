@@ -229,7 +229,11 @@ func (s *Server) updateSubscriber(ctx context.Context, input *SubscriberUpdateIn
 		}()
 	}
 	if s.geored != nil {
-		s.geored.PublishOAMPut(geored.EventSubscriberPut, input.Body)
+		if old.IMSI != input.Body.IMSI {
+			s.geored.PublishOAMRekey(geored.EventSubscriberPut, input.Body, old.IMSI)
+		} else {
+			s.geored.PublishOAMPut(geored.EventSubscriberPut, input.Body)
+		}
 	}
 	return s.getSubscriber(ctx, &SubscriberIDInput{ID: input.ID})
 }

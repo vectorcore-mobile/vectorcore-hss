@@ -367,69 +367,112 @@ func applyIMSPCSCF(ctx context.Context, store repository.Repository, p PayloadIM
 	})
 }
 
-func applyOAMRecord(ctx context.Context, store repository.Repository, evType EventType, raw []byte) {
+// oamRekeyStore changes the key of a stored record. The PostgreSQL / SQLite
+// store implements it. No record with the previous key is not an error.
+type oamRekeyStore interface {
+	RenameSubscriber(ctx context.Context, previousIMSI, imsi string) error
+	RenameIMSSubscriber(ctx context.Context, previousMSISDN, msisdn string) error
+}
+
+// applyOAMRekey gives the record that this node has under the previous key the
+// new one, so that the Upsert finds it. It keeps its ID, and with that its
+// state and what refers to it, as on the node of the change.
+func applyOAMRekey(ctx context.Context, store repository.Repository, evType EventType, p PayloadOAMPut) error {
+	st, ok := store.(oamRekeyStore)
+	if !ok || p.PreviousKey == "" {
+		return nil
+	}
 	switch evType {
 	case EventSubscriberPut:
 		var rec models.Subscriber
-		if err := unmarshalInto(raw, &rec); err == nil {
-			_ = store.UpsertSubscriber(ctx, &rec)
+		if err := unmarshalInto(p.Record, &rec); err != nil {
+			return err
 		}
+		return st.RenameSubscriber(ctx, p.PreviousKey, rec.IMSI)
+	case EventIMSSubPut:
+		var rec models.IMSSubscriber
+		if err := unmarshalInto(p.Record, &rec); err != nil {
+			return err
+		}
+		return st.RenameIMSSubscriber(ctx, p.PreviousKey, rec.MSISDN)
+	}
+	return nil
+}
+
+func applyOAMRecord(ctx context.Context, store repository.Repository, evType EventType, raw []byte) error {
+	switch evType {
+	case EventSubscriberPut:
+		var rec models.Subscriber
+		if err := unmarshalInto(raw, &rec); err != nil {
+			return err
+		}
+		return store.UpsertSubscriber(ctx, &rec)
 	case EventSubscriberDel:
 		var p PayloadOAMDel
-		if err := unmarshalInto(raw, &p); err == nil {
-			if imsi, ok := p.ID.(string); ok {
-				_ = store.DeleteSubscriberByIMSI(ctx, imsi)
-			}
+		if err := unmarshalInto(raw, &p); err != nil {
+			return err
+		}
+		if imsi, ok := p.ID.(string); ok {
+			return store.DeleteSubscriberByIMSI(ctx, imsi)
 		}
 	case EventAUCPut:
 		var rec models.AUC
-		if err := unmarshalInto(raw, &rec); err == nil {
-			_ = store.UpsertAUC(ctx, &rec)
+		if err := unmarshalInto(raw, &rec); err != nil {
+			return err
 		}
+		return store.UpsertAUC(ctx, &rec)
 	case EventAUCDel:
 		var p PayloadOAMDel
-		if err := unmarshalInto(raw, &p); err == nil {
-			if id, ok := toInt(p.ID); ok {
-				_ = store.DeleteAUCByID(ctx, id)
-			}
+		if err := unmarshalInto(raw, &p); err != nil {
+			return err
+		}
+		if id, ok := toInt(p.ID); ok {
+			return store.DeleteAUCByID(ctx, id)
 		}
 	case EventAPNPut:
 		var rec models.APN
-		if err := unmarshalInto(raw, &rec); err == nil {
-			_ = store.UpsertAPN(ctx, &rec)
+		if err := unmarshalInto(raw, &rec); err != nil {
+			return err
 		}
+		return store.UpsertAPN(ctx, &rec)
 	case EventAPNDel:
 		var p PayloadOAMDel
-		if err := unmarshalInto(raw, &p); err == nil {
-			if id, ok := toInt(p.ID); ok {
-				_ = store.DeleteAPNByID(ctx, id)
-			}
+		if err := unmarshalInto(raw, &p); err != nil {
+			return err
+		}
+		if id, ok := toInt(p.ID); ok {
+			return store.DeleteAPNByID(ctx, id)
 		}
 	case EventIMSSubPut:
 		var rec models.IMSSubscriber
-		if err := unmarshalInto(raw, &rec); err == nil {
-			_ = store.UpsertIMSSubscriber(ctx, &rec)
+		if err := unmarshalInto(raw, &rec); err != nil {
+			return err
 		}
+		return store.UpsertIMSSubscriber(ctx, &rec)
 	case EventIMSSubDel:
 		var p PayloadOAMDel
-		if err := unmarshalInto(raw, &p); err == nil {
-			if msisdn, ok := p.ID.(string); ok {
-				_ = store.DeleteIMSSubscriberByMSISDN(ctx, msisdn)
-			}
+		if err := unmarshalInto(raw, &p); err != nil {
+			return err
+		}
+		if msisdn, ok := p.ID.(string); ok {
+			return store.DeleteIMSSubscriberByMSISDN(ctx, msisdn)
 		}
 	case EventEIRPut:
 		var rec models.EIR
-		if err := unmarshalInto(raw, &rec); err == nil {
-			_ = store.UpsertEIR(ctx, &rec)
+		if err := unmarshalInto(raw, &rec); err != nil {
+			return err
 		}
+		return store.UpsertEIR(ctx, &rec)
 	case EventEIRDel:
 		var p PayloadOAMDel
-		if err := unmarshalInto(raw, &p); err == nil {
-			if id, ok := toInt(p.ID); ok {
-				_ = store.DeleteEIRByID(ctx, id)
-			}
+		if err := unmarshalInto(raw, &p); err != nil {
+			return err
+		}
+		if id, ok := toInt(p.ID); ok {
+			return store.DeleteEIRByID(ctx, id)
 		}
 	}
+	return nil
 }
 
 // ── Non-3GPP / handover state ─────────────────────────────────────────────────

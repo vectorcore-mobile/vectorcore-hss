@@ -227,6 +227,10 @@ type PayloadShSubscriptionsOfAS struct {
 // models here (would create a cycle since models has no knowledge of geored).
 type PayloadOAMPut struct {
 	Record json.RawMessage `json:"record"`
+	// PreviousKey is set when the change gave the record another key: the
+	// IMSI of a subscriber or the MSISDN of an IMS subscriber before it. The
+	// peer finds its record by it. Older nodes ignore it.
+	PreviousKey string `json:"previous_key,omitempty"`
 }
 
 type PayloadOAMDel struct {

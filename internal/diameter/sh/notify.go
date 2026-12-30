@@ -177,7 +177,7 @@ func (h *Handlers) NotifyPublicIdentitiesRemoved(ctx context.Context, before, af
 	if err == nil {
 		var has []ims.PublicIdentity
 		if has, err = ims.CxPublicIdentities(after, afterIFC, h.mcc, h.mnc); err == nil {
-			h.notifyIdentitiesRemoved(ctx, before.MSISDN, subs, func(identity string) bool {
+			h.notifyIdentitiesRemoved(ctx, after.MSISDN, subs, func(identity string) bool {
 				if containsIdentity(has, identity) {
 					return false
 				}
@@ -239,7 +239,8 @@ func (h *Handlers) notifyIdentitiesRemoved(ctx context.Context, msisdn string, s
 		return
 	}
 	for _, s := range gone {
-		// The peer has them under the MSISDN before the change.
+		// The peer has got the change of the subscriber before, so it has them
+		// under the MSISDN after it.
 		h.pub.PublishShSubscription(geored.PayloadShSubscription{MSISDN: msisdn, DataReference: s.DataReference,
 			ServiceIndication: s.ServiceIndication, OriginHost: s.OriginHost, UserIdentity: s.UserIdentity,
 			LastModified: now.UTC(), Deleted: true})

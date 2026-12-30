@@ -168,14 +168,19 @@ func TestPGWIdentityRoutes(t *testing.T) {
 	}
 }
 
-type georedRec struct{ del []string }
+type georedRec struct{ del, puts, rekeys []string }
 
 func (g *georedRec) Status() []geored.PeerStatus                     { return nil }
 func (g *georedRec) TriggerResync(context.Context)                   {}
 func (g *georedRec) TriggerResyncPeer(context.Context, string) error { return nil }
-func (g *georedRec) PublishOAMPut(geored.EventType, interface{})     {}
-func (g *georedRec) PublishOAMDel(geored.EventType, interface{})     {}
-func (g *georedRec) PublishPGWIdentityDel(imsi, apn string)          { g.del = append(g.del, imsi+"/"+apn) }
+func (g *georedRec) PublishOAMPut(t geored.EventType, _ interface{}) {
+	g.puts = append(g.puts, string(t))
+}
+func (g *georedRec) PublishOAMRekey(t geored.EventType, _ interface{}, prev string) {
+	g.rekeys = append(g.rekeys, string(t)+"/"+prev)
+}
+func (g *georedRec) PublishOAMDel(geored.EventType, interface{}) {}
+func (g *georedRec) PublishPGWIdentityDel(imsi, apn string)      { g.del = append(g.del, imsi+"/"+apn) }
 
 func TestDeletePGWIdentityPublishesGeored(t *testing.T) {
 	s := newTestServer(t)

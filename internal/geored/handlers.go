@@ -229,11 +229,18 @@ func applyEvent(ctx context.Context, store repository.Repository, e Event, log *
 			log.Warn("geored: bad OAM put payload", zap.String("type", string(e.Type)), zap.Error(err))
 			return
 		}
-		applyOAMRecord(ctx, store, e.Type, oam.Record)
+		if err := applyOAMRekey(ctx, store, e.Type, oam); err != nil {
+			log.Error("geored: change of the record key not applied", zap.String("type", string(e.Type)), zap.Error(err))
+		}
+		if err := applyOAMRecord(ctx, store, e.Type, oam.Record); err != nil {
+			log.Error("geored: OAM change not applied", zap.String("type", string(e.Type)), zap.Error(err))
+		}
 
 	// OAM Del events carry a PayloadOAMDel with the record ID.
 	case EventSubscriberDel, EventAUCDel, EventAPNDel, EventIMSSubDel, EventEIRDel:
-		applyOAMRecord(ctx, store, e.Type, e.Payload)
+		if err := applyOAMRecord(ctx, store, e.Type, e.Payload); err != nil {
+			log.Error("geored: OAM delete not applied", zap.String("type", string(e.Type)), zap.Error(err))
+		}
 
 	default:
 		log.Warn("geored: unknown event type", zap.String("type", string(e.Type)))

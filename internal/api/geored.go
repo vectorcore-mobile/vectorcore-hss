@@ -22,6 +22,7 @@ type GeoredManager interface {
 	TriggerResync(ctx context.Context)
 	TriggerResyncPeer(ctx context.Context, nodeID string) error
 	PublishOAMPut(evType geored.EventType, record interface{})
+	PublishOAMRekey(evType geored.EventType, record interface{}, previousKey string)
 	PublishOAMDel(evType geored.EventType, id interface{})
 	PublishPGWIdentityDel(imsi, apn string)
 }

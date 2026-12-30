@@ -148,6 +148,26 @@ func TestNotifyPublicIdentitiesRemovedMSISDN(t *testing.T) {
 	}
 }
 
+// The peers get the deletions under the new MSISDN: they have applied the
+// change of the subscriber by then.
+func TestNotifyPublicIdentitiesRemovedReplicatesNewMSISDN(t *testing.T) {
+	store := newRepoStore()
+	h := newShTestHandlers(store)
+	pub := &shPub{}
+	h.pub = pub
+	capturePNR(h)
+	requireResultCode(t, snr(t, h, buildSNR(testTelPlus, SubsReqTypeSubscribe, testSI)), diam.Success)
+	pub.subs = nil
+	before := *store.byMSISDN[testMSISDN]
+	after := before
+	after.MSISDN = "15550199"
+	ifc := &models.IFCProfile{IFCProfileID: 1, XMLData: identityTemplate}
+	h.NotifyPublicIdentitiesRemoved(context.Background(), &before, &after, ifc, ifc, true)
+	if len(pub.subs) != 1 || !pub.subs[0].Deleted || pub.subs[0].MSISDN != after.MSISDN || pub.subs[0].UserIdentity != testTelPlus {
+		t.Fatalf("replicated %+v", pub.subs)
+	}
+}
+
 // An iFC profile that cannot be read removes nothing.
 func TestNotifyPublicIdentitiesRemovedUnreadableProfile(t *testing.T) {
 	store := newRepoStore()
