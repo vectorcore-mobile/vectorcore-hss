@@ -29,6 +29,8 @@ type Repository interface {
 	// AUC
 	GetAUCByIMSI(ctx context.Context, imsi string) (*models.AUC, error)
 	GetAUCByID(ctx context.Context, aucID int) (*models.AUC, error)
+	// AtomicGetAndIncrementSQN adds delta to the stored SQN, the last one used,
+	// and returns the row with the new value.
 	AtomicGetAndIncrementSQN(ctx context.Context, aucID int, delta int64) (*models.AUC, error)
 	ResyncSQN(ctx context.Context, aucID int, newSQN int64) error
 	GetAlgorithmProfile(ctx context.Context, id int64) (*models.AlgorithmProfile, error)

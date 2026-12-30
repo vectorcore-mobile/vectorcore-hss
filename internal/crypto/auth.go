@@ -55,10 +55,14 @@ func GenerateEUTRANVectors(auc *models.AUC, profile *models.AlgorithmProfile, pl
 		return nil, fmt.Errorf("PLMN must be 3 bytes, got %d", len(plmn))
 	}
 
-	before, err := store.AtomicGetAndIncrementSQN(ctx, auc.AUCID, int64(n)*32)
+	updated, err := store.AtomicGetAndIncrementSQN(ctx, auc.AUCID, int64(n)*32)
 	if err != nil {
 		return nil, fmt.Errorf("increment SQN: %w", err)
 	}
+	// TS 33.102 §C.1.1.2: "SEQHE is incremented by 1, and the new counter value
+	// is used to generate the next authentication vector". The stored SQN is the
+	// one of the last vector of the batch.
+	firstSQN := updated.SQN - int64(n-1)*32
 
 	start := time.Now()
 	vectors := make([]EUTRANVector, n)
@@ -70,7 +74,7 @@ func GenerateEUTRANVectors(auc *models.AUC, profile *models.AlgorithmProfile, pl
 			return nil, err
 		}
 		for i := uint32(0); i < n; i++ {
-			sqn := uint64(before.SQN + int64(i)*32)
+			sqn := uint64(firstSQN + int64(i)*32)
 			v, err := GenerateEUTRANVectorCustom(ki, opc, amf, sqn, plmn, pc)
 			if err != nil {
 				return nil, fmt.Errorf("generate vector %d: %w", i, err)
@@ -84,7 +88,7 @@ func GenerateEUTRANVectors(auc *models.AUC, profile *models.AlgorithmProfile, pl
 			return nil, fmt.Errorf("new cipher: %w", err)
 		}
 		for i := uint32(0); i < n; i++ {
-			sqn := uint64(before.SQN + int64(i)*32)
+			sqn := uint64(firstSQN + int64(i)*32)
 			v, err := cipher.GenerateEutranVector(ki, opc, sqn, plmn)
 			if err != nil {
 				return nil, fmt.Errorf("generate vector %d: %w", i, err)

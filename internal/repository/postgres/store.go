@@ -124,20 +124,21 @@ func (s *Store) GetAlgorithmProfile(ctx context.Context, id int64) (*models.Algo
 }
 
 func (s *Store) AtomicGetAndIncrementSQN(ctx context.Context, aucID int, delta int64) (*models.AUC, error) {
-	var before models.AUC
+	var row models.AUC
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&before, aucID).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&row, aucID).Error; err != nil {
 			return err
 		}
-		return tx.Model(&before).Update("sqn", before.SQN+delta).Error
+		row.SQN += delta
+		return tx.Model(&row).Update("sqn", row.SQN).Error
 	})
 	if err != nil {
 		return nil, err
 	}
-	if before.IMSI != nil {
-		s.InvalidateCache(*before.IMSI)
+	if row.IMSI != nil {
+		s.InvalidateCache(*row.IMSI)
 	}
-	return &before, nil
+	return &row, nil
 }
 
 func (s *Store) ResyncSQN(ctx context.Context, aucID int, newSQN int64) error {
