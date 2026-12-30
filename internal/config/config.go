@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"log"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -23,6 +24,7 @@ type Config struct {
 	FiveGC    FiveGCConfig    `yaml:"5gc"`
 	UDM       UDMConfig       `yaml:"udm"`
 	PCF       PCFConfig       `yaml:"pcf"`
+	AUSF      AUSFConfig      `yaml:"-"` // from 5gc.ausf and 5gc.sbi only
 	Admission AdmissionConfig `yaml:"admission"`
 	Timeouts  TimeoutConfig   `yaml:"timeouts"`
 	S6c       S6cConfig       `yaml:"s6c"`
@@ -117,10 +119,40 @@ type FiveGCPCFConfig struct {
 	FiveGCNFConfig `yaml:",inline"`
 }
 
+// FiveGCAUSFConfig is 5gc.ausf. The lifetime and the maximum number of
+// authentication contexts are our choices, not 3GPP values.
+type FiveGCAUSFConfig struct {
+	FiveGCNFConfig `yaml:",inline"`
+	// UDMAddress is the API root of the UDM, e.g. "http://10.0.0.5:7777".
+	// Empty uses the UDM in this process.
+	UDMAddress string `yaml:"udm_address"`
+	// AuthContextTTL is how long an unconfirmed authentication is kept.
+	AuthContextTTL time.Duration `yaml:"auth_context_ttl"`
+	// MaxAuthContexts limits the authentications in progress.
+	MaxAuthContexts int `yaml:"max_auth_contexts"`
+	// AllowedServingPLMNs lists the PLMNs (MCC then MNC, e.g. "00101") whose
+	// serving network name is accepted. Empty: the home PLMN only.
+	AllowedServingPLMNs []string `yaml:"allowed_serving_plmns"`
+}
+
 type FiveGCConfig struct {
-	SBI FiveGCSBIConfig `yaml:"sbi"`
-	UDM FiveGCUDMConfig `yaml:"udm"`
-	PCF FiveGCPCFConfig `yaml:"pcf"`
+	SBI  FiveGCSBIConfig  `yaml:"sbi"`
+	UDM  FiveGCUDMConfig  `yaml:"udm"`
+	PCF  FiveGCPCFConfig  `yaml:"pcf"`
+	AUSF FiveGCAUSFConfig `yaml:"ausf"`
+}
+
+// AUSFConfig is the AUSF's own settings with the shared 5gc.sbi settings.
+type AUSFConfig struct {
+	FiveGCAUSFConfig
+	BindAddress      string
+	BindPort         int
+	AdvertiseAddress string
+	TLSCertFile      string
+	TLSKeyFile       string
+	OAuth2Enabled    bool
+	OAuth2Bypass     bool
+	SBIClient        SBIClientConfig
 }
 
 // UDMConfig controls the 5G UDR/UDM listener (Nudm SBI interfaces).
@@ -378,7 +410,13 @@ func Load(path string) (*Config, error) {
 	if err := yaml.Unmarshal(data, cfg); err != nil {
 		return nil, fmt.Errorf("config: parse: %w", err)
 	}
+	if err := checkLegacyWithAUSF(cfg); err != nil {
+		return nil, err
+	}
 	normalizeFiveGC(cfg)
+	if err := validateAUSF(&cfg.AUSF, cfg.UDM.Enabled); err != nil {
+		return nil, err
+	}
 	if cfg.HSS.OriginHost == "" {
 		return nil, fmt.Errorf("config: hss.OriginHost is required")
 	}
@@ -486,10 +524,78 @@ func normalizeFiveGC(cfg *Config) {
 	cfg.PCF.OAuth2Enabled = cfg.FiveGC.SBI.OAuth2Enabled
 	cfg.PCF.OAuth2Bypass = cfg.FiveGC.SBI.OAuth2Bypass
 	cfg.PCF.SBIClient = cfg.FiveGC.SBI.Client
+
+	cfg.AUSF = AUSFConfig{
+		FiveGCAUSFConfig: cfg.FiveGC.AUSF,
+		BindAddress:      cfg.FiveGC.SBI.BindAddress,
+		BindPort:         cfg.FiveGC.SBI.BindPort,
+		AdvertiseAddress: cfg.FiveGC.SBI.AdvertiseAddress,
+		TLSCertFile:      cfg.FiveGC.SBI.TLSCertFile,
+		TLSKeyFile:       cfg.FiveGC.SBI.TLSKeyFile,
+		OAuth2Enabled:    cfg.FiveGC.SBI.OAuth2Enabled,
+		OAuth2Bypass:     cfg.FiveGC.SBI.OAuth2Bypass,
+		SBIClient:        cfg.FiveGC.SBI.Client,
+	}
+}
+
+// checkLegacyWithAUSF refuses an enabled AUSF together with a UDM or PCF that
+// is only enabled in the older top-level udm: / pcf: blocks. normalizeFiveGC
+// replaces those blocks once 5gc: is in use, so the UDM or PCF would be
+// turned off without a word.
+func checkLegacyWithAUSF(cfg *Config) error {
+	if !cfg.FiveGC.AUSF.Enabled {
+		return nil
+	}
+	if cfg.UDM.Enabled && !cfg.FiveGC.UDM.Enabled {
+		return fmt.Errorf("config: 5gc.ausf cannot be used with the top-level udm: block; move the UDM settings to 5gc.udm and 5gc.sbi")
+	}
+	if cfg.PCF.Enabled && !cfg.FiveGC.PCF.Enabled {
+		return fmt.Errorf("config: 5gc.ausf cannot be used with the top-level pcf: block; move the PCF settings to 5gc.pcf and 5gc.sbi")
+	}
+	return nil
+}
+
+func validateAUSF(cfg *AUSFConfig, udmEnabled bool) error {
+	if !cfg.Enabled {
+		return nil
+	}
+	if cfg.AuthContextTTL == 0 {
+		cfg.AuthContextTTL = 30 * time.Second
+	}
+	if cfg.MaxAuthContexts == 0 {
+		cfg.MaxAuthContexts = 10000
+	}
+	if cfg.AuthContextTTL < 0 || cfg.MaxAuthContexts < 0 {
+		return fmt.Errorf("config: 5gc.ausf.auth_context_ttl and max_auth_contexts must not be negative")
+	}
+	if cfg.OAuth2Enabled && !cfg.OAuth2Bypass {
+		return fmt.Errorf("config: 5gc.ausf does not work with 5gc.sbi.oauth2_enabled and without oauth2_bypass yet: the AUSF has no OAuth2 token to send to the UDM")
+	}
+	for _, p := range cfg.AllowedServingPLMNs {
+		if (len(p) != 5 && len(p) != 6) || strings.Trim(p, "0123456789") != "" {
+			return fmt.Errorf("config: 5gc.ausf.allowed_serving_plmns: %q is not an MCC and MNC of 5 or 6 digits", p)
+		}
+	}
+	cfg.UDMAddress = strings.TrimRight(strings.TrimSpace(cfg.UDMAddress), "/")
+	if cfg.UDMAddress == "" {
+		if !udmEnabled {
+			return fmt.Errorf("config: 5gc.ausf needs a UDM: enable 5gc.udm or set 5gc.ausf.udm_address")
+		}
+		if cfg.TLSCertFile != "" {
+			return fmt.Errorf("config: 5gc.ausf.udm_address is required with TLS, and the UDM's certificate must be valid for it")
+		}
+		return nil
+	}
+	u, err := url.Parse(cfg.UDMAddress)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
+		return fmt.Errorf("config: 5gc.ausf.udm_address %q is not an API root such as http://10.0.0.5:7777", cfg.UDMAddress)
+	}
+	return nil
 }
 
 func fiveGCConfigured(cfg FiveGCConfig) bool {
-	return cfg.UDM.Enabled || cfg.PCF.Enabled ||
+	// Only an enabled AUSF counts, so that a disabled one changes nothing.
+	return cfg.UDM.Enabled || cfg.PCF.Enabled || cfg.AUSF.Enabled ||
 		cfg.SBI.BindAddress != "" || cfg.SBI.BindPort != 0 ||
 		cfg.UDM.NRFAddress != "" || cfg.PCF.NRFAddress != "" ||
 		cfg.UDM.NFInstanceID != "" || cfg.PCF.NFInstanceID != "" ||
