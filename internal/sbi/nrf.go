@@ -31,7 +31,7 @@ type NFService struct {
 	Scheme            string       `json:"scheme"`
 	NFServiceStatus   string       `json:"nfServiceStatus"`
 	IPEndPoints       []IPEndPoint `json:"ipEndPoints"`
-	APIPrefix         string       `json:"apiPrefix"`
+	APIPrefix         string       `json:"apiPrefix,omitempty"`
 }
 
 type APIVersion struct {
