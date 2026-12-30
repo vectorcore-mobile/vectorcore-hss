@@ -53,6 +53,8 @@ func TestErrorAnswers(t *testing.T) {
 		"body":               {"POST", ueau + "imsi-001010000000001" + gen, "<", 400, "INVALID_MSG_FORMAT", ""},
 		"no SNN":             {"POST", ueau + "imsi-001010000000001" + gen, "{}", 400, "MANDATORY_IE_MISSING", "/servingNetworkName"},
 		"no ausfInstanceId":  {"POST", ueau + "imsi-001010000000001" + gen, strings.Replace(good, "ausfInstanceId", "x", 1), 400, "MANDATORY_IE_MISSING", "/ausfInstanceId"},
+		"CAG cell":           {"POST", ueau + "imsi-001010000000001" + gen, strings.Replace(good, "{", `{"cellCagInfo":["0000000a"],`, 1), 403, "AUTHENTICATION_REJECTED", ""},
+		"Disaster Roaming":   {"POST", ueau + "imsi-001010000000001" + gen, strings.Replace(good, "{", `{"disasterRoamingInd":true,`, 1), 403, "AUTHENTICATION_REJECTED", ""},
 		"wrong SNN":          {"POST", ueau + "imsi-001010000000001" + gen, strings.Replace(good, "5G:mnc001", "5G:mnc1", 1), 400, "MANDATORY_IE_INCORRECT", "/servingNetworkName"},
 
 		"AUTS": {"POST", ueau + "imsi-001010000000001" + gen, resync, 400, "OPTIONAL_IE_INCORRECT", "/resynchronizationInfo"},

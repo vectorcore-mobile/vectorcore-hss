@@ -30,6 +30,8 @@ type authRequest struct {
 	ServingNetworkName    string      `json:"servingNetworkName"`
 	AUSFInstanceID        string      `json:"ausfInstanceId"`
 	ResynchronizationInfo *resyncInfo `json:"resynchronizationInfo,omitempty"`
+	CellCagInfo           []string    `json:"cellCagInfo,omitempty"`
+	DisasterRoamingInd    bool        `json:"disasterRoamingInd,omitempty"`
 }
 
 type resyncInfo struct {
@@ -94,6 +96,18 @@ func (s *Server) handleGenerateAuthData(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		s.log.Error("udm: auth db error", append(metaFields, zap.String("imsi", imsi), zap.Error(err))...)
 		systemFailure(w)
+		return
+	}
+
+	// TS 29.503 §5.4.2.2.2 step 2b: 403 if "none of the CAG IDs in the CAG cell
+	// match any of the CAG IDs in the allowed CAG list" (our subscriptions have
+	// no such list) or for "roaming restrictions". TS 33.501 §6.1.2: "For the
+	// Disaster Roaming, the UDM shall check the local configuration"; we have
+	// none that allows it.
+	if len(req.CellCagInfo) > 0 || req.DisasterRoamingInd {
+		s.log.Warn("udm: auth refused", append(metaFields, zap.String("imsi", imsi),
+			zap.Strings("cag_cell", req.CellCagInfo), zap.Bool("disaster_roaming", req.DisasterRoamingInd))...)
+		problemJSON(w, http.StatusForbidden, "AUTHENTICATION_REJECTED", "CAG cell or Disaster Roaming is not allowed")
 		return
 	}
 

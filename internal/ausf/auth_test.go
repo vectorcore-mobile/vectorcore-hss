@@ -549,3 +549,25 @@ func TestHTTPErrors(t *testing.T) {
 		}
 	}
 }
+
+// TS 33.501 §6.1.2 (Disaster Roaming), TS 29.509 table 6.1.6.2.2-1 (CAG).
+func TestDisasterRoamingAndCAG(t *testing.T) {
+	_, udm, h, _ := newTestServer(t, testConfig())
+	with := func(member string) string {
+		return strings.Replace(infoBody(testSUPI, testSNN), "{", "{"+member+",", 1)
+	}
+	post := func(member string) *httptest.ResponseRecorder {
+		return do(h, "POST", "/nausf-auth/v1/ue-authentications", with(member))
+	}
+	wantHTTPProblem(t, post(`"disasterRoamingInd":true`), 403, "SERVING_NETWORK_NOT_AUTHORIZED")
+	wantHTTPProblem(t, post(`"cellCagInfo":["0000000a","x"]`), 400, "OPTIONAL_IE_INCORRECT")
+	if len(udm.requests) != 0 {
+		t.Fatal("the UDM was asked")
+	}
+	if rec := post(`"disasterRoamingInd":false`); rec.Code != 201 || udm.requests[0].CellCagInfo != nil {
+		t.Errorf("without Disaster Roaming: %d %+v", rec.Code, udm.requests)
+	}
+	if rec := post(`"cellCagInfo":["0000000a"]`); rec.Code != 201 || len(udm.requests[1].CellCagInfo) != 1 || udm.requests[1].CellCagInfo[0] != "0000000a" {
+		t.Errorf("CAG cell: %d %+v", rec.Code, udm.requests)
+	}
+}

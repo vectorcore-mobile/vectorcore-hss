@@ -292,6 +292,7 @@ With `5gc.ausf.enabled: true` the AMF can authenticate UEs through VectorCore it
 - The result is reported to the UDM before the AMF gets its answer. If that fails, it is logged and the AMF still gets the result, with the key for a successful authentication (TS 33.501 §6.1.3.2.0).
 - A vector can be tried once. A UE has one authentication per serving network; a new one replaces it.
 - Authentications in progress are in memory for `auth_context_ttl`, at most `max_auth_contexts`. A restart loses them and the UE tries again. They are not replicated by GeoRed: `Location` and the link have this node's address (`5gc.sbi.advertise_address`), so that the confirmation reaches the same node.
+- Disaster Roaming is refused (`403`). The CAG identifiers of a CAG cell go to the UDM; ours has no allowed CAG list in the subscription and refuses them (`403 AUTHENTICATION_REJECTED`).
 - Not supported: EAP-AKA' and the other EAP methods, `rg-authentications`, `prose-authentications`, SoR and UPU protection.
 - VectorCore does not start with the AUSF and: no UDM; `oauth2_enabled: true` without `oauth2_bypass`, as the AUSF has no token for the UDM; TLS without `udm_address`; or a UDM or PCF configured in the older top-level `udm:` / `pcf:` blocks.
 

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"regexp"
@@ -28,6 +29,7 @@ var (
 	randPattern    = regexp.MustCompile(`^[A-Fa-f0-9]{32}$`)
 	autsPattern    = regexp.MustCompile(`^[A-Fa-f0-9]{28}$`)
 	resStarPattern = randPattern
+	cagPattern     = regexp.MustCompile(`^[A-Fa-f0-9]{8}$`) // TS 29.571 CagId
 	origNetPattern = regexp.MustCompile(`^([0-9]{3})-([0-9]{2,3})(?:-([A-Fa-f0-9]{11}))?[ \t]*(?:;.*)?$`)
 )
 
@@ -39,6 +41,8 @@ type authenticationInfo struct {
 	SupiOrSuci            string      `json:"supiOrSuci"`
 	ServingNetworkName    string      `json:"servingNetworkName"`
 	ResynchronizationInfo *resyncInfo `json:"resynchronizationInfo"`
+	CellCagInfo           []string    `json:"cellCagInfo"`
+	DisasterRoamingInd    bool        `json:"disasterRoamingInd"`
 }
 
 // ueAuthenticationCtx is TS 29.509 table 6.1.6.2.3-1.
@@ -110,6 +114,13 @@ func (s *Server) handleAuthenticate(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, what, p, ue, snn)
 		return
 	}
+	if req.DisasterRoamingInd {
+		// TS 33.501 §6.1.2: "For the Disaster Roaming, the AUSF shall check the
+		// local configuration and, if allowed", ask the UDM. We have no
+		// configuration that allows it.
+		s.fail(w, r, what, newProblem(http.StatusForbidden, causeServingNetworkNotAuthorized, "Disaster Roaming is not allowed"), ue, snn)
+		return
+	}
 	if s.store.full() {
 		s.fail(w, r, what, newProblem(http.StatusInternalServerError, causeInsufficientResources, errStoreFull.Error()), ue, snn)
 		return
@@ -121,6 +132,7 @@ func (s *Server) handleAuthenticate(w http.ResponseWriter, r *http.Request) {
 		ServingNetworkName:    req.ServingNetworkName,
 		AUSFInstanceID:        s.cfg.NFInstanceID,
 		ResynchronizationInfo: req.ResynchronizationInfo,
+		CellCagInfo:           req.CellCagInfo,
 	})
 	if err != nil {
 		s.fail(w, r, "no vector from the UDM", err, ue, snn)
@@ -171,6 +183,11 @@ func (req *authenticationInfo) check() *problem {
 		}
 		if !autsPattern.MatchString(ri.Auts) {
 			return badIE(causeOptionalIEIncorrect, "/resynchronizationInfo/auts", "not 14 bytes in hexadecimal")
+		}
+	}
+	for i, id := range req.CellCagInfo {
+		if !cagPattern.MatchString(id) {
+			return badIE(causeOptionalIEIncorrect, fmt.Sprintf("/cellCagInfo/%d", i), "not a CAG identifier")
 		}
 	}
 	return nil

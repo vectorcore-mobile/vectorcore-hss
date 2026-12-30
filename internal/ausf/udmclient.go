@@ -42,6 +42,9 @@ type authInfoRequest struct {
 	ServingNetworkName    string      `json:"servingNetworkName"`
 	AUSFInstanceID        string      `json:"ausfInstanceId"`
 	ResynchronizationInfo *resyncInfo `json:"resynchronizationInfo,omitempty"`
+	// CellCagInfo are the CAG identifiers of a CAG cell, for the check of the
+	// UDM (TS 29.503 §5.4.2.2.2 step 2b).
+	CellCagInfo []string `json:"cellCagInfo,omitempty"`
 }
 
 // resyncInfo is TS 29.503 table 6.3.6.2.6-1.
