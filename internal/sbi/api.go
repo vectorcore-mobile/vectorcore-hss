@@ -43,6 +43,11 @@ func MountAPI(r chi.Router, base, varPrefix string, methods []string, routes fun
 	})
 	routes(api)
 	r.Mount(base, api)
+	// Outside the mounted APIs. Table 5.2.7.2-1, INVALID_API: "The HTTP request
+	// contains an unsupported API name or API version in the URI."
+	r.NotFound(func(w http.ResponseWriter, _ *http.Request) {
+		writeHTTPProblem(w, http.StatusBadRequest, "INVALID_API", "no such API name or version")
+	})
 }
 
 const mergePatch = "application/merge-patch+json"

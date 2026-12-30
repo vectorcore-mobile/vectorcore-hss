@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -85,6 +87,21 @@ func TestRouterMountsEveryNF(t *testing.T) {
 			r := s.router()
 			if rec := get(r, "/health"); rec.Code != http.StatusOK || rec.Body.String() != c.health {
 				t.Errorf("/health: %d %s, want %s", rec.Code, rec.Body, c.health)
+			}
+			for path, want := range map[string]string{ // TS 29.500 table 5.2.7.2-1
+				"/nudm-uecm/v9/imsi-001010000000001/registrations": `400 "cause":"INVALID_API"`,
+				"/nsmf-pdusession/v1/sm-contexts":                  `400 "cause":"INVALID_API"`,
+				"/nudm-uecm/v1/imsi-001010000000001/x":             `404 "cause":"RESOURCE_URI_STRUCTURE_NOT_FOUND"`,
+				"/npcf-smpolicycontrol/v1/x":                       `404 "title":"Not Found"`,
+			} {
+				if len(c.nfs) == 1 || c.nfs[1] == NF(f) {
+					break // not both the UDM and the PCF
+				}
+				rec := get(r, path)
+				if status, member, _ := strings.Cut(want, " "); strconv.Itoa(rec.Code) != status || !strings.Contains(rec.Body.String(), member) ||
+					rec.Header().Get("Content-Type") != "application/problem+json" {
+					t.Errorf("%s: %d %s, want %s", path, rec.Code, rec.Body, want)
+				}
 			}
 			for _, nf := range c.nfs {
 				if nf == NF(f) {
