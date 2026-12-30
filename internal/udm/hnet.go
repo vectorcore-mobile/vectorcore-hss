@@ -3,36 +3,37 @@ package udm
 // hnet.go — Home Network SUCI decryption (TS 33.501 Annex C).
 //
 // Supports:
-//   Profile A (scheme 1): X25519-ECDH + HKDF-SHA256 + AES-128-CTR + HMAC-SHA256-64
-//   Profile B (scheme 2): P-256-ECDH  + HKDF-SHA256 + AES-128-CTR + HMAC-SHA256-64
+//   Profile A (scheme 1): X25519-ECDH + X9.63-KDF + AES-128-CTR + HMAC-SHA256-64
+//   Profile B (scheme 2): P-256-ECDH  + X9.63-KDF + AES-128-CTR + HMAC-SHA256-64
 //
-// Key derivation (both profiles, TS 33.501 Annex C.3.2 / C.4):
+// Key derivation (TS 33.501 Annex C.3.3, C.3.4.1 and C.3.4.2):
 //   Z         = ECDH(hn_private_key, eph_public_key)
-//   OKM       = HKDF-SHA256(IKM=Z, salt=eph_public_key, info="", L=64)
-//   enc_key   = OKM[0:16]
-//   icb       = OKM[16:32]   (AES-CTR initial counter block)
-//   mac_key   = OKM[32:64]
+//   K         = ANSI-X9.63-KDF(SHA-256, Z, SharedInfo1 = eph_public_key), 64 bytes
+//   enc_key   = K[0:16]
+//   icb       = K[16:32]   (AES-CTR initial counter block)
+//   mac_key   = K[32:64]
 //
 // Scheme output layout (hex-encoded in SUCI string):
 //   Profile A: eph_pub(32B) || enc_msin(?B) || mac(8B)
 //   Profile B: eph_pub(33B compressed) || enc_msin(?B) || mac(8B)
 //
-// MSIN encoding: packed BCD (semi-octet), odd-length padded with trailing 0xF nibble.
+// MSIN encoding: packed BCD, first digit in the low nibble; an odd number of
+// digits has "1111" in bits 5 to 8 of the last octet (Annex C.3.1).
 
 import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ecdh"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/binary"
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"io"
 	"os"
-
-	xhkdf "golang.org/x/crypto/hkdf"
 
 	"github.com/svinson1121/vectorcore-hss/internal/config"
 )
@@ -41,10 +42,10 @@ const (
 	suciProfileA = 1 // X25519
 	suciProfileB = 2 // P-256
 
-	ephPubLenA  = 32 // X25519 public key
-	ephPubLenB  = 33 // P-256 compressed public key
-	macTagLen   = 8  // HMAC-SHA256 truncated to 64 bits
-	hkdfOutLen  = 64 // enc_key(16) + icb(16) + mac_key(32)
+	ephPubLenA = 32 // X25519 public key
+	ephPubLenB = 33 // P-256 compressed public key
+	macTagLen  = 8  // HMAC-SHA256 truncated to 64 bits
+	kdfOutLen  = 64 // enc_key(16) + icb(16) + mac_key(32)
 )
 
 // HNetKeyStore holds loaded private keys keyed by HomeNetworkPublicKeyIdentifier.
@@ -103,14 +104,7 @@ func (s *HNetKeyStore) Decrypt(scheme, keyID int, schemeOutput []byte) (string, 
 	macTag := schemeOutput[len(schemeOutput)-macTagLen:]
 	encMSIN := schemeOutput[ephLen : len(schemeOutput)-macTagLen]
 
-	// ECDH
-	var curve ecdh.Curve
-	if scheme == suciProfileA {
-		curve = ecdh.X25519()
-	} else {
-		curve = ecdh.P256()
-	}
-	ephPub, err := curve.NewPublicKey(ephPubBytes)
+	ephPub, err := parseEphemeralKey(scheme, ephPubBytes)
 	if err != nil {
 		return "", fmt.Errorf("udm: parse ephemeral public key: %w", err)
 	}
@@ -119,12 +113,7 @@ func (s *HNetKeyStore) Decrypt(scheme, keyID int, schemeOutput []byte) (string, 
 		return "", fmt.Errorf("udm: ECDH failed: %w", err)
 	}
 
-	// HKDF-SHA256: IKM=sharedSecret, salt=ephPubBytes, info="", L=64
-	hkdfReader := xhkdf.New(sha256.New, sharedSecret, ephPubBytes, nil)
-	okm := make([]byte, hkdfOutLen)
-	if _, err := io.ReadFull(hkdfReader, okm); err != nil {
-		return "", fmt.Errorf("udm: HKDF failed: %w", err)
-	}
+	okm := x963KDF(sharedSecret, ephPubBytes, kdfOutLen)
 	encKey := okm[0:16]
 	icb := okm[16:32]
 	macKey := okm[32:64]
@@ -163,8 +152,9 @@ func (s *HNetKeyStore) PublicKeyHex(keyID int) (string, error) {
 // loadECPrivateKey reads a PEM-encoded EC private key for the given SUCI scheme.
 //
 // Handles the formats produced by Open5GS and standard openssl:
-//   curve25519-N.key  — single PKCS#8 block  (BEGIN PRIVATE KEY)
-//   secp256r1-N.key   — EC PARAMETERS block followed by SEC1 block (BEGIN EC PRIVATE KEY)
+//
+//	curve25519-N.key  — single PKCS#8 block  (BEGIN PRIVATE KEY)
+//	secp256r1-N.key   — EC PARAMETERS block followed by SEC1 block (BEGIN EC PRIVATE KEY)
 //
 // Iterates all PEM blocks so that an EC PARAMETERS preamble is skipped cleanly.
 func loadECPrivateKey(path string, scheme int) (*ecdh.PrivateKey, error) {
@@ -232,7 +222,9 @@ func toECDHKey(key any, scheme int, path string) (*ecdh.PrivateKey, error) {
 			return nil, fmt.Errorf("key in %q is wrong curve for scheme %d", path, scheme)
 		}
 		return k, nil
-	case interface{ ECDH() (*ecdh.PrivateKey, error) }: // *ecdsa.PrivateKey
+	case interface {
+		ECDH() (*ecdh.PrivateKey, error)
+	}: // *ecdsa.PrivateKey
 		ecdhKey, err := k.ECDH()
 		if err != nil {
 			return nil, fmt.Errorf("convert ecdsa→ecdh in %q: %w", path, err)
@@ -246,19 +238,43 @@ func toECDHKey(key any, scheme int, path string) (*ecdh.PrivateKey, error) {
 	}
 }
 
-// decodeMSINBCD converts packed BCD bytes back to a digit string.
-// A trailing 0xF nibble is the odd-length padding sentinel and is dropped.
+// parseEphemeralKey reads the UE's ephemeral public key. Profile B "shall use
+// point compression" (TS 33.501 Annex C.3.4.0), which crypto/ecdh does not read.
+func parseEphemeralKey(scheme int, b []byte) (*ecdh.PublicKey, error) {
+	if scheme == suciProfileA {
+		return ecdh.X25519().NewPublicKey(b)
+	}
+	x, y := elliptic.UnmarshalCompressed(elliptic.P256(), b)
+	if x == nil {
+		return nil, errors.New("not a compressed P-256 point")
+	}
+	return (&ecdsa.PublicKey{Curve: elliptic.P256(), X: x, Y: y}).ECDH()
+}
+
+// x963KDF is the ANSI-X9.63-KDF with SHA-256 (TS 33.501 Annex C.3.4.1 and
+// C.3.4.2): Hash(Z || counter || SharedInfo) for counter = 1, 2, ...
+func x963KDF(z, sharedInfo []byte, length int) []byte {
+	out := make([]byte, 0, length+sha256.Size)
+	for counter := uint32(1); len(out) < length; counter++ {
+		h := sha256.New()
+		h.Write(z)
+		binary.Write(h, binary.BigEndian, counter) //nolint:errcheck // a hash does not fail
+		h.Write(sharedInfo)
+		out = h.Sum(out)
+	}
+	return out[:length]
+}
+
+// decodeMSINBCD returns the digits of a packed BCD MSIN, low nibble first
+// (TS 33.501 Annex C.3.1; in C.4.3.1 MSIN 001002086 is 00 01 20 80 f6). A
+// nibble that is not a digit gives a character that validateIMSI refuses.
 func decodeMSINBCD(b []byte) string {
 	digits := make([]byte, 0, len(b)*2)
 	for i, by := range b {
-		hi := (by >> 4) & 0x0F
-		lo := by & 0x0F
-		digits = append(digits, '0'+hi)
-		// Trailing 0xF in the low nibble of the last byte = padding.
-		if i == len(b)-1 && lo == 0x0F {
-			break
+		digits = append(digits, '0'+by&0x0F)
+		if hi := by >> 4; hi != 0x0F || i != len(b)-1 {
+			digits = append(digits, '0'+hi)
 		}
-		digits = append(digits, '0'+lo)
 	}
 	return string(digits)
 }

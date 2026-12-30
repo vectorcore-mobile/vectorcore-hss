@@ -244,10 +244,6 @@ func TestEndToEndSuccess(t *testing.T) {
 		"profile B SUCI":   {"suci-0-274-012-0-2-28-" + profileBOut, "imsi-" + suciIMSI},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if strings.HasPrefix(name, "profile") {
-				// The test data is right; remove this with the fix of the UDM.
-				t.Skip("DEV-012: our UDM does not decrypt Profile A and B as TS 33.501 Annex C.3.4 says")
-			}
 			e.t = t
 			e.events = nil
 			ch := e.challenge(c.ue, nil)
