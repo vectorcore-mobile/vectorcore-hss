@@ -27,7 +27,7 @@ type Server struct {
 	cfg          config.PCFConfig
 	store        repository.Repository
 	log          *zap.Logger
-	jwks         *sbi.JWKSStore
+	tokens       *sbi.TokenCheck
 	sbiClient    *sbi.Client
 	pt           *peertracker.Tracker
 	fpt          *peertracker.Tracker
@@ -56,11 +56,15 @@ func New(cfg config.PCFConfig, store repository.Repository, log *zap.Logger) *Se
 		cfg.NFInstanceID = sbi.NewNFInstanceID()
 		log.Info("pcf: generated NFInstanceID", zap.String("nf_instance_id", cfg.NFInstanceID))
 	}
+	tokens, err := sbi.NewTokenCheck(cfg.OAuth2Enabled, cfg.OAuth2Bypass, cfg.NRFPublicKeyFile, cfg.NFInstanceID, log, "PCF")
+	if err != nil {
+		log.Fatal("pcf: OAuth2 setup failed", zap.Error(err))
+	}
 	return &Server{
 		cfg:          cfg,
 		store:        store,
 		log:          log,
-		jwks:         &sbi.JWKSStore{},
+		tokens:       tokens,
 		sbiClient:    sbi.NewClient(cfg.SBIClient),
 		pt:           peertracker.New(),
 		fpt:          peertracker.NewWithMaxAge(2 * time.Minute),
@@ -162,6 +166,5 @@ func (s *Server) mountRoutes(r *chi.Mux) {
 }
 
 func (s *Server) wrapOAuth(scope string, h http.HandlerFunc) http.HandlerFunc {
-	wrapped := sbi.OAuthMiddleware(s.cfg.OAuth2Enabled, s.cfg.OAuth2Bypass, scope, s.jwks, s.log, h)
-	return wrapped.ServeHTTP
+	return s.tokens.Require(scope, s.log, h).ServeHTTP
 }

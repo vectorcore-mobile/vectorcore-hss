@@ -157,6 +157,9 @@ gsup:
     # OAuth2 token validation on inbound Nudm/Npcf requests.
     oauth2_enabled: false
     oauth2_bypass: true
+    # The NRF's public key(s) or certificate(s), PEM, to check the signature of
+    # the tokens. Needed with oauth2_enabled: true and oauth2_bypass: false.
+    # nrf_public_key_file: /etc/hss/tls/nrf.pem
 
     # Outbound SBI client routing.
     client:

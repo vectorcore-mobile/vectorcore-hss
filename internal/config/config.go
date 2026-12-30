@@ -120,6 +120,9 @@ type FiveGCSBIConfig struct {
 	OAuth2Enabled bool            `yaml:"oauth2_enabled"`
 	OAuth2Bypass  bool            `yaml:"oauth2_bypass"`
 	Client        SBIClientConfig `yaml:"client"`
+	// NRFPublicKeyFile has the NRF's public key(s) or certificate(s) in PEM,
+	// for the signature of access tokens. Needed when tokens are checked.
+	NRFPublicKeyFile string `yaml:"nrf_public_key_file"`
 	// AdvertiseAddress is the IPv4 address registered with the NRF. Leave
 	// empty to use bind_address when concrete, else the route toward the NRF.
 	AdvertiseAddress string `yaml:"advertise_address"`
@@ -197,6 +200,7 @@ type AUSFConfig struct {
 	TLSKeyFile       string
 	OAuth2Enabled    bool
 	OAuth2Bypass     bool
+	NRFPublicKeyFile string
 	SBIClient        SBIClientConfig
 }
 
@@ -228,6 +232,9 @@ type UDMConfig struct {
 	// OAuth2Bypass skips token validation (dev/lab mode only).
 	OAuth2Bypass bool            `yaml:"oauth2_bypass"`
 	SBIClient    SBIClientConfig `yaml:"sbi_client"`
+	// NRFPublicKeyFile has the NRF's public key(s) or certificate(s) in PEM,
+	// for the signature of access tokens. Needed when tokens are checked.
+	NRFPublicKeyFile string `yaml:"nrf_public_key_file"`
 	// SUCIDecryptionKeys holds the Home Network private keys used to decrypt
 	// encrypted SUCI (SUCI Protection Scheme Profile A / Profile B per
 	// TS 33.501 Annex C). Each entry maps a
@@ -257,15 +264,18 @@ type PCFConfig struct {
 	AdvertiseAddress string `yaml:"advertise_address"`
 	// MCC and MNC identify the home PLMN for NRF registration.
 	// If left empty they are inherited from hss.MCC / hss.MNC at startup.
-	MCC           string          `yaml:"mcc"`
-	MNC           string          `yaml:"mnc"`
-	NRFAddress    string          `yaml:"nrf_address"`
-	NFInstanceID  string          `yaml:"nf_instance_id"`
-	TLSCertFile   string          `yaml:"tls_cert_file"`
-	TLSKeyFile    string          `yaml:"tls_key_file"`
-	OAuth2Enabled bool            `yaml:"oauth2_enabled"`
-	OAuth2Bypass  bool            `yaml:"oauth2_bypass"`
-	SBIClient     SBIClientConfig `yaml:"sbi_client"`
+	MCC           string `yaml:"mcc"`
+	MNC           string `yaml:"mnc"`
+	NRFAddress    string `yaml:"nrf_address"`
+	NFInstanceID  string `yaml:"nf_instance_id"`
+	TLSCertFile   string `yaml:"tls_cert_file"`
+	TLSKeyFile    string `yaml:"tls_key_file"`
+	OAuth2Enabled bool   `yaml:"oauth2_enabled"`
+	OAuth2Bypass  bool   `yaml:"oauth2_bypass"`
+	// NRFPublicKeyFile has the NRF's public key(s) or certificate(s) in PEM,
+	// for the signature of access tokens. Needed when tokens are checked.
+	NRFPublicKeyFile string          `yaml:"nrf_public_key_file"`
+	SBIClient        SBIClientConfig `yaml:"sbi_client"`
 }
 
 // GSUPConfig controls the Osmocom GSUP/HLR listener used by OsmoMSC/OsmoSGSN
@@ -554,12 +564,14 @@ func normalizeFiveGC(cfg *Config) {
 	cfg.UDM.TLSKeyFile = cfg.FiveGC.SBI.TLSKeyFile
 	cfg.UDM.OAuth2Enabled = cfg.FiveGC.SBI.OAuth2Enabled
 	cfg.UDM.OAuth2Bypass = cfg.FiveGC.SBI.OAuth2Bypass
+	cfg.UDM.NRFPublicKeyFile = cfg.FiveGC.SBI.NRFPublicKeyFile
 	cfg.UDM.SBIClient = cfg.FiveGC.SBI.Client
 
 	cfg.PCF.TLSCertFile = cfg.FiveGC.SBI.TLSCertFile
 	cfg.PCF.TLSKeyFile = cfg.FiveGC.SBI.TLSKeyFile
 	cfg.PCF.OAuth2Enabled = cfg.FiveGC.SBI.OAuth2Enabled
 	cfg.PCF.OAuth2Bypass = cfg.FiveGC.SBI.OAuth2Bypass
+	cfg.PCF.NRFPublicKeyFile = cfg.FiveGC.SBI.NRFPublicKeyFile
 	cfg.PCF.SBIClient = cfg.FiveGC.SBI.Client
 
 	cfg.AUSF = AUSFConfig{
@@ -571,6 +583,7 @@ func normalizeFiveGC(cfg *Config) {
 		TLSKeyFile:       cfg.FiveGC.SBI.TLSKeyFile,
 		OAuth2Enabled:    cfg.FiveGC.SBI.OAuth2Enabled,
 		OAuth2Bypass:     cfg.FiveGC.SBI.OAuth2Bypass,
+		NRFPublicKeyFile: cfg.FiveGC.SBI.NRFPublicKeyFile,
 		SBIClient:        cfg.FiveGC.SBI.Client,
 	}
 }

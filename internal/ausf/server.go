@@ -30,7 +30,7 @@ const basePath = "/nausf-auth/v1"
 type Server struct {
 	cfg     config.AUSFConfig
 	log     *zap.Logger
-	jwks    *sbi.JWKSStore
+	tokens  *sbi.TokenCheck
 	pt      *peertracker.Tracker
 	store   *contextStore
 	udm     udmClient
@@ -56,10 +56,14 @@ func New(cfg config.AUSFConfig, log *zap.Logger) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	tokens, err := sbi.NewTokenCheck(cfg.OAuth2Enabled, cfg.OAuth2Bypass, cfg.NRFPublicKeyFile, cfg.NFInstanceID, log, "AUSF")
+	if err != nil {
+		return nil, fmt.Errorf("ausf: %w", err)
+	}
 	return &Server{
 		cfg:        cfg,
 		log:        log,
-		jwks:       &sbi.JWKSStore{},
+		tokens:     tokens,
 		pt:         peertracker.New(),
 		store:      newContextStore(cfg.AuthContextTTL, cfg.MaxAuthContexts),
 		udm:        &sbiUDMClient{client: sbi.NewClient(cfg.SBIClient), apiRoot: udmRoot, instanceID: cfg.NFInstanceID},
@@ -165,7 +169,7 @@ func (s *Server) MountRoutes(r *chi.Mux) {
 
 // wrapOAuth uses the only scope of the service (TS 29.509 §6.1.8).
 func (s *Server) wrapOAuth(h http.HandlerFunc) http.HandlerFunc {
-	return sbi.OAuthMiddleware(s.cfg.OAuth2Enabled, s.cfg.OAuth2Bypass, "nausf-auth", s.jwks, s.log, h).ServeHTTP
+	return s.tokens.Require("nausf-auth", s.log, h).ServeHTTP
 }
 
 // detached keeps a request to the UDM going when the AMF closes its own: the

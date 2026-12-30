@@ -4,300 +4,241 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
-	"crypto/elliptic"
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/sha512"
-	"crypto/subtle"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"math/big"
 	"net/http"
+	"os"
+	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"go.uber.org/zap"
 )
 
-// JWKSStore holds raw JWKS JSON fetched from the NRF.
-type JWKSStore struct {
-	mu   sync.RWMutex
-	json []byte
-	keys map[string]crypto.PublicKey
+// TokenCheck checks the OAuth2 access tokens of requests to one of our NFs, as
+// NF service producer.
+type TokenCheck struct {
+	on         bool
+	keys       []crypto.PublicKey
+	instanceID string
+	nfTypes    []string
 }
 
-type jwksDocument struct {
-	Keys []jwk `json:"keys"`
-}
-
-type jwk struct {
-	Kid string `json:"kid"`
-	Kty string `json:"kty"`
-	Use string `json:"use"`
-	Alg string `json:"alg"`
-
-	N string `json:"n"`
-	E string `json:"e"`
-
-	Crv string `json:"crv"`
-	X   string `json:"x"`
-	Y   string `json:"y"`
-
-	K string `json:"k"`
-}
-
-type jwtHeader struct {
-	Alg string `json:"alg"`
-	Typ string `json:"typ"`
-	Kid string `json:"kid"`
-}
-
-type jwtClaims struct {
-	Scope string `json:"scope"`
-	Scp   any    `json:"scp"`
-	Exp   *int64 `json:"exp"`
-	Nbf   *int64 `json:"nbf"`
-	Iat   *int64 `json:"iat"`
-}
-
-func (j *JWKSStore) Set(raw []byte) error {
-	keys, err := parseJWKS(raw)
+// NewTokenCheck returns the check for the NF with this instance ID and these
+// NF types. It is off unless enabled and not bypassed: "An NF service producer
+// shall decide to accept or reject an API request without the OAuth2.0 access
+// token [...] based on local configuration" (TS 29.500 §6.7.3).
+//
+// The signature is verified "using NRF's public key" (TS 33.501 §13.4.1.1.2
+// step 2), which "the NRF and NF Service Producer share" beforehand: 3GPP has
+// no request for it, so it comes from keyFile. Without a keyFile every request
+// is refused.
+func NewTokenCheck(enabled, bypass bool, keyFile, instanceID string, log *zap.Logger, nfTypes ...string) (*TokenCheck, error) {
+	c := &TokenCheck{on: enabled && !bypass, instanceID: instanceID, nfTypes: nfTypes}
+	if !c.on {
+		return c, nil
+	}
+	if keyFile == "" {
+		log.Error("sbi: oauth2_enabled is set without nrf_public_key_file: all requests are refused", zap.Strings("nf_type", nfTypes))
+		return c, nil
+	}
+	raw, err := os.ReadFile(keyFile)
 	if err != nil {
-		return err
+		return nil, fmt.Errorf("nrf_public_key_file: %w", err)
 	}
-	j.mu.Lock()
-	j.json = append([]byte(nil), raw...)
-	j.keys = keys
-	j.mu.Unlock()
-	return nil
+	if c.keys, err = parsePublicKeys(raw); err != nil {
+		return nil, fmt.Errorf("nrf_public_key_file %s: %w", keyFile, err)
+	}
+	return c, nil
 }
 
-func (j *JWKSStore) Get() []byte {
-	j.mu.RLock()
-	defer j.mu.RUnlock()
-	return append([]byte(nil), j.json...)
-}
-
-func (j *JWKSStore) Key(kid string) (crypto.PublicKey, bool) {
-	j.mu.RLock()
-	defer j.mu.RUnlock()
-	if len(j.keys) == 0 {
-		return nil, false
-	}
-	key, ok := j.keys[kid]
-	if ok {
-		return key, true
-	}
-	if kid == "" && len(j.keys) == 1 {
-		for _, only := range j.keys {
-			return only, true
+// parsePublicKeys reads PEM public keys and certificates. More than one lets
+// the NRF change its key.
+func parsePublicKeys(raw []byte) ([]crypto.PublicKey, error) {
+	var keys []crypto.PublicKey
+	for {
+		var block *pem.Block
+		if block, raw = pem.Decode(raw); block == nil {
+			break
 		}
-	}
-	return nil, false
-}
-
-// OAuthMiddleware validates or bypasses Bearer tokens for inbound SBI requests.
-func OAuthMiddleware(enabled, bypass bool, requiredScope string, jwks *JWKSStore, log *zap.Logger, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !enabled || bypass {
-			next.ServeHTTP(w, r)
-			return
+		var key any
+		var err error
+		switch block.Type {
+		case "PUBLIC KEY":
+			key, err = x509.ParsePKIXPublicKey(block.Bytes)
+		case "RSA PUBLIC KEY":
+			key, err = x509.ParsePKCS1PublicKey(block.Bytes)
+		case "CERTIFICATE":
+			var cert *x509.Certificate
+			if cert, err = x509.ParseCertificate(block.Bytes); err == nil {
+				key = cert.PublicKey
+			}
+		default:
+			return nil, fmt.Errorf("%q is not a public key or certificate", block.Type)
 		}
-
-		meta := RequestMetaFromContext(r.Context())
-		baseFields := append(meta.LogFields(),
-			zap.String("path", r.URL.Path),
-			zap.String("required_scope", requiredScope),
-		)
-
-		auth := r.Header.Get("Authorization")
-		if auth == "" || !strings.HasPrefix(auth, "Bearer ") {
-			log.Warn("sbi: missing bearer token", baseFields...)
-			http.Error(w, `{"error":"missing_token"}`, http.StatusUnauthorized)
-			return
-		}
-
-		if jwks == nil || jwks.Get() == nil {
-			log.Warn("sbi: JWKS not yet available, rejecting request", baseFields...)
-			http.Error(w, `{"error":"jwks_unavailable"}`, http.StatusServiceUnavailable)
-			return
-		}
-
-		token := strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
-		if token == "" {
-			log.Warn("sbi: empty bearer token", baseFields...)
-			http.Error(w, `{"error":"missing_token"}`, http.StatusUnauthorized)
-			return
-		}
-
-		claims, err := validateJWT(token, jwks, requiredScope, time.Now())
-		if err != nil {
-			log.Warn("sbi: invalid bearer token", append(baseFields, zap.Error(err))...)
-			http.Error(w, `{"error":"invalid_token"}`, http.StatusUnauthorized)
-			return
-		}
-
-		fields := append(baseFields, zap.Strings("token_scopes", claimScopes(claims)))
-		log.Debug("sbi: bearer token validated", fields...)
-		next.ServeHTTP(w, r)
-	})
-}
-
-func validateJWT(token string, jwks *JWKSStore, requiredScope string, now time.Time) (*jwtClaims, error) {
-	parts := strings.Split(token, ".")
-	if len(parts) != 3 {
-		return nil, errors.New("jwt: expected three parts")
-	}
-
-	headerBytes, err := decodeJWTPart(parts[0])
-	if err != nil {
-		return nil, fmt.Errorf("jwt: decode header: %w", err)
-	}
-	var header jwtHeader
-	if err := json.Unmarshal(headerBytes, &header); err != nil {
-		return nil, fmt.Errorf("jwt: parse header: %w", err)
-	}
-	if header.Alg == "" || header.Alg == "none" {
-		return nil, errors.New("jwt: unsupported alg")
-	}
-
-	payloadBytes, err := decodeJWTPart(parts[1])
-	if err != nil {
-		return nil, fmt.Errorf("jwt: decode payload: %w", err)
-	}
-	var claims jwtClaims
-	if err := json.Unmarshal(payloadBytes, &claims); err != nil {
-		return nil, fmt.Errorf("jwt: parse claims: %w", err)
-	}
-
-	key, ok := jwks.Key(header.Kid)
-	if !ok {
-		return nil, fmt.Errorf("jwt: no jwk for kid %q", header.Kid)
-	}
-
-	signingInput := parts[0] + "." + parts[1]
-	sig, err := decodeJWTPart(parts[2])
-	if err != nil {
-		return nil, fmt.Errorf("jwt: decode signature: %w", err)
-	}
-	if err := verifyJWTSignature(header.Alg, key, []byte(signingInput), sig); err != nil {
-		return nil, err
-	}
-
-	if claims.Exp == nil || now.Unix() >= *claims.Exp {
-		return nil, errors.New("jwt: token expired")
-	}
-	if claims.Nbf != nil && now.Unix() < *claims.Nbf {
-		return nil, errors.New("jwt: token not yet valid")
-	}
-	if requiredScope != "" && !hasScope(claims, requiredScope) {
-		return nil, fmt.Errorf("jwt: missing required scope %q", requiredScope)
-	}
-
-	return &claims, nil
-}
-
-func decodeJWTPart(part string) ([]byte, error) {
-	return base64.RawURLEncoding.DecodeString(part)
-}
-
-func parseJWKS(raw []byte) (map[string]crypto.PublicKey, error) {
-	var doc jwksDocument
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return nil, fmt.Errorf("jwks: parse: %w", err)
-	}
-	keys := make(map[string]crypto.PublicKey, len(doc.Keys))
-	for _, item := range doc.Keys {
-		if item.Kid == "" {
-			continue
-		}
-		key, err := parseJWK(item)
 		if err != nil {
 			return nil, err
 		}
-		keys[item.Kid] = key
+		switch key.(type) {
+		case *rsa.PublicKey, *ecdsa.PublicKey, ed25519.PublicKey:
+			keys = append(keys, key)
+		default:
+			return nil, fmt.Errorf("unsupported key type %T", key)
+		}
 	}
 	if len(keys) == 0 {
-		return nil, errors.New("jwks: no usable keys")
+		return nil, errors.New("no PEM public key or certificate")
 	}
 	return keys, nil
 }
 
-func parseJWK(item jwk) (crypto.PublicKey, error) {
-	switch item.Kty {
-	case "RSA":
-		nBytes, err := base64.RawURLEncoding.DecodeString(item.N)
-		if err != nil {
-			return nil, fmt.Errorf("jwks: invalid RSA modulus: %w", err)
-		}
-		eBytes, err := base64.RawURLEncoding.DecodeString(item.E)
-		if err != nil {
-			return nil, fmt.Errorf("jwks: invalid RSA exponent: %w", err)
-		}
-		e := 0
-		for _, b := range eBytes {
-			e = e<<8 | int(b)
-		}
-		if e == 0 {
-			return nil, errors.New("jwks: invalid RSA exponent")
-		}
-		return &rsa.PublicKey{
-			N: new(big.Int).SetBytes(nBytes),
-			E: e,
-		}, nil
-	case "EC":
-		curve, err := jwkCurve(item.Crv)
-		if err != nil {
-			return nil, err
-		}
-		xBytes, err := base64.RawURLEncoding.DecodeString(item.X)
-		if err != nil {
-			return nil, fmt.Errorf("jwks: invalid EC x: %w", err)
-		}
-		yBytes, err := base64.RawURLEncoding.DecodeString(item.Y)
-		if err != nil {
-			return nil, fmt.Errorf("jwks: invalid EC y: %w", err)
-		}
-		pub := &ecdsa.PublicKey{
-			Curve: curve,
-			X:     new(big.Int).SetBytes(xBytes),
-			Y:     new(big.Int).SetBytes(yBytes),
-		}
-		if !curve.IsOnCurve(pub.X, pub.Y) {
-			return nil, errors.New("jwks: EC point not on curve")
-		}
-		return pub, nil
-	case "OKP":
-		if item.Crv != "Ed25519" {
-			return nil, fmt.Errorf("jwks: unsupported OKP curve %q", item.Crv)
-		}
-		k, err := base64.RawURLEncoding.DecodeString(item.X)
-		if err != nil {
-			return nil, fmt.Errorf("jwks: invalid OKP x: %w", err)
-		}
-		if len(k) != ed25519.PublicKeySize {
-			return nil, errors.New("jwks: invalid Ed25519 key length")
-		}
-		return ed25519.PublicKey(k), nil
-	default:
-		return nil, fmt.Errorf("jwks: unsupported kty %q", item.Kty)
-	}
+type jwtHeader struct {
+	Alg string `json:"alg"`
 }
 
-func jwkCurve(crv string) (elliptic.Curve, error) {
-	switch crv {
-	case "P-256":
-		return elliptic.P256(), nil
-	case "P-384":
-		return elliptic.P384(), nil
-	case "P-521":
-		return elliptic.P521(), nil
-	default:
-		return nil, fmt.Errorf("jwks: unsupported EC curve %q", crv)
+// jwtClaims is what is checked of TS 29.510 table 6.3.5.2.4-1. The claims on
+// PLMN, slice and NF set are ignored: "If an NF service producer that receives
+// this IE [...] does not understand this IE, it shall be ignored."
+type jwtClaims struct {
+	Aud   audience `json:"aud"`
+	Scope string   `json:"scope"`
+	Exp   *int64   `json:"exp"`
+	Nbf   *int64   `json:"nbf"`
+}
+
+// audience is an NF type, or an array of NF instance IDs (§6.3.5.4.1).
+type audience []string
+
+func (a *audience) UnmarshalJSON(raw []byte) error {
+	var one string
+	if json.Unmarshal(raw, &one) == nil {
+		*a = audience{one}
+		return nil
 	}
+	return json.Unmarshal(raw, (*[]string)(a))
+}
+
+var errScope = errors.New("jwt: required scope is not in the token")
+
+// Require lets a request through to next if its access token is valid for the
+// service named scope, or if the check is off.
+func (c *TokenCheck) Require(scope string, log *zap.Logger, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !c.on {
+			next.ServeHTTP(w, r)
+			return
+		}
+		fields := append(RequestMetaFromContext(r.Context()).LogFields(),
+			zap.String("path", r.URL.Path), zap.String("required_scope", scope))
+
+		scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+		token = strings.TrimSpace(token)
+		if !strings.EqualFold(scheme, "Bearer") || token == "" {
+			log.Warn("sbi: missing bearer token", fields...)
+			refuse(w, r, http.StatusUnauthorized, "", "no access token")
+			return
+		}
+		if len(c.keys) == 0 {
+			log.Warn("sbi: no NRF public key configured, rejecting request", fields...)
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			fmt.Fprint(w, `{"status":503,"detail":"access tokens cannot be checked"}`)
+			return
+		}
+		err := c.validate(token, scope, time.Now())
+		switch {
+		case err == nil:
+			next.ServeHTTP(w, r)
+		case errors.Is(err, errScope):
+			log.Warn("sbi: access token without the required scope", fields...)
+			refuse(w, r, http.StatusForbidden, fmt.Sprintf(`, error="insufficient_scope", scope=%q`, scope), "insufficient scope")
+		default:
+			log.Warn("sbi: invalid access token", append(fields, zap.Error(err))...)
+			refuse(w, r, http.StatusUnauthorized, `, error="invalid_token"`, "invalid access token")
+		}
+	})
+}
+
+// refuse answers as TS 29.500 §6.7.3: 401 or 403 "together with the
+// "WWW-Authenticate" header", scheme Bearer, realm "the URI of the service
+// (i.e. API URI)", and an error only "if the request contained a token".
+func refuse(w http.ResponseWriter, r *http.Request, status int, params, detail string) {
+	root := "http://"
+	if r.TLS != nil {
+		root = "https://"
+	}
+	api := r.URL.Path // {apiName}/{apiVersion}/...
+	if p := strings.SplitN(api, "/", 4); len(p) == 4 {
+		api = "/" + p[1] + "/" + p[2]
+	}
+	w.Header().Set("WWW-Authenticate", fmt.Sprintf("Bearer realm=%q", root+r.Host+api)+params)
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(status)
+	fmt.Fprintf(w, `{"status":%d,"detail":%q}`, status, detail)
+}
+
+// validate is TS 33.501 §13.4.1.1.2 step 2: signature, audience, scope and
+// expiry.
+func (c *TokenCheck) validate(token, scope string, now time.Time) error {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return errors.New("jwt: expected three parts")
+	}
+	var header jwtHeader
+	if err := decodeJWTPart(parts[0], &header); err != nil {
+		return fmt.Errorf("jwt: header: %w", err)
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil {
+		return fmt.Errorf("jwt: signature: %w", err)
+	}
+	err = errors.New("jwt: no key")
+	for _, key := range c.keys {
+		if err = verifyJWTSignature(header.Alg, key, []byte(parts[0]+"."+parts[1]), sig); err == nil {
+			break
+		}
+	}
+	if err != nil {
+		return err
+	}
+
+	var claims jwtClaims
+	if err := decodeJWTPart(parts[1], &claims); err != nil {
+		return fmt.Errorf("jwt: claims: %w", err)
+	}
+	if claims.Exp == nil || now.Unix() >= *claims.Exp {
+		return errors.New("jwt: token expired")
+	}
+	if claims.Nbf != nil && now.Unix() < *claims.Nbf {
+		return errors.New("jwt: token not yet valid")
+	}
+	// "It checks that the audience claim in the access token matches its own
+	// identity or the type of NF Service Producer."
+	if !slices.ContainsFunc(claims.Aud, func(a string) bool {
+		return strings.EqualFold(a, c.instanceID) || slices.Contains(c.nfTypes, a)
+	}) {
+		return errors.New("jwt: token is for another NF")
+	}
+	if !slices.Contains(strings.Fields(claims.Scope), scope) {
+		return errScope
+	}
+	return nil
+}
+
+func decodeJWTPart(part string, v any) error {
+	raw, err := base64.RawURLEncoding.DecodeString(part)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(raw, v)
 }
 
 func verifyJWTSignature(alg string, key crypto.PublicKey, signingInput, signature []byte) error {
@@ -390,40 +331,4 @@ func verifyECDSA(pub *ecdsa.PublicKey, digest, signature []byte) error {
 		return errors.New("jwt: invalid ECDSA signature")
 	}
 	return nil
-}
-
-func hasScope(claims jwtClaims, required string) bool {
-	for _, scope := range claimScopes(&claims) {
-		if subtle.ConstantTimeCompare([]byte(scope), []byte(required)) == 1 {
-			return true
-		}
-	}
-	return false
-}
-
-func claimScopes(claims *jwtClaims) []string {
-	if claims == nil {
-		return nil
-	}
-	var scopes []string
-	for _, scope := range strings.Fields(claims.Scope) {
-		if scope != "" {
-			scopes = append(scopes, scope)
-		}
-	}
-	switch v := claims.Scp.(type) {
-	case string:
-		for _, scope := range strings.Fields(v) {
-			if scope != "" {
-				scopes = append(scopes, scope)
-			}
-		}
-	case []any:
-		for _, item := range v {
-			if scope, ok := item.(string); ok && scope != "" {
-				scopes = append(scopes, scope)
-			}
-		}
-	}
-	return scopes
 }

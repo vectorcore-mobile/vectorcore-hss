@@ -37,15 +37,15 @@ import (
 
 // Server is the UDR/UDM HTTP/2 server.
 type Server struct {
-	cfg   config.UDMConfig
-	store repository.Repository
-	log   *zap.Logger
-	jwks  *sbi.JWKSStore
-	hnet  *HNetKeyStore
-	pt    *peertracker.Tracker
-	fpt   *peertracker.Tracker
-	tac   *taccache.Cache
-	pub   geored.TypedPublisher
+	cfg    config.UDMConfig
+	store  repository.Repository
+	log    *zap.Logger
+	tokens *sbi.TokenCheck
+	hnet   *HNetKeyStore
+	pt     *peertracker.Tracker
+	fpt    *peertracker.Tracker
+	tac    *taccache.Cache
+	pub    geored.TypedPublisher
 
 	eirNoMatchResp int
 	eirIMSIIMEILog bool
@@ -70,15 +70,20 @@ func New(cfg config.UDMConfig, store repository.Repository, log *zap.Logger) *Se
 		log.Info("udm: loaded SUCI decryption keys", zap.Int("count", len(cfg.SUCIDecryptionKeys)))
 	}
 
+	// The UDR is served here too.
+	tokens, err := sbi.NewTokenCheck(cfg.OAuth2Enabled, cfg.OAuth2Bypass, cfg.NRFPublicKeyFile, cfg.NFInstanceID, log, "UDM", "UDR")
+	if err != nil {
+		log.Fatal("udm: OAuth2 setup failed", zap.Error(err))
+	}
 	return &Server{
-		cfg:   cfg,
-		store: store,
-		log:   log,
-		jwks:  &sbi.JWKSStore{},
-		hnet:  hnet,
-		pt:    peertracker.New(),
-		fpt:   peertracker.NewWithMaxAge(2 * time.Minute),
-		pub:   geored.NoopTypedPublisher{},
+		cfg:    cfg,
+		store:  store,
+		log:    log,
+		tokens: tokens,
+		hnet:   hnet,
+		pt:     peertracker.New(),
+		fpt:    peertracker.NewWithMaxAge(2 * time.Minute),
+		pub:    geored.NoopTypedPublisher{},
 	}
 }
 
@@ -255,8 +260,7 @@ func (s *Server) mountRoutes(r *chi.Mux) {
 
 // wrapOAuth wraps a handler with OAuth2 middleware for the given scope.
 func (s *Server) wrapOAuth(scope string, h http.HandlerFunc) http.HandlerFunc {
-	wrapped := sbi.OAuthMiddleware(s.cfg.OAuth2Enabled, s.cfg.OAuth2Bypass, scope, s.jwks, s.log, h)
-	return wrapped.ServeHTTP
+	return s.tokens.Require(scope, s.log, h).ServeHTTP
 }
 
 // ── JSON helpers ─────────────────────────────────────────────────────────────
