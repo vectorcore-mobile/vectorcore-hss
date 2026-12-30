@@ -7,18 +7,19 @@ package zapgorm
 import (
 	"context"
 	"errors"
+	"regexp"
 	"time"
 
-	gormlogger "gorm.io/gorm/logger"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
+	gormlogger "gorm.io/gorm/logger"
 )
 
 type Logger struct {
-	zap               *zap.Logger
-	level             gormlogger.LogLevel
-	slowThreshold     time.Duration
-	skipNotFound      bool
+	zap           *zap.Logger
+	level         gormlogger.LogLevel
+	slowThreshold time.Duration
+	skipNotFound  bool
 }
 
 // New returns a GORM logger backed by zap.
@@ -54,6 +55,22 @@ func (l *Logger) Error(ctx context.Context, msg string, args ...interface{}) {
 	if l.level >= gormlogger.Error {
 		l.zap.Sugar().Errorf(msg, args...)
 	}
+}
+
+// secretTables matches a statement that uses a table with SIM keys: auc (Ki,
+// OPc, PINs, ADM and OTA keys) and operation_log, whose changes column has a
+// copy of the changed row. Column names such as auc_id do not match.
+var secretTables = regexp.MustCompile(`(?i)\b(auc|operation_log)\b`)
+
+// ParamsFilter is gorm.ParamsFilter: it is asked for the parameters before GORM
+// puts them into the SQL text for Trace. The values of a statement on a table
+// with keys are left out, at every level: slow and failed statements are also
+// logged when debug is off.
+func (l *Logger) ParamsFilter(_ context.Context, sql string, params ...interface{}) (string, []interface{}) {
+	if secretTables.MatchString(sql) {
+		return sql, nil
+	}
+	return sql, params
 }
 
 func (l *Logger) Trace(ctx context.Context, begin time.Time, fc func() (sql string, rowsAffected int64), err error) {
