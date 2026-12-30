@@ -1084,7 +1084,7 @@ Traffic Flow Template  -- packet filter rules referenced by a Charging Rule via 
 |-------|------|----------|-------------|
 | `tft_id` | int | auto | Primary key (auto-assigned) |
 | `tft_group_id` | int | yes | Group ID (links multiple TFTs to one charging rule via `tft_group_id` on the rule) |
-| `tft_string` | string | yes | IPFilterRule packet filter. Use `{UE_IP}` or `{{UE_IP}}` as a placeholder for the UE's assigned IP address  -- the HSS substitutes the real IP (from `Framed-IP-Address` in the Gx CCR) at send time. Example: `permit out udp from {UE_IP} to any` |
+| `tft_string` | string | yes | IPFilterRule packet filter, `permit out <protocol number or ip> from <remote> to <UE>` (TS 29.212 §5.4.2); `direction` says which way it applies. A `permit in` filter is sent to the PGW as `permit out` with its ends swapped. Use `{UE_IP}` or `{{UE_IP}}` as a placeholder for the UE's assigned IP address  -- the HSS substitutes the real IP (from `Framed-IP-Address` in the Gx CCR) at send time. Example: `permit out 17 from any to {UE_IP}` |
 | `direction` | int | yes | 0=pre-release-7, 1=downlink, 2=uplink, 3=bidirectional |
 | `last_modified` | string | auto | RFC 3339 timestamp (auto-set) |
 

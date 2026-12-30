@@ -139,7 +139,7 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		delete(sess.allocated, n)
 	}
 	for _, r := range rules {
-		ruleDefs = append(ruleDefs, h.buildRxRuleDefinition(r))
+		ruleDefs = append(ruleDefs, buildRxRuleDefinition(r))
 		ruleNames = append(ruleNames, r.name)
 		ruleComponents[r.name] = r.component
 	}
@@ -299,11 +299,11 @@ func (h *Handlers) updateService(sess *rxSession, sessionID string, components [
 // ordering follows 3GPP TS 29.212 and PyHSS reference:
 //
 //	Charging-Rule-Name → Flow-Information(s) → Flow-Status → QoS-Information → Precedence
-func (h *Handlers) buildRxRuleDefinition(r bearerRule) *diam.AVP {
+func buildRxRuleDefinition(r bearerRule) *diam.AVP {
 	// Flow-Information: one AVP per flow description.
 	var flowAVPs []*diam.AVP
 	for _, fd := range r.flows {
-		flowAVPs = append(flowAVPs, h.buildRxFlowInformation(fd))
+		flowAVPs = append(flowAVPs, buildRxFlowInformation(fd))
 	}
 
 	// QoS-Information for this bearer.
@@ -358,13 +358,10 @@ func (h *Handlers) answerThen(conn diam.Conn, req, ans *diam.Message, f func()) 
 	return nil
 }
 
-func (h *Handlers) buildRxFlowInformation(fd string) *diam.AVP {
+func buildRxFlowInformation(fd string) *diam.AVP {
 	dir := detectFlowDirectionFromRxFlowDescription(fd)
 
-	effectiveFD, rewritten := h.applyTFTHandling(fd)
-	if rewritten {
-		h.log.Debug("rx: TFT rewrite applied", zap.String("original", fd), zap.String("effective", effectiveFD))
-	}
+	effectiveFD, _ := gx.PermitOut(fd)
 
 	return diam.NewAVP(avpGxFlowInformation, avp.Vbit, Vendor3GPP,
 		&diam.GroupedAVP{AVP: []*diam.AVP{

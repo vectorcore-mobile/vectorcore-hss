@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"log"
 	"net/url"
 	"os"
 	"strings"
@@ -20,7 +19,6 @@ type Config struct {
 	Geored    GeoredConfig    `yaml:"geored"`
 	API       APIConfig       `yaml:"api"`
 	GSUP      GSUPConfig      `yaml:"gsup"`
-	PCRF      PCRFConfig      `yaml:"pcrf"`
 	FiveGC    FiveGCConfig    `yaml:"5gc"`
 	UDM       UDMConfig       `yaml:"udm"`
 	PCF       PCFConfig       `yaml:"pcf"`
@@ -253,10 +251,6 @@ type GSUPConfig struct {
 	BindPort    int    `yaml:"bind_port"`
 }
 
-type PCRFConfig struct {
-	TFTHandling string `yaml:"tft_handling"`
-}
-
 type RoamingConfig struct {
 	// AllowUndefinedNetworks controls the default behaviour when a subscriber
 	// roams to a network that has no entry in the roaming_network table.
@@ -423,7 +417,6 @@ func Load(path string) (*Config, error) {
 		Roaming:   RoamingConfig{AllowUndefinedNetworks: true},
 		API:       APIConfig{Enabled: true, BindAddress: "0.0.0.0", BindPort: 8080},
 		GSUP:      GSUPConfig{Enabled: false, BindAddress: "::", BindPort: 4222},
-		PCRF:      PCRFConfig{TFTHandling: "standard"},
 		UDM:       UDMConfig{Enabled: false, BindAddress: "::", BindPort: 7777, SBIClient: SBIClientConfig{Mode: "direct", ReconnectHoldoffTime: 2 * time.Second}},
 		PCF:       PCFConfig{Enabled: false, BindAddress: "::", BindPort: 7778, SBIClient: SBIClientConfig{Mode: "direct", ReconnectHoldoffTime: 2 * time.Second}},
 		Admission: AdmissionConfig{S6aMaxConcurrent: 15, GxMaxConcurrent: 8},
@@ -458,7 +451,6 @@ func Load(path string) (*Config, error) {
 	if cfg.HSS.DiameterDSCP < 0 || cfg.HSS.DiameterDSCP > 63 {
 		return nil, fmt.Errorf("config: hss.DiameterDSCP must be between 0 and 63")
 	}
-	normalizePCRFConfig(&cfg.PCRF)
 	if cfg.S6c.AlertRetryInterval < 0 || cfg.S6c.AlertRetryMaxInterval < 0 {
 		return nil, fmt.Errorf("config: s6c.alert_retry_interval and s6c.alert_retry_max_interval must not be negative")
 	}
@@ -476,20 +468,6 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("config: database.db_type is required")
 	}
 	return cfg, nil
-}
-
-func normalizePCRFConfig(cfg *PCRFConfig) {
-	mode := strings.TrimSpace(cfg.TFTHandling)
-	switch mode {
-	case "", "standard", "flip-permit-in":
-		if mode == "" {
-			mode = "standard"
-		}
-		cfg.TFTHandling = mode
-	default:
-		log.Printf("Invalid pcrf.tft_handling value %q; defaulting to standard", cfg.TFTHandling)
-		cfg.TFTHandling = "standard"
-	}
 }
 
 func normalizeFiveGC(cfg *Config) {

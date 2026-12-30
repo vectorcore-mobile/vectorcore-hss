@@ -126,12 +126,6 @@ gsup:
   bind_address: "::"
   bind_port: 4222
 
-pcrf:
-  # TFT handling for outbound Gx policy. .
-  # Use flip-permit-in only for PGWs/UPFs that cannot handle permit-in flow filters. OPen5GS for example.
-  # options: standard, flip-permit-in
-  tft_handling: standard
-
 5gc:
   # Shared 5G SBI listener for the UDM/UDR, PCF and AUSF routes.
   sbi:

@@ -203,7 +203,7 @@ func (h *Handlers) CCR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		if rule.TFTGroupID != nil {
 			tfts, _ = h.store.GetTFTsByGroupID(ctx, *rule.TFTGroupID)
 		}
-		ruleAVP := buildChargingRuleDefinition(rule, tfts, ueIP, h.tftHandling, h.log)
+		ruleAVP := buildChargingRuleDefinition(rule, tfts, ueIP, h.log)
 		ans.NewAVP(avpChargingRuleInstall, avp.Mbit|avp.Vbit, Vendor3GPP, &diam.GroupedAVP{
 			AVP: []*diam.AVP{ruleAVP},
 		})
@@ -333,7 +333,7 @@ func buildDefaultBearerQoS(a *models.APN) *diam.GroupedAVP {
 
 // buildChargingRuleDefinition builds a full Charging-Rule-Definition AVP from a
 // ChargingRule model including QoS parameters, MBR/GBR, precedence, and TFT flow filters.
-func buildChargingRuleDefinition(rule models.ChargingRule, tfts []models.TFT, ueIP string, tftHandling string, log *zap.Logger) *diam.AVP {
+func buildChargingRuleDefinition(rule models.ChargingRule, tfts []models.TFT, ueIP string, log *zap.Logger) *diam.AVP {
 	if log == nil {
 		log = zap.NewNop()
 	}
@@ -382,13 +382,11 @@ func buildChargingRuleDefinition(rule models.ChargingRule, tfts []models.TFT, ue
 	for _, tft := range tfts {
 		tftStr := strings.ReplaceAll(tft.TFTString, "{{UE_IP}}", ueIP)
 		tftStr = strings.ReplaceAll(tftStr, "{UE_IP}", ueIP)
-		effectiveTFT, rewritten := ApplyTFTHandling(tftStr, tftHandling)
-		if rewritten {
-			log.Debug("TFT rewrite applied: mode=flip-permit-in original=\"" + tftStr + "\" effective=\"" + effectiveTFT + "\"")
-		} else if shouldRewritePermitInTFT(tftStr, tftHandling) {
-			log.Warn("Unable to rewrite malformed permit-in TFT; passing unchanged: \"" + tftStr + "\"")
+		if out, ok := PermitOut(tftStr); ok {
+			tftStr = out
+		} else {
+			log.Warn("gx: TFT is not a permit filter; sent unchanged", zap.String("rule", rule.RuleName), zap.String("tft", tftStr))
 		}
-		tftStr = effectiveTFT
 		defAVPs = append(defAVPs, diam.NewAVP(avpFlowInformation, avp.Vbit, Vendor3GPP, &diam.GroupedAVP{AVP: []*diam.AVP{
 			diam.NewAVP(avpFlowDirection, avp.Vbit, Vendor3GPP, datatype.Enumerated(tft.Direction)),
 			diam.NewAVP(avpFlowDescription, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.IPFilterRule(tftStr)),
@@ -414,17 +412,23 @@ func buildChargingRuleDefinition(rule models.ChargingRule, tfts []models.TFT, ue
 	return diam.NewAVP(avpChargingRuleDefinition, avp.Mbit|avp.Vbit, Vendor3GPP, &diam.GroupedAVP{AVP: defAVPs})
 }
 
-func ApplyTFTHandling(tft string, mode string) (string, bool) {
-	if !shouldRewritePermitInTFT(tft, mode) {
-		return tft, false
+// PermitOut returns a filter as the Gx Flow-Description has it: "Direction
+// shall be keyword "out"", "the IPFilterRule "source" parameters correspond to
+// the "remote" parameters in the packet filter and the IPFilterRule
+// "destination" parameters correspond to the "local" (UE end) parameters"
+// (TS 29.212 §5.4.2). The direction the filter applies in is Flow-Direction's
+// (§5.3.65). "permit in ... from UE to remote", as on Rx, has its ends
+// swapped. ok is false, and the filter unchanged, when it cannot be read.
+func PermitOut(filter string) (out string, ok bool) {
+	tokens := strings.Fields(filter)
+	if len(tokens) < 2 || !strings.EqualFold(tokens[0], "permit") {
+		return filter, false
 	}
-
-	tokens := strings.Fields(tft)
-	if len(tokens) < 7 ||
-		!strings.EqualFold(tokens[0], "permit") ||
-		!strings.EqualFold(tokens[1], "in") ||
-		!strings.EqualFold(tokens[3], "from") {
-		return tft, false
+	if strings.EqualFold(tokens[1], "out") {
+		return filter, true
+	}
+	if len(tokens) < 7 || !strings.EqualFold(tokens[1], "in") || !strings.EqualFold(tokens[3], "from") {
+		return filter, false
 	}
 
 	toIdx := -1
@@ -435,7 +439,7 @@ func ApplyTFTHandling(tft string, mode string) (string, bool) {
 		}
 	}
 	if toIdx == -1 || toIdx == 4 || toIdx == len(tokens)-1 {
-		return tft, false
+		return filter, false
 	}
 
 	optionIdx := len(tokens)
@@ -446,7 +450,7 @@ func ApplyTFTHandling(tft string, mode string) (string, bool) {
 		}
 	}
 	if optionIdx == toIdx+1 {
-		return tft, false
+		return filter, false
 	}
 
 	src := tokens[4:toIdx]
@@ -460,16 +464,6 @@ func ApplyTFTHandling(tft string, mode string) (string, bool) {
 	rewritten = append(rewritten, src...)
 	rewritten = append(rewritten, tokens[optionIdx:]...)
 	return strings.Join(rewritten, " "), true
-}
-
-func shouldRewritePermitInTFT(tft string, mode string) bool {
-	if mode != "flip-permit-in" {
-		return false
-	}
-	tokens := strings.Fields(tft)
-	return len(tokens) >= 2 &&
-		strings.EqualFold(tokens[0], "permit") &&
-		strings.EqualFold(tokens[1], "in")
 }
 
 func isIPFilterRuleOption(token string) bool {
