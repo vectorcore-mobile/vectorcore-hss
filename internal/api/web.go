@@ -40,9 +40,11 @@ func uiHandler() http.Handler {
 		f, err := sub.Open(strings.TrimPrefix(path, "/"))
 		if err != nil {
 			// No such file — serve index.html for client-side routing (SPA fallback).
+			// As "/": the file server answers "/index.html" with a redirect to "./",
+			// which loses the page.
 			r2 := r.Clone(r.Context())
-			r2.URL.Path = "/ui/index.html"
-			http.StripPrefix("/ui", fileServer).ServeHTTP(w, r2)
+			r2.URL.Path = "/"
+			fileServer.ServeHTTP(w, r2)
 			return
 		}
 		f.Close()
