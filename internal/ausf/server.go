@@ -39,6 +39,8 @@ type Server struct {
 	// Empty when no address is configured or can be derived.
 	advertised string
 	now        func() time.Time
+
+	nrf sbi.Registration
 }
 
 func New(cfg config.AUSFConfig, log *zap.Logger) (*Server, error) {

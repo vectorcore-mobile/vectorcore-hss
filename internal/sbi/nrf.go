@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sync"
 	"time"
 
 	"go.uber.org/zap"
@@ -90,9 +91,18 @@ type NRFRegistrar struct {
 	log        *zap.Logger
 	peers      *peertracker.Tracker
 	client     *Client
+
+	ctx    context.Context // ends with Deregister
+	cancel context.CancelFunc
+	mu     sync.Mutex // one PUT or DELETE at a time
+	sent   bool       // a PUT was sent, so the NRF may have the profile
+
+	intervalMu sync.Mutex
+	interval   time.Duration
 }
 
 func NewNRFRegistrar(nfName, nrfAddress, instanceID string, profile NFProfile, log *zap.Logger, peers *peertracker.Tracker, clientCfg config.SBIClientConfig) *NRFRegistrar {
+	ctx, cancel := context.WithCancel(context.Background())
 	return &NRFRegistrar{
 		nfName:     nfName,
 		nrfAddress: nrfAddress,
@@ -101,6 +111,9 @@ func NewNRFRegistrar(nfName, nrfAddress, instanceID string, profile NFProfile, l
 		log:        log,
 		peers:      peers,
 		client:     NewClient(clientCfg),
+		interval:   HeartbeatTimer * time.Second,
+		ctx:        ctx,
+		cancel:     cancel,
 	}
 }
 
@@ -117,10 +130,18 @@ func (r *NRFRegistrar) Start() {
 		holdoff = 2 * time.Second
 	}
 	for {
-		if err := r.Register(); err != nil {
+		err := r.Register()
+		if r.ctx.Err() != nil {
+			return // deregistered
+		}
+		if err != nil {
 			r.log.Warn(fmt.Sprintf("%s: NRF registration failed, retrying", r.nfName),
 				zap.Error(err), zap.Duration("holdoff", holdoff))
-			time.Sleep(holdoff)
+			select {
+			case <-time.After(holdoff):
+			case <-r.ctx.Done():
+				return
+			}
 			continue
 		}
 		r.log.Info(fmt.Sprintf("%s: registered with NRF", r.nfName),
@@ -134,9 +155,15 @@ func (r *NRFRegistrar) Start() {
 }
 
 func (r *NRFRegistrar) Register() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.ctx.Err(); err != nil {
+		return err
+	}
+	r.sent = true
 	body, _ := json.Marshal(r.profile)
 	endpoint := fmt.Sprintf("%s/nnrf-nfm/v1/nf-instances/%s", r.nrfAddress, r.profile.NFInstanceID)
-	req, err := r.client.NewRequestWithOptions(context.Background(), "PUT", endpoint, bytes.NewReader(body), RequestOptions{
+	req, err := r.client.NewRequestWithOptions(r.ctx, "PUT", endpoint, bytes.NewReader(body), RequestOptions{
 		RequesterNFType:       r.profile.NFType,
 		RequesterNFInstanceID: r.profile.NFInstanceID,
 		TargetNFType:          "NRF",
@@ -158,20 +185,119 @@ func (r *NRFRegistrar) Register() error {
 		r.removePeer("NRF", r.nrfAddress)
 		return fmt.Errorf("NRF returned %d: %s", resp.StatusCode, b)
 	}
+	r.takeInterval(resp)
 	r.addPeer("NRF", r.nrfAddress)
 	return nil
 }
 
 func (r *NRFRegistrar) Heartbeat() {
-	t := time.NewTicker(HeartbeatTimer * time.Second)
-	defer t.Stop()
 	patch := []map[string]interface{}{
 		{"op": "replace", "path": "/nfStatus", "value": "REGISTERED"},
 	}
 	body, _ := json.Marshal(patch)
 	endpoint := fmt.Sprintf("%s/nnrf-nfm/v1/nf-instances/%s", r.nrfAddress, r.profile.NFInstanceID)
-	for range t.C {
-		r.heartbeatOnce(context.Background(), endpoint, body)
+	for {
+		select {
+		case <-time.After(r.heartbeatInterval()):
+			r.heartbeatOnce(r.ctx, endpoint, body)
+		case <-r.ctx.Done():
+			return
+		}
+	}
+}
+
+func (r *NRFRegistrar) heartbeatInterval() time.Duration {
+	r.intervalMu.Lock()
+	defer r.intervalMu.Unlock()
+	return r.interval
+}
+
+// takeInterval takes over the heartBeatTimer of a profile in an answer of the
+// NRF. TS 29.510 table 6.1.6.2.2-1: "If the proposed heartbeat time is
+// acceptable by the NRF [...] it shall use the same value [...]; otherwise the
+// NRF shall override the value". §5.2.2.3.2: a changed interval comes "in the
+// response of the next periodic heart-beat interaction".
+func (r *NRFRegistrar) takeInterval(resp *http.Response) {
+	var p struct {
+		HeartBeatTimer int `json:"heartBeatTimer"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&p) != nil || p.HeartBeatTimer < 1 || p.HeartBeatTimer > 86400 {
+		return // no profile, or no usable value: keep the present one
+	}
+	r.intervalMu.Lock()
+	defer r.intervalMu.Unlock()
+	r.interval = time.Duration(p.HeartBeatTimer) * time.Second
+}
+
+// Deregister stops the heartbeat and removes the profile from the NRF: "a
+// DELETE request to the resource URI representing the NF Instance. The request
+// body shall be empty" (TS 29.510 §5.2.2.4.1). The NRF then tells the
+// subscribed NFs at once, and does not have to wait for missing heartbeats.
+func (r *NRFRegistrar) Deregister(ctx context.Context) error {
+	r.cancel() // also ends a PUT or PATCH under way; no new PUT after this
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.sent {
+		return nil
+	}
+	endpoint := fmt.Sprintf("%s/nnrf-nfm/v1/nf-instances/%s", r.nrfAddress, r.profile.NFInstanceID)
+	req, err := r.client.NewRequestWithOptions(ctx, "DELETE", endpoint, nil, RequestOptions{
+		RequesterNFType:       r.profile.NFType,
+		RequesterNFInstanceID: r.profile.NFInstanceID,
+		TargetNFType:          "NRF",
+		TargetServiceName:     "nnrf-nfm",
+	})
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", FormatRequesterUserAgent(r.profile.NFType, r.profile.NFInstanceID))
+	resp, err := r.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	// 404: the NRF does not have the profile (any more), which is what we want.
+	if resp.StatusCode >= 300 && resp.StatusCode != http.StatusNotFound {
+		return fmt.Errorf("NRF returned %d", resp.StatusCode)
+	}
+	r.removePeer("NRF", r.nrfAddress)
+	r.log.Info(fmt.Sprintf("%s: deregistered from NRF", r.nfName), zap.String("instance_id", r.instanceID))
+	return nil
+}
+
+// Registration is the NRF registration of one NF. The NF starts it in a
+// goroutine of its own; Deregister can come at any time, also before that.
+type Registration struct {
+	mu     sync.Mutex
+	r      *NRFRegistrar
+	closed bool
+}
+
+// Start registers, blocks until that succeeds and starts the heartbeat. It
+// returns false if the NF was deregistered.
+func (g *Registration) Start(r *NRFRegistrar) bool {
+	g.mu.Lock()
+	if g.closed {
+		g.mu.Unlock()
+		return false
+	}
+	g.r = r
+	g.mu.Unlock()
+	r.Start()
+	return r.ctx.Err() == nil
+}
+
+// Deregister removes the NF from the NRF, if it was registered.
+func (g *Registration) Deregister(ctx context.Context) {
+	g.mu.Lock()
+	g.closed = true
+	r := g.r
+	g.mu.Unlock()
+	if r == nil {
+		return
+	}
+	if err := r.Deregister(ctx); err != nil {
+		r.log.Warn(fmt.Sprintf("%s: NRF deregistration failed", r.nfName), zap.Error(err))
 	}
 }
 
@@ -195,7 +321,7 @@ func (r *NRFRegistrar) heartbeatOnce(ctx context.Context, endpoint string, body 
 		r.log.Warn(fmt.Sprintf("%s: NRF heartbeat failed", r.nfName), zap.Error(err))
 		return
 	}
-	resp.Body.Close()
+	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
 		r.removePeer("NRF", r.nrfAddress)
 		r.log.Warn(fmt.Sprintf("%s: NRF heartbeat lost registration, re-registering", r.nfName))
@@ -208,6 +334,9 @@ func (r *NRFRegistrar) heartbeatOnce(ctx context.Context, endpoint string, body 
 		r.removePeer("NRF", r.nrfAddress)
 		r.log.Warn(fmt.Sprintf("%s: NRF heartbeat returned error", r.nfName), zap.Int("status", resp.StatusCode))
 		return
+	}
+	if resp.StatusCode == http.StatusOK { // 204 has no profile
+		r.takeInterval(resp)
 	}
 	r.addPeer("NRF", r.nrfAddress)
 }

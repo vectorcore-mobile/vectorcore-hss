@@ -1,10 +1,12 @@
 package fivegc
 
 import (
+	"context"
 	"crypto/tls"
 	"fmt"
 	"net"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -21,6 +23,7 @@ import (
 type NF interface {
 	MountRoutes(r *chi.Mux)
 	StartNRFRegistration()
+	Deregister(ctx context.Context)
 	UsePeerTrackers(pt, fpt *peertracker.Tracker)
 }
 
@@ -141,4 +144,20 @@ func (s *Server) connState(transport string) func(net.Conn, http.ConnState) {
 			s.pt.Remove(remote)
 		}
 	}
+}
+
+// Deregister removes the NFs from the NRF, all at the same time. It takes no
+// longer than the timeout, so an NRF that is down does not hold up a shutdown.
+func Deregister(timeout time.Duration, nfs ...NF) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	var wg sync.WaitGroup
+	for _, nf := range nfs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			nf.Deregister(ctx)
+		}()
+	}
+	wg.Wait()
 }

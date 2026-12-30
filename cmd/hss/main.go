@@ -470,6 +470,7 @@ func main() {
 	select {
 	case sig := <-quit:
 		log.Info("shutting down", zap.String("signal", sig.String()))
+		fivegc.Deregister(2*time.Second, fiveGCNFs...)
 	case err := <-errCh:
 		log.Fatal("diameter error", zap.Error(err))
 	}

@@ -1,6 +1,7 @@
 package fivegc
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -20,6 +21,7 @@ func (f *fakeNF) MountRoutes(r *chi.Mux) {
 	r.Get("/fake", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 }
 func (f *fakeNF) StartNRFRegistration()                        {}
+func (f *fakeNF) Deregister(context.Context)                   {}
 func (f *fakeNF) UsePeerTrackers(pt, fpt *peertracker.Tracker) { f.pt, f.fpt = pt, fpt }
 
 func get(r http.Handler, path string) *httptest.ResponseRecorder {

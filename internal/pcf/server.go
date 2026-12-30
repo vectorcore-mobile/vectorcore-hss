@@ -36,6 +36,8 @@ type Server struct {
 	appMu        sync.Mutex
 	appSessions  map[string]*appSession // N5 app session id → session
 	appSeq       atomic.Uint64
+
+	nrf sbi.Registration
 }
 
 func New(cfg config.PCFConfig, store repository.Repository, log *zap.Logger) *Server {

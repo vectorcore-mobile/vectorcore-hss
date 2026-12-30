@@ -49,6 +49,8 @@ type Server struct {
 
 	eirNoMatchResp int
 	eirIMSIIMEILog bool
+
+	nrf sbi.Registration
 }
 
 // New creates a new UDM server.

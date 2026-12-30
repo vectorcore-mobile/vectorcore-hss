@@ -43,7 +43,9 @@ func (s *Server) startNRFRegistration() {
 	}
 
 	registrar := sbi.NewNRFRegistrar("udm", s.cfg.NRFAddress, s.cfg.NFInstanceID, profile, s.log, s.Peers(), s.cfg.SBIClient)
-	registrar.Start()
+	if !s.nrf.Start(registrar) {
+		return
+	}
 	go s.fetchJWKS(registrar.Client())
 }
 
@@ -78,3 +80,6 @@ func (s *Server) fetchJWKS(client *sbi.Client) {
 		s.log.Info("udm: JWKS cached from NRF")
 	}
 }
+
+// Deregister removes the NF from the NRF, for the shutdown.
+func (s *Server) Deregister(ctx context.Context) { s.nrf.Deregister(ctx) }

@@ -1,6 +1,7 @@
 package ausf
 
 import (
+	"context"
 	"net/url"
 
 	"go.uber.org/zap"
@@ -22,7 +23,7 @@ func (s *Server) StartNRFRegistration() {
 	}
 	profile := s.nfProfile()
 	s.log.Info("ausf: advertising SBI address to NRF", zap.Strings("ip", profile.IPv4Addresses), zap.Int("port", s.cfg.BindPort))
-	sbi.NewNRFRegistrar("ausf", s.cfg.NRFAddress, s.cfg.NFInstanceID, profile, s.log, s.pt, s.cfg.SBIClient).Start()
+	s.nrf.Start(sbi.NewNRFRegistrar("ausf", s.cfg.NRFAddress, s.cfg.NFInstanceID, profile, s.log, s.pt, s.cfg.SBIClient))
 }
 
 func (s *Server) nfProfile() sbi.NFProfile {
@@ -47,3 +48,6 @@ func (s *Server) nfProfile() sbi.NFProfile {
 		NFServices:     []sbi.NFService{svc},
 	}
 }
+
+// Deregister removes the NF from the NRF, for the shutdown.
+func (s *Server) Deregister(ctx context.Context) { s.nrf.Deregister(ctx) }
