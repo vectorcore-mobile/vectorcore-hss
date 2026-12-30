@@ -204,6 +204,34 @@ func GenerateEAPAKAVector(auc *models.AUC, profile *models.AlgorithmProfile, sto
 // differs (TS 33.102 §6.3.5 step 4).
 var ErrResyncMACS = errors.New("MAC-S verification failed")
 
+// Resynchronise processes info, RAND || AUTS, for a synchronisation failure
+// (TS 33.102 §6.3.5) and returns the AUC to generate the new vectors from:
+//
+//   - "4. The HE/AuC verifies AUTS." "5. If the verification is successful the
+//     HE/AuC resets the value of the counter SQN_HE to SQN_MS": reset is true.
+//     The stored SQN is the last one used, so the next vector has a higher one.
+//   - "6. The HE/AuC sends an authentication data response with a new batch of
+//     authentication vectors", also when AUTS does not verify: the AUC is
+//     returned as it is, and reset is false.
+//
+// Steps 2 and 3 (keep SQN_HE if the USIM would accept it) are left out: the
+// parameters of the USIM's check (Annex C.2) are not known here.
+func Resynchronise(ctx context.Context, store repository.Repository, auc *models.AUC, profile *models.AlgorithmProfile, info []byte) (_ *models.AUC, reset bool, _ error) {
+	sqnMS, err := ResyncSQNFull(auc, profile, info)
+	if errors.Is(err, ErrResyncMACS) {
+		return auc, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if err := store.ResyncSQN(ctx, auc.AUCID, sqnMS); err != nil {
+		return nil, false, err
+	}
+	updated := *auc
+	updated.SQN = sqnMS
+	return &updated, true, nil
+}
+
 func ResyncSQNFull(auc *models.AUC, profile *models.AlgorithmProfile, resyncInfo []byte) (int64, error) {
 	if len(resyncInfo) != 30 {
 		return 0, fmt.Errorf("ResyncInfo must be 30 bytes, got %d", len(resyncInfo))

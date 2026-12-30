@@ -42,10 +42,11 @@ func (s *swxMARStore) GetAUCByIMSI(_ context.Context, imsi string) (*models.AUC,
 	return nil, repository.ErrNotFound
 }
 
+// As the real store: the AUC with the SQN already moved on.
 func (s *swxMARStore) AtomicGetAndIncrementSQN(_ context.Context, aucID int, delta int64) (*models.AUC, error) {
-	before := *s.auc
 	s.auc.SQN += delta
-	return &before, nil
+	updated := *s.auc
+	return &updated, nil
 }
 
 func TestMARRequestingEAPAKASucceedsWithoutANID(t *testing.T) {
@@ -176,7 +177,6 @@ func newMARRequest(imsi, scheme, anid string) *diam.Message {
 	msg.NewAVP(avpSIPNumberAuthItems, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Unsigned32(1))
 	authDataAVPs := []*diam.AVP{
 		diam.NewAVP(avpSIPAuthenticationScheme, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.UTF8String(scheme)),
-		diam.NewAVP(avpSIPAuthorization, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.OctetString([]byte("identity-response"))),
 	}
 	if anid != "" {
 		authDataAVPs = append(authDataAVPs,

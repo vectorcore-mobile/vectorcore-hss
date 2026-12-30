@@ -110,11 +110,45 @@ func (h *Handlers) MAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		return h.unableToComply(msg, mar.SessionID), err
 	}
 
+	// TS 29.273 §8.1.2.1.2 step 6: "If the request indicates there is a
+	// synchronization failure, the HSS shall process AUTS as described in 3GPP
+	// TS 33.203 and return the requested authentication information. The
+	// Result-Code shall be set to DIAMETER_SUCCESS." Only that request has a
+	// SIP-Authorization (tables 8.1.2.1.1/2 and /3).
+	if hasSIPAuthorization {
+		info := []byte(mar.SIPAuthDataItem.SIPAuthorization)
+		// TS 29.229 §6.3.11: "a fixed length of 30 octets", RAND || AUTS. Any
+		// other length: RFC 6733 §7.1.5, as on Cx and Zh.
+		if len(info) != 30 {
+			h.log.Warn("swx: MAR SIP-Authorization is not RAND||AUTS", append(logFields, zap.Int("octets", len(info)))...)
+			ans := avputil.ConstructBaseFailureAnswer(msg, mar.SessionID, h.originHost, h.originRealm, diam.InvalidAVPValue)
+			ans.NewAVP(avp.FailedAVP, avp.Mbit, 0, &diam.GroupedAVP{AVP: []*diam.AVP{
+				diam.NewAVP(avpSIPAuthorization, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.OctetString(info)),
+			}})
+			return ans, nil
+		}
+		var reset bool
+		auc, reset, err = crypto.Resynchronise(ctx, h.store, auc, profile, info)
+		if err != nil {
+			h.log.Error("swx: MAR AUTS not processed", zap.String("imsi", imsi), zap.Error(err))
+			return h.unableToComply(msg, mar.SessionID), err
+		}
+		if reset {
+			h.log.Info("swx: MAR SQN re-synchronised", zap.String("imsi", imsi))
+		} else {
+			h.log.Warn("swx: MAR AUTS does not verify; SQN not reset", zap.String("imsi", imsi))
+		}
+	}
+
 	vec, err := crypto.GenerateEAPAKAVector(auc, profile, h.store, ctx)
 	if err != nil {
 		h.log.Error("swx: MAR vector generation failed", zap.String("imsi", imsi), zap.Error(err))
 		return h.unableToComply(msg, mar.SessionID), err
 	}
+
+	// The other GeoRed nodes get a value above the SQN of this vector, as for
+	// Cx and Zh, so that they do not use it again.
+	h.pub.PublishSQNUpdate(auc.AUCID, vec.SQN+32)
 
 	ck := vec.CK
 	ik := vec.IK
