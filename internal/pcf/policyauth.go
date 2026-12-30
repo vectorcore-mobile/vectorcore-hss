@@ -4,7 +4,8 @@ package pcf
 //
 // The P-CSCF (AF) creates an app session per registration and per call. It
 // is bound to the UE's SM policy association by UE IP (+ DNN), and each
-// call media component becomes a PCC rule pushed to the SMF as a delta
+// call media component becomes a PCC rule (more when the gates of its flows
+// differ) pushed to the SMF as a delta
 // SmPolicyUpdateNotify: only the app session's rules, removed by sending
 // them as null. Signalling components get no rule -- SIP rides the IMS
 // PDU session's default QoS flow, configured on the APN/DNN.
@@ -108,13 +109,15 @@ type appSession struct {
 type appRule struct {
 	PCC pccRule
 	QoS qosDecision
+	TC  trafficControlData
 }
 
 // smPolicyDecisionDelta carries only the changed rules; a nil entry
 // marshals as null, which tells the SMF to remove that rule.
 type smPolicyDecisionDelta struct {
-	PccRules map[string]*pccRule     `json:"pccRules,omitempty"`
-	QosDecs  map[string]*qosDecision `json:"qosDecs,omitempty"`
+	PccRules      map[string]*pccRule            `json:"pccRules,omitempty"`
+	QosDecs       map[string]*qosDecision        `json:"qosDecs,omitempty"`
+	TraffContDecs map[string]*trafficControlData `json:"traffContDecs,omitempty"`
 }
 
 type smPolicyDeltaNotification struct {
@@ -341,21 +344,24 @@ func (s *Server) handleAppSessionDelete(w http.ResponseWriter, r *http.Request) 
 // and new rules: changed or added rules in full, dropped ones as null.
 func (s *Server) notifyAppRules(ctx context.Context, assoc *smPolicyAssociation, old, cur map[string]appRule) {
 	delta := smPolicyDecisionDelta{
-		PccRules: map[string]*pccRule{},
-		QosDecs:  map[string]*qosDecision{},
+		PccRules:      map[string]*pccRule{},
+		QosDecs:       map[string]*qosDecision{},
+		TraffContDecs: map[string]*trafficControlData{},
 	}
 	for id, r := range cur {
 		if prev, ok := old[id]; ok && reflect.DeepEqual(prev, r) {
 			continue
 		}
-		pcc, q := r.PCC, r.QoS
+		pcc, q, tc := r.PCC, r.QoS, r.TC
 		delta.PccRules[id] = &pcc
 		delta.QosDecs[r.QoS.QosID] = &q
+		delta.TraffContDecs[r.TC.TcID] = &tc
 	}
 	for id, r := range old {
 		if _, ok := cur[id]; !ok {
 			delta.PccRules[id] = nil
 			delta.QosDecs[r.QoS.QosID] = nil
+			delta.TraffContDecs[r.TC.TcID] = nil
 		}
 	}
 	if len(delta.PccRules) == 0 {
@@ -399,6 +405,7 @@ func (s *Server) decisionWithAppRules(assoc *smPolicyAssociation) smPolicyDecisi
 	out := assoc.Decision
 	out.PccRules = make(map[string]pccRule, len(assoc.Decision.PccRules))
 	out.QosDecs = make(map[string]qosDecision, len(assoc.Decision.QosDecs))
+	out.TraffContDecs = make(map[string]trafficControlData)
 	for k, v := range assoc.Decision.PccRules {
 		out.PccRules[k] = v
 	}
@@ -414,6 +421,7 @@ func (s *Server) decisionWithAppRules(assoc *smPolicyAssociation) smPolicyDecisi
 		for id, r := range sess.Rules {
 			out.PccRules[id] = r.PCC
 			out.QosDecs[r.QoS.QosID] = r.QoS
+			out.TraffContDecs[r.TC.TcID] = r.TC
 		}
 	}
 	return out

@@ -25,6 +25,48 @@ type mediaFlow struct {
 	key     string
 	filters []flow
 	dl, ul  uint64
+	rtcp    bool
+	status  string // FlowStatus, TS 29.514 §5.6.3.12; never REMOVED
+}
+
+const (
+	statusEnabled  = "ENABLED"
+	statusUplink   = "ENABLED-UPLINK"
+	statusDownlink = "ENABLED-DOWNLINK"
+	statusDisabled = "DISABLED"
+	statusRemoved  = "REMOVED"
+)
+
+// flowStatus is the gate of a subcomponent: its own fStatus, else the media
+// component's (TS 29.514 §5.6.2.7), else ENABLED, the default of N7 (TS
+// 29.512 table 5.6.2.10-1). RTCP "shall be enabled in both directions
+// irrespective of the value of the "fStatus" attribute of the corresponding
+// media component" (§4.2.2.3, §4.2.3.3), unless it is removed.
+func flowStatus(rtcp bool, own, component string) string {
+	status := own
+	if status == "" {
+		status = component
+	}
+	switch status {
+	case statusRemoved:
+		return status
+	case statusUplink, statusDownlink, statusDisabled:
+		if !rtcp {
+			return status
+		}
+	}
+	return statusEnabled
+}
+
+// bothEnabled is the status that enables what a or b enables.
+func bothEnabled(a, b string) string {
+	switch {
+	case a == b || b == statusDisabled:
+		return a
+	case a == statusDisabled:
+		return b
+	}
+	return statusEnabled // one of them ENABLED, or uplink and downlink
 }
 
 // newMediaServices reads medComponents. Signalling, and media types without a
@@ -33,7 +75,7 @@ func newMediaServices(comps map[string]*mediaComponent) (map[string]*mediaServic
 	out := make(map[string]*mediaService)
 	numbers := map[int]bool{}
 	for key, mc := range comps {
-		if mc == nil || mc.FStatus == "REMOVED" {
+		if mc == nil {
 			continue
 		}
 		mt := n5IMSMediaType(mc.MedType)
@@ -66,10 +108,14 @@ func newMediaServices(comps map[string]*mediaComponent) (map[string]*mediaServic
 		m := &mediaService{number: mc.MedCompN, qos: q}
 		for _, k := range subKeys {
 			sc := mc.MedSubComps[k]
-			if sc.FStatus == "REMOVED" {
+			rtcp := n5FlowUsage(sc.FlowUsage) == policy.IMSFlowUsageRTCP
+			f := mediaFlow{key: k, rtcp: rtcp, status: flowStatus(rtcp, sc.FStatus, mc.FStatus)}
+			if f.status == statusRemoved {
+				// §5.6.3.12: the filters "shall be removed", and the flows
+				// "shall not be taken into account when deriving the
+				// authorized QoS".
 				continue
 			}
-			f := mediaFlow{key: k}
 			for _, fd := range sc.FDescs {
 				filter, err := n5FlowToPCC(fd)
 				if err != nil {
@@ -77,7 +123,6 @@ func newMediaServices(comps map[string]*mediaComponent) (map[string]*mediaServic
 				}
 				f.filters = append(f.filters, filter)
 			}
-			rtcp := n5FlowUsage(sc.FlowUsage) == policy.IMSFlowUsageRTCP
 			for i, b := range []string{sc.MarBwDl, sc.MarBwUl} {
 				own, err := bitRate(b)
 				if err != nil {
@@ -168,8 +213,10 @@ func authorizedRate(flows []mediaFlow, limit uint64) (dl, ul uint64) {
 // authorize any additional media components and any increased QoS
 // requirements for the previously authorized media components", and "the QoS
 // authorized for a media component is equal to the highest QoS requested for
-// that media component by any of the forked responses". A media component set
-// to REMOVED "shall remain as authorized".
+// that media component by any of the forked responses". "if a flow ID has been
+// enabled in uplink or downlink direction or both way within previous service
+// information, it shall remain enabled". A media component set to REMOVED
+// "shall remain as authorized".
 func mergeForked(prev, next map[string]*mediaService) map[string]*mediaService {
 	out := make(map[string]*mediaService, len(prev)+len(next))
 	for key, m := range next {
@@ -198,42 +245,79 @@ func mergeForked(prev, next map[string]*mediaService) map[string]*mediaService {
 			}
 			f.filters = filters
 			f.dl, f.ul = max(f.dl, pf.dl), max(f.ul, pf.ul)
+			f.status = bothEnabled(pf.status, f.status)
 		}
 		out[key] = &m
 	}
 	return out
 }
 
+// gates returns the flows by status, the media's first: a rule has one gate
+// status, so RTCP is on its own while the media is not ENABLED.
+func (m *mediaService) gates() [][]mediaFlow {
+	var groups [][]mediaFlow
+	for _, rtcp := range []bool{false, true} {
+		for _, f := range m.flows {
+			if f.rtcp != rtcp {
+				continue
+			}
+			i := slices.IndexFunc(groups, func(g []mediaFlow) bool { return g[0].status == f.status })
+			if i < 0 {
+				groups = append(groups, []mediaFlow{f})
+			} else {
+				groups[i] = append(groups[i], f)
+			}
+		}
+	}
+	return groups
+}
+
 // buildAppRules makes the PCC rules of an app session, one per media
-// component, with the QoS VoLTE uses over Rx.
+// component and gate status, with the QoS VoLTE uses over Rx. The rules of a
+// component have the same 5QI and ARP, RTCP too (TS 29.513 table 7.3.3-1 NOTE
+// 1), so they share its QoS flow.
+//
+// "The PCF shall set the appropriate gate status for the corresponding active
+// PCC rule(s)" (TS 29.514 §4.2.2.3, §4.2.3.3): "the "flowStatus" attribute
+// within the TrafficControlData data structure to which the PCC rule refers
+// shall describe if uplink and/or downlink gate(s) is/are open or closed" (TS
+// 29.512 §4.2.6.2.2). It is always sent: once a gate was closed, leaving it
+// out would not open it.
 func buildAppRules(appID string, services map[string]*mediaService) map[string]appRule {
 	rules := make(map[string]appRule, len(services))
 	for _, m := range services {
-		id := fmt.Sprintf("n5-%s-%d", appID, m.number)
-		dl, ul := authorizedRate(m.flows, uint64(m.qos.DefaultBW))
-		qd := qosDecision{
-			QosID:   id,
-			Var5qi:  int32ptr(int32(m.qos.QCI)),
-			MaxbrUl: sbi.FormatBitRate(int(ul)),
-			MaxbrDl: sbi.FormatBitRate(int(dl)),
-			// As over Rx: dedicated IMS flows never pre-empt and may be pre-empted.
-			Arp: &arp{PriorityLevel: int32(m.qos.ARPPriority), PreemptCap: "NOT_PREEMPT", PreemptVuln: "PREEMPTABLE"},
-		}
-		if m.qos.GBR {
-			qd.GbrUl, qd.GbrDl = qd.MaxbrUl, qd.MaxbrDl
-		}
-		var filters []flow
-		for _, f := range m.flows {
-			filters = append(filters, f.filters...)
-		}
-		rules[id] = appRule{
-			PCC: pccRule{
-				PccRuleID:  id,
-				Precedence: int32ptr(int32(m.qos.Precedence)),
-				RefQosData: []string{id},
-				FlowInfos:  filters,
-			},
-			QoS: qd,
+		for i, flows := range m.gates() {
+			id := fmt.Sprintf("n5-%s-%d", appID, m.number)
+			if i > 0 {
+				id = fmt.Sprintf("%s-%d", id, i+1)
+			}
+			dl, ul := authorizedRate(flows, uint64(m.qos.DefaultBW))
+			qd := qosDecision{
+				QosID:   id,
+				Var5qi:  int32ptr(int32(m.qos.QCI)),
+				MaxbrUl: sbi.FormatBitRate(int(ul)),
+				MaxbrDl: sbi.FormatBitRate(int(dl)),
+				// As over Rx: dedicated IMS flows never pre-empt and may be pre-empted.
+				Arp: &arp{PriorityLevel: int32(m.qos.ARPPriority), PreemptCap: "NOT_PREEMPT", PreemptVuln: "PREEMPTABLE"},
+			}
+			if m.qos.GBR {
+				qd.GbrUl, qd.GbrDl = qd.MaxbrUl, qd.MaxbrDl
+			}
+			var filters []flow
+			for _, f := range flows {
+				filters = append(filters, f.filters...)
+			}
+			rules[id] = appRule{
+				PCC: pccRule{
+					PccRuleID:  id,
+					Precedence: int32ptr(int32(m.qos.Precedence)),
+					RefQosData: []string{id},
+					RefTcData:  []string{id},
+					FlowInfos:  filters,
+				},
+				QoS: qd,
+				TC:  trafficControlData{TcID: id, FlowStatus: flows[0].status},
+			}
 		}
 	}
 	return rules

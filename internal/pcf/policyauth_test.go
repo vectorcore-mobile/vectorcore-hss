@@ -172,8 +172,9 @@ func expectNone(t *testing.T, ch <-chan callbackCapture, what string) {
 type smfNotify struct {
 	ResourceURI      string `json:"resourceUri"`
 	SmPolicyDecision struct {
-		PccRules map[string]*pccRule     `json:"pccRules"`
-		QosDecs  map[string]*qosDecision `json:"qosDecs"`
+		PccRules      map[string]*pccRule            `json:"pccRules"`
+		QosDecs       map[string]*qosDecision        `json:"qosDecs"`
+		TraffContDecs map[string]*trafficControlData `json:"traffContDecs"`
 	} `json:"smPolicyDecision"`
 	path string
 	raw  []byte

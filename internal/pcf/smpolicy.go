@@ -36,11 +36,12 @@ type smPolicyContextData struct {
 }
 
 type smPolicyDecision struct {
-	SessRules map[string]sessionRule  `json:"sessRules,omitempty"`
-	PccRules  map[string]pccRule      `json:"pccRules,omitempty"`
-	QosDecs   map[string]qosDecision  `json:"qosDecs,omitempty"`
-	ChgDecs   map[string]chargingDecs `json:"chgDecs,omitempty"`
-	SuppFeat  string                  `json:"suppFeat,omitempty"`
+	SessRules     map[string]sessionRule        `json:"sessRules,omitempty"`
+	PccRules      map[string]pccRule            `json:"pccRules,omitempty"`
+	QosDecs       map[string]qosDecision        `json:"qosDecs,omitempty"`
+	ChgDecs       map[string]chargingDecs       `json:"chgDecs,omitempty"`
+	TraffContDecs map[string]trafficControlData `json:"traffContDecs,omitempty"`
+	SuppFeat      string                        `json:"suppFeat,omitempty"`
 }
 
 type sessionRule struct {
@@ -79,8 +80,15 @@ type pccRule struct {
 	PccRuleID  string   `json:"pccRuleId"`
 	Precedence *int32   `json:"precedence,omitempty"`
 	RefQosData []string `json:"refQosData,omitempty"`
+	RefTcData  []string `json:"refTcData,omitempty"`
 	RefChgData []string `json:"refChgData,omitempty"`
 	FlowInfos  []flow   `json:"flowInfos,omitempty"`
+}
+
+// trafficControlData is TrafficControlData (TS 29.512 §5.6.2.10).
+type trafficControlData struct {
+	TcID       string `json:"tcId"`
+	FlowStatus string `json:"flowStatus,omitempty"`
 }
 
 type flow struct {

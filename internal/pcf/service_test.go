@@ -1,6 +1,8 @@
 package pcf
 
 import (
+	"fmt"
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -82,4 +84,97 @@ func TestN5BadBandwidth(t *testing.T) {
 	if code, _, raw := l.do(http.MethodPost, appSessionsPath, "application/json", l.vcCall(`,"rrBw":"fast"`, "", "")); code != http.StatusBadRequest {
 		t.Fatalf("got %d %s, want 400", code, raw)
 	}
+}
+
+// gateList is the gates of a notification: rule name without "n5-<id>-",
+// status and number of filters; "removed" for a rule set to null.
+func gateList(t *testing.T, id string, n smfNotify) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for k, pcc := range n.SmPolicyDecision.PccRules {
+		name := strings.TrimPrefix(k, "n5-"+id+"-")
+		tc, sent := n.SmPolicyDecision.TraffContDecs[k]
+		if !sent {
+			t.Errorf("rule %s without traffic control data", name)
+			continue
+		}
+		if pcc == nil {
+			if tc != nil {
+				t.Errorf("rule %s removed, its traffic control data not", name)
+			}
+			out[name] = "removed"
+			continue
+		}
+		if tc == nil || len(pcc.RefTcData) != 1 || pcc.RefTcData[0] != tc.TcID {
+			t.Fatalf("rule %s: refTcData %v, traffic control data %+v", name, pcc.RefTcData, tc)
+		}
+		out[name] = fmt.Sprintf("%s %d", tc.FlowStatus, len(pcc.FlowInfos))
+	}
+	return out
+}
+
+func (l *n5Lab) expectGates(id string, want map[string]string) smfNotify {
+	l.t.Helper()
+	n := l.expectSMF()
+	if got := gateList(l.t, id, n); !maps.Equal(got, want) {
+		l.t.Fatalf("gates %v, want %v", got, want)
+	}
+	return n
+}
+
+// TS 29.514 §4.2.2.3, §4.2.3.3 and TS 29.512 §4.2.6.2.2: hold and resume.
+func TestN5Gates(t *testing.T) {
+	const bw = `,"marBwDl":"40 Kbps","marBwUl":"40 Kbps"`
+	l := newN5Lab(t)
+	smPolicy := l.createSMPolicy(ueA, "ims", "/smf")
+	id := l.create(l.vcCall(bw+`,"fStatus":"ENABLED-DOWNLINK"`, "", ""))
+	n := l.expectGates(id, map[string]string{"1": "ENABLED-DOWNLINK 2", "1-2": "ENABLED 2"})
+	media, rtcp := n.SmPolicyDecision.QosDecs["n5-"+id+"-1"], n.SmPolicyDecision.QosDecs["n5-"+id+"-1-2"]
+	if media.MaxbrDl != "40 Kbps" || rtcp.MaxbrDl != "2 Kbps" || *rtcp.Var5qi != *media.Var5qi || *rtcp.Arp != *media.Arp {
+		t.Fatalf("media %+v, RTCP %+v: want 40 and 2 Kbps with the same 5QI and ARP", media, rtcp)
+	}
+
+	l.patch(id, l.vcCall(bw+`,"fStatus":"ENABLED"`, "", ""))
+	l.expectGates(id, map[string]string{"1": "ENABLED 4", "1-2": "removed"})
+	l.patch(id, l.vcCall(bw+`,"fStatus":"DISABLED"`, "", ""))
+	l.expectGates(id, map[string]string{"1": "DISABLED 2", "1-2": "ENABLED 2"})
+	if _, _, raw := l.do(http.MethodGet, strings.TrimPrefix(smPolicy, l.pcfURL), "", ""); !strings.Contains(string(raw), `"flowStatus":"DISABLED"`) {
+		t.Errorf("GET SM policy without the gate: %s", raw)
+	}
+	// The subcomponent's status goes before the component's (§5.6.2.7).
+	l.patch(id, l.vcCall(bw+`,"fStatus":"DISABLED"`, `,"fStatus":"ENABLED-UPLINK"`, ""))
+	l.expectGates(id, map[string]string{"1": "ENABLED-UPLINK 2"})
+	l.patch(id, l.vcCall(bw+`,"fStatus":"REMOVED"`, "", ""))
+	l.expectGates(id, map[string]string{"1": "removed", "1-2": "removed"})
+}
+
+// RTCP removed on its own (§5.6.3.12), as for multiplexed RTP and RTCP.
+func TestN5RemovedRTCP(t *testing.T) {
+	l := newN5Lab(t)
+	l.createSMPolicy(ueA, "ims", "/smf")
+	id := l.create(l.vcCall(`,"marBwDl":"40 Kbps"`, "", `,"fStatus":"REMOVED"`))
+	n := l.expectGates(id, map[string]string{"1": "ENABLED 2"})
+	if q := n.SmPolicyDecision.QosDecs["n5-"+id+"-1"]; q.MaxbrDl != "40 Kbps" {
+		t.Fatalf("qos %+v, want 40 Kbps without RTCP", q)
+	}
+}
+
+// Annex B.3.1 and B.3.2: while forking a gate that was open stays open and a
+// removed component stays; the final answer decides.
+func TestN5ForkedGates(t *testing.T) {
+	forked := func(body, ind string) string {
+		return strings.Replace(body, `"ascReqData":{`, `"ascReqData":{"sipForkInd":`+ind+`,`, 1)
+	}
+	l := newN5Lab(t)
+	l.createSMPolicy(ueA, "ims", "/smf")
+	id := l.create(l.vcCall(`,"fStatus":"ENABLED-DOWNLINK"`, "", ""))
+	l.expectGates(id, map[string]string{"1": "ENABLED-DOWNLINK 2", "1-2": "ENABLED 2"})
+	for _, status := range []string{"DISABLED", "REMOVED"} {
+		l.patch(id, forked(l.vcCall(`,"fStatus":"`+status+`"`, "", ""), `"SEVERAL_DIALOGUES"`))
+		expectNone(t, l.smf, "SMF")
+	}
+	l.patch(id, forked(l.vcCall(`,"fStatus":"ENABLED-UPLINK"`, "", ""), `"SEVERAL_DIALOGUES"`))
+	l.expectGates(id, map[string]string{"1": "ENABLED 4", "1-2": "removed"})
+	l.patch(id, forked(l.vcCall(`,"fStatus":"DISABLED"`, "", ""), `null`))
+	l.expectGates(id, map[string]string{"1": "DISABLED 2", "1-2": "ENABLED 2"})
 }
