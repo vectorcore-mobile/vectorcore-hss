@@ -41,7 +41,7 @@ const EMPTY_FORM = {
   pin1: '', pin2: '', puk1: '', puk2: '',
   kid: '', psk: '', des: '', adm1: '',
   misc1: '', misc2: '', misc3: '', misc4: '',
-  algorithm_profile_id: '',
+  algorithm_profile_id: '', authentication_method: '5G_AKA',
 }
 
 function AUCModal({ auc, onClose, onSaved, algorithmProfiles }) {
@@ -65,6 +65,7 @@ function AUCModal({ auc, onClose, onSaved, algorithmProfiles }) {
     misc1: auc.misc1 || '', misc2: auc.misc2 || '',
     misc3: auc.misc3 || '', misc4: auc.misc4 || '',
     algorithm_profile_id: auc.algorithm_profile_id != null ? String(auc.algorithm_profile_id) : '',
+    authentication_method: auc.authentication_method || '5G_AKA',
   } : { ...EMPTY_FORM })
   const [saving, setSaving] = useState(false)
   const { requestClose: guardedClose, confirming, confirmDiscard, cancelDiscard } = useConfirmClose(dirty, onClose)
@@ -123,6 +124,7 @@ function AUCModal({ auc, onClose, onSaved, algorithmProfiles }) {
         payload.misc4       = form.misc4 || null
         payload.algorithm_profile_id = form.algorithm_profile_id !== ''
           ? parseInt(form.algorithm_profile_id, 10) : null
+        payload.authentication_method = form.authentication_method
         await updateAUC(auc.auc_id, payload)
         toast.success('AUC updated', form.imsi)
       } else {
@@ -190,6 +192,13 @@ function AUCModal({ auc, onClose, onSaved, algorithmProfiles }) {
                     {p.profile_name}
                   </option>
                 ))}
+              </select>
+            </div>
+            <div className="form-group">
+              <label className="form-label">5G Authentication Method</label>
+              <select className="select" value={form.authentication_method} onChange={e => set('authentication_method', e.target.value)}>
+                <option value="5G_AKA">5G AKA</option>
+                <option value="EAP_AKA_PRIME">EAP-AKA&apos; (the AMF must support it, Open5GS does not)</option>
               </select>
             </div>
             <div className="form-group" style={{ alignSelf: 'flex-end' }}>
