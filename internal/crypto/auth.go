@@ -117,7 +117,7 @@ type EAPAKAVector struct {
 	SQN  int64  // the SQN the vector was generated with
 }
 
-// DeriveEAPAKAPrimeKeys derives CK' and IK' for EAP-AKA' per TS 33.402 Annex A.4.
+// DeriveEAPAKAPrimeKeys derives CK' and IK' for EAP-AKA' per TS 33.402 Annex A.2.
 // The SQN XOR AK input is the first six octets of AUTN.
 func DeriveEAPAKAPrimeKeys(ck, ik []byte, anid string, sqnXorAK []byte) ([]byte, []byte, error) {
 	if len(ck) != 16 || len(ik) != 16 {
