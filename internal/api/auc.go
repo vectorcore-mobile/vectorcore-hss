@@ -150,7 +150,7 @@ func (s *Server) updateAUC(ctx context.Context, input *AUCUpdateInput) (*AUCOutp
 		return nil, huma.Error500InternalServerError("db error", err)
 	}
 
-	b := input.Body
+	b, previousIMSI := input.Body, existing.IMSI
 
 	// Preserve Ki/OPc when not supplied.
 	ki := existing.Ki
@@ -236,10 +236,21 @@ func (s *Server) updateAUC(ctx context.Context, input *AUCUpdateInput) (*AUCOutp
 	if err := s.db.WithContext(ctx).Save(&updated).Error; err != nil {
 		return nil, huma.Error500InternalServerError("db error", err)
 	}
+	s.forgetAUC(previousIMSI, updated.IMSI)
 	if s.geored != nil {
 		s.geored.PublishOAMPut(geored.EventAUCPut, &updated)
 	}
 	return s.getAUC(ctx, &AUCIDInput{ID: input.ID})
+}
+
+// forgetAUC drops the cached copies of a changed AUC record, so that the next
+// authentication uses the new one. It is called after the write.
+func (s *Server) forgetAUC(imsis ...*string) {
+	for _, imsi := range imsis {
+		if s.cache != nil && imsi != nil {
+			s.cache.InvalidateCache(*imsi)
+		}
+	}
 }
 
 func (s *Server) deleteAUC(ctx context.Context, input *AUCIDInput) (*struct{}, error) {
@@ -248,9 +259,14 @@ func (s *Server) deleteAUC(ctx context.Context, input *AUCIDInput) (*struct{}, e
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, huma.Error500InternalServerError("db error", err)
 	}
+	var existing models.AUC
+	if err := s.db.WithContext(ctx).Limit(1).Find(&existing, input.ID).Error; err != nil {
+		return nil, huma.Error500InternalServerError("db error", err)
+	}
 	if err := s.db.WithContext(ctx).Delete(&models.AUC{}, input.ID).Error; err != nil {
 		return nil, huma.Error500InternalServerError("db error", err)
 	}
+	s.forgetAUC(existing.IMSI)
 	if s.geored != nil {
 		s.geored.PublishOAMDel(geored.EventAUCDel, input.ID)
 	}

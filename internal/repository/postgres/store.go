@@ -935,9 +935,8 @@ func (s *Store) DeleteSubscriberByIMSI(ctx context.Context, imsi string) error {
 }
 
 func (s *Store) UpsertAUC(ctx context.Context, rec *models.AUC) error {
-	if rec.IMSI != nil {
-		s.InvalidateCache(*rec.IMSI)
-	}
+	// After the write, so that no old copy stays; the IMSI can be another one now.
+	defer s.forgetAUC(s.aucIMSI(ctx, rec.AUCID), rec.IMSI)
 	return s.db.WithContext(ctx).
 		Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "auc_id"}},
@@ -946,7 +945,23 @@ func (s *Store) UpsertAUC(ctx context.Context, rec *models.AUC) error {
 		Create(rec).Error
 }
 
+// aucIMSI returns the IMSI of a stored AUC record, or nil.
+func (s *Store) aucIMSI(ctx context.Context, id int) *string {
+	var auc models.AUC
+	s.db.WithContext(ctx).Select("imsi").Where("auc_id = ?", id).Limit(1).Find(&auc) // no error for a new record
+	return auc.IMSI
+}
+
+func (s *Store) forgetAUC(imsis ...*string) {
+	for _, imsi := range imsis {
+		if imsi != nil {
+			s.InvalidateCache(*imsi)
+		}
+	}
+}
+
 func (s *Store) DeleteAUCByID(ctx context.Context, id int) error {
+	defer s.forgetAUC(s.aucIMSI(ctx, id))
 	return s.db.WithContext(ctx).Delete(&models.AUC{}, id).Error
 }
 

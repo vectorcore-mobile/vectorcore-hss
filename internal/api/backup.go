@@ -109,6 +109,9 @@ func registerBackupRoutes(s *Server, api huma.API) {
 			for _, sub := range in.Body.Subscribers {
 				s.cache.InvalidateCache(sub.IMSI)
 			}
+			for _, auc := range in.Body.AUCs {
+				s.forgetAUC(auc.IMSI)
+			}
 		}
 		s.log.Info("backup: restore complete",
 			zap.Int("subscribers", len(in.Body.Subscribers)),
