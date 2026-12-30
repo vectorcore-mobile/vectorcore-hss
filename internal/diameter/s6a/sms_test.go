@@ -134,6 +134,7 @@ func (s *s6aTestStore) GetAlgorithmProfile(_ context.Context, _ int64) (*models.
 	return nil, repository.ErrNotFound
 }
 
+func (s *s6aTestStore) PutAuthEvent(context.Context, *models.AuthEvent) error { return nil }
 func (s *s6aTestStore) UpsertServingPDUSession(_ context.Context, _ *models.ServingPDUSession) error {
 	return nil
 }

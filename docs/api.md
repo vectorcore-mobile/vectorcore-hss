@@ -233,6 +233,10 @@ VectorCore HSS includes 5G **UDM, UDR, PCF, and AUSF** services on the SBI (Serv
 | N15 | npcf-am-policy-control | `/npcf-am-policy-control/v1/policies` | AMF | AM policy create/update/delete |
 | N7 | npcf-smpolicycontrol | `/npcf-smpolicycontrol/v1/sm-policies` | SMF | SM policy create/update/delete |
 
+### Authentication results
+
+The AUSF reports each result with `POST /nudm-ueau/v1/{supi}/auth-events`. The UDM checks the report and stores the last one per UE and serving network in the table `auth_event` (TS 29.503 §5.4.2.3.2). It is not replicated by GeoRed and does not affect the registration of an AMF.
+
 ### Errors
 
 The UDM and UDR answer with `application/problem+json` and the causes of TS 29.503 (UDM), TS 29.504 (UDR) and TS 29.500 table 5.2.7.2-1, e.g. `USER_NOT_FOUND`. `invalidParams` names a missing or wrong parameter. A SUCI that cannot be used gets `501 UNSUPPORTED_PROTECTION_SCHEME`, `403 INVALID_HN_PUBLIC_KEY_IDENTIFIER` or `403 INVALID_SCHEME_OUTPUT`.

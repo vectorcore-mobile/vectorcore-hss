@@ -247,6 +247,7 @@ func (m *mockStore) DeleteEIRByID(_ context.Context, _ int) error               
 func (m *mockStore) UpdateServingAMF(_ context.Context, _ string, _ *repository.ServingAMFUpdate) error {
 	return nil
 }
+func (m *mockStore) PutAuthEvent(context.Context, *models.AuthEvent) error { return nil }
 func (m *mockStore) UpsertServingPDUSession(_ context.Context, _ *models.ServingPDUSession) error {
 	return nil
 }

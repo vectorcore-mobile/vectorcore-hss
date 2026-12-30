@@ -22,6 +22,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/emakeev/milenage"
 	"github.com/go-chi/chi/v5"
@@ -277,11 +278,18 @@ func TestEndToEndSuccess(t *testing.T) {
 			if len(e.events) != 1 || !strings.HasPrefix(e.events[0], "POST /nudm-ueau/v1/"+c.supi+"/auth-events {") || !strings.Contains(e.events[0], `"success":true`) {
 				t.Fatalf("events at the UDM: %q", e.events)
 			}
+			var stored models.AuthEvent
+			if err := e.db.Where("imsi = ?", strings.TrimPrefix(c.supi, "imsi-")).Take(&stored).Error; err != nil {
+				t.Fatal(err)
+			}
+			if !stored.Success || stored.ServingNetworkName != testSNN || stored.AuthType != "5G_AKA" || time.Since(stored.Timestamp).Abs() > time.Minute {
+				t.Errorf("stored %+v", stored)
+			}
 			// Our UDM has no route for the removal (DEV-004); the AMF gets a 204.
 			if code, _, _ := e.call("DELETE", ch.href, nil); code != http.StatusNoContent {
 				t.Errorf("DELETE: %d", code)
 			}
-			if len(e.events) != 2 || !strings.HasPrefix(e.events[1], "PUT /nudm-ueau/v1/"+c.supi+"/auth-events/1 {") || !strings.Contains(e.events[1], `"authRemovalInd":true`) {
+			if len(e.events) != 2 || !strings.HasPrefix(e.events[1], "PUT /nudm-ueau/v1/"+c.supi+"/auth-events/"+stored.AuthEventID+" {") || !strings.Contains(e.events[1], `"authRemovalInd":true`) {
 				t.Errorf("events at the UDM: %q", e.events)
 			}
 		})

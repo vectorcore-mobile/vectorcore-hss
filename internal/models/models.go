@@ -269,6 +269,25 @@ func (Subscriber) TableName() string { return "subscriber" }
 
 // ── SERVING_PDU_SESSION (5G SMF registrations via Nudm_UECM) ─────────────────
 
+// AuthEvent is the authentication status of a UE in a serving network, as the
+// AUSF reported it. TS 29.503 §5.4.2.3.2: "There shall be only one individual
+// AuthEvent per UE per Serving Network"; TS 33.501 §6.1.4.1a step 2: the UDM
+// stores "SUPI, authentication result, timestamp, and the serving network name".
+type AuthEvent struct {
+	ID                 int    `gorm:"column:id;primaryKey;autoIncrement"`
+	IMSI               string `gorm:"column:imsi;size:18;not null;uniqueIndex:uidx_auth_event_ue_snn"`
+	ServingNetworkName string `gorm:"column:serving_network_name;size:64;not null;uniqueIndex:uidx_auth_event_ue_snn"`
+	// AuthEventID is the authEventId of the resource. Each report gets a new
+	// one, so that the removal of an old result does not remove a newer one.
+	AuthEventID  string    `gorm:"column:auth_event_id;size:32;not null"`
+	NFInstanceID string    `gorm:"column:nf_instance_id;size:64;not null"`
+	AuthType     string    `gorm:"column:auth_type;size:32;not null"`
+	Success      bool      `gorm:"column:success;not null"`
+	Timestamp    time.Time `gorm:"column:timestamp;not null"`
+}
+
+func (AuthEvent) TableName() string { return "auth_event" }
+
 // ServingPDUSession tracks an active 5G PDU session registered by the SMF.
 type ServingPDUSession struct {
 	ID            int       `gorm:"column:id;primaryKey;autoIncrement"  json:"id,omitempty"`
@@ -785,7 +804,7 @@ func AllModels() []interface{} {
 		&EmergencySubscriber{}, &EmergencyGxSession{}, &ChargingRule{},
 		&TFT{}, &EIR{}, &IMSIIMEIHistory{}, &SubscriberAttribute{},
 		&OperationLog{}, &IFCProfile{}, &TACModel{},
-		&ServingPDUSession{}, &MessageWaitingData{}, &PGWIdentity{},
+		&ServingPDUSession{}, &AuthEvent{}, &MessageWaitingData{}, &PGWIdentity{},
 		&ShRepositoryData{}, &ShSubscription{},
 	}
 }

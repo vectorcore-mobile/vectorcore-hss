@@ -9,15 +9,18 @@ package udm
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"go.uber.org/zap"
 
 	"github.com/svinson1121/vectorcore-hss/internal/crypto"
+	"github.com/svinson1121/vectorcore-hss/internal/models"
 	"github.com/svinson1121/vectorcore-hss/internal/repository"
 	"github.com/svinson1121/vectorcore-hss/internal/sbi"
 )
@@ -146,27 +149,119 @@ func (s *Server) handleGenerateAuthData(w http.ResponseWriter, r *http.Request) 
 	jsonOK(w, resp)
 }
 
-// handleAuthEvent receives auth success/failure notifications from the AUSF.
+// authEvent is TS 29.503 table 6.3.6.2.7-1, without the optional members that
+// are not used. Success is a pointer to see if it is there.
+type authEvent struct {
+	NFInstanceID       string `json:"nfInstanceId"`
+	Success            *bool  `json:"success"`
+	TimeStamp          string `json:"timeStamp"`
+	AuthType           string `json:"authType"`
+	ServingNetworkName string `json:"servingNetworkName"`
+}
+
+// snnPattern is ServingNetworkName of TS 29.503 Nudm_UEAU.
+var snnPattern = regexp.MustCompile(`^(5G:mnc[0-9]{3}[.]mcc[0-9]{3}[.]3gppnetwork[.]org(:[A-F0-9]{11})?|5G:NSWO)$`)
+
+const maxAuthBody = 64 << 10
+
+// readAuthEvent reads and checks an AuthEvent. All members of the struct are
+// mandatory (TS 29.503 table 6.3.6.2.7-1).
+func readAuthEvent(w http.ResponseWriter, r *http.Request) (ev authEvent, when time.Time, ok bool) {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAuthBody)).Decode(&ev); err != nil {
+		badBody(w)
+		return ev, when, false
+	}
+	for _, m := range []struct {
+		name    string
+		missing bool
+	}{
+		{"nfInstanceId", ev.NFInstanceID == ""},
+		{"success", ev.Success == nil},
+		{"timeStamp", ev.TimeStamp == ""},
+		{"authType", ev.AuthType == ""},
+		{"servingNetworkName", ev.ServingNetworkName == ""},
+	} {
+		if m.missing {
+			badParam(w, causeMandatoryIEMissing, "/"+m.name, "missing")
+			return ev, when, false
+		}
+	}
+	when, err := time.Parse(time.RFC3339, ev.TimeStamp)
+	for _, m := range []struct {
+		name string
+		bad  bool
+	}{
+		// AuthType is an enumeration that can be extended: any string.
+		{"nfInstanceId", len(ev.NFInstanceID) > 64},
+		{"timeStamp", err != nil},
+		{"authType", len(ev.AuthType) > 32},
+		{"servingNetworkName", !snnPattern.MatchString(ev.ServingNetworkName)},
+	} {
+		if m.bad {
+			badParam(w, causeMandatoryIEIncorrect, "/"+m.name, "not valid")
+			return ev, when, false
+		}
+	}
+	return ev, when, true
+}
+
+// handleAuthEvent stores the result of an authentication.
 // POST /nudm-ueau/v{1,2}/{supi}/auth-events
 //
-// Per TS 29.503 §5.2.2.4, the AUSF POSTs an AuthEvent body and expects the
-// UDM to echo it back in the 201 Created response. Open5GS AUSF parses the
-// response body to confirm the event was committed; an empty body causes it
-// to log "No AuthEvent" and return 400 to the AMF.
+// TS 29.503 §5.4.2.3.2, table 6.3.3.3.3.1-3: 201 with the URI of the created
+// resource in Location; the AuthEvent in the body is optional, but the
+// Open5GS AUSF needs it.
 func (s *Server) handleAuthEvent(w http.ResponseWriter, r *http.Request) {
-	var event json.RawMessage
-	if err := json.NewDecoder(r.Body).Decode(&event); err != nil || len(event) == 0 {
-		// Body missing or unreadable — return minimal valid AuthEvent.
-		event = json.RawMessage(`{"success":true}`)
+	metaFields := sbi.RequestMetaFromContext(r.Context()).LogFields()
+	imsi, err := resolveIMSI(r)
+	if err != nil {
+		identityError(w, "{supi}", err)
+		return
 	}
-	// Location header must be an absolute URI per TS 29.503 §5.2.2.4.
-	// Open5GS AUSF validates the scheme at conv.c:554.
+	ev, when, ok := readAuthEvent(w, r)
+	if !ok {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	// Table 6.3.3.3.3.1-3: 404 USER_NOT_FOUND.
+	if _, err := s.store.GetAUCByIMSI(ctx, imsi); err == repository.ErrNotFound {
+		userNotFound(w)
+		return
+	} else if err != nil {
+		s.log.Error("udm: auth event db error", append(metaFields, zap.String("imsi", imsi), zap.Error(err))...)
+		systemFailure(w)
+		return
+	}
+	id := make([]byte, 16)
+	if _, err := rand.Read(id); err != nil {
+		systemFailure(w)
+		return
+	}
+	rec := models.AuthEvent{
+		IMSI:               imsi,
+		ServingNetworkName: ev.ServingNetworkName,
+		AuthEventID:        hex.EncodeToString(id),
+		NFInstanceID:       ev.NFInstanceID,
+		AuthType:           ev.AuthType,
+		Success:            *ev.Success,
+		Timestamp:          when.UTC(),
+	}
+	if err := s.store.PutAuthEvent(ctx, &rec); err != nil {
+		s.log.Error("udm: auth event db error", append(metaFields, zap.String("imsi", imsi), zap.Error(err))...)
+		systemFailure(w)
+		return
+	}
+	s.log.Info("udm: authentication result stored", append(metaFields,
+		zap.String("imsi", imsi), zap.String("snn", rec.ServingNetworkName), zap.Bool("success", rec.Success))...)
+
 	scheme := "http"
 	if r.TLS != nil {
 		scheme = "https"
 	}
-	w.Header().Set("Location", scheme+"://"+r.Host+r.URL.Path+"/1")
+	w.Header().Set("Location", scheme+"://"+r.Host+r.URL.Path+"/"+rec.AuthEventID)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
-	w.Write(event)
+	json.NewEncoder(w).Encode(ev)
 }

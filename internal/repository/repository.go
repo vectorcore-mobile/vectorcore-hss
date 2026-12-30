@@ -54,6 +54,10 @@ type Repository interface {
 	UpdateServingMSC(ctx context.Context, imsi string, update *ServingMSCUpdate) error
 	UpdateServingAMF(ctx context.Context, imsi string, update *ServingAMFUpdate) error
 
+	// PutAuthEvent stores the authentication status of a UE in a serving
+	// network, and replaces the one before it (Nudm_UEAuthentication).
+	PutAuthEvent(ctx context.Context, rec *models.AuthEvent) error
+
 	// 5G PDU session tracking (Nudm_UECM SMF registrations)
 	UpsertServingPDUSession(ctx context.Context, rec *models.ServingPDUSession) error
 	DeleteServingPDUSession(ctx context.Context, imsi string, pduSessionID int) error

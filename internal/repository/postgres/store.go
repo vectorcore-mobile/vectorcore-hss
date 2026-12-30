@@ -357,6 +357,13 @@ func (s *Store) UpdateServingAMF(ctx context.Context, imsi string, update *repos
 	return s.db.WithContext(ctx).Model(&models.Subscriber{}).Where("imsi = ?", imsi).Updates(updates).Error
 }
 
+func (s *Store) PutAuthEvent(ctx context.Context, rec *models.AuthEvent) error {
+	return s.db.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "imsi"}, {Name: "serving_network_name"}},
+		DoUpdates: clause.AssignmentColumns([]string{"auth_event_id", "nf_instance_id", "auth_type", "success", "timestamp"}),
+	}).Create(rec).Error
+}
+
 func (s *Store) UpsertServingPDUSession(ctx context.Context, rec *models.ServingPDUSession) error {
 	return s.db.WithContext(ctx).
 		Where(models.ServingPDUSession{IMSI: rec.IMSI, PDUSessionID: rec.PDUSessionID}).
