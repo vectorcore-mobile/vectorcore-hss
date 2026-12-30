@@ -158,11 +158,12 @@ func isLoopbackHost(host string) bool {
 func (s *Server) UsePeerTrackers(pt, _ *peertracker.Tracker) { s.pt = pt }
 
 // MountRoutes adds the Nausf_UEAuthentication routes (TS 29.509 §6.1.3).
-// Only 5G AKA is there: no eap-session, deregister, rg- or
+// Only 5G AKA is there: no eap-session, rg- or
 // prose-authentications.
 func (s *Server) MountRoutes(r *chi.Mux) {
 	const confirmation = basePath + "/ue-authentications/{authCtxId}/5g-aka-confirmation"
 	r.Post(basePath+"/ue-authentications", s.wrapOAuth(s.handleAuthenticate))
+	r.Post(basePath+"/ue-authentications/deregister", s.wrapOAuth(s.handleDeregister))
 	r.Put(confirmation, s.wrapOAuth(s.handleConfirm))
 	r.Delete(confirmation, s.wrapOAuth(s.handleRemove))
 }

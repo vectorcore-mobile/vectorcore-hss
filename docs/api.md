@@ -284,6 +284,7 @@ With `5gc.ausf.enabled: true` the AMF can authenticate UEs through VectorCore it
 |--------|------|--------|
 | POST | `/nausf-auth/v1/ue-authentications` | `201`, `application/3gppHal+json`: RAND, AUTN, HXRES* and the link for the confirmation. With `resynchronizationInfo` (RAND, AUTS): a new challenge after a synchronisation failure |
 | PUT | `/nausf-auth/v1/ue-authentications/{authCtxId}/5g-aka-confirmation` | `200` with `AUTHENTICATION_SUCCESS`, SUPI and KSEAF, or `AUTHENTICATION_FAILURE`. `"resStar": null` reports a failure at the AMF |
+| POST | `/nausf-auth/v1/ue-authentications/deregister` | `204`: the keys of the UE's finished authentications are cleared, e.g. for a UDM after an authentication through another AUSF. `404` if there is none |
 | DELETE | `/nausf-auth/v1/ue-authentications/{authCtxId}/5g-aka-confirmation` | `204`: the authentication result is removed |
 
 - Errors are `application/problem+json` with the causes of TS 29.509 table 6.1.7.3-1.
@@ -291,7 +292,7 @@ With `5gc.ausf.enabled: true` the AMF can authenticate UEs through VectorCore it
 - The result is reported to the UDM before the AMF gets its answer. If that fails, it is logged and the AMF still gets the result, with the key for a successful authentication (TS 33.501 §6.1.3.2.0).
 - A vector can be tried once. A UE has one authentication per serving network; a new one replaces it.
 - Authentications in progress are in memory for `auth_context_ttl`, at most `max_auth_contexts`. A restart loses them and the UE tries again. They are not replicated by GeoRed: `Location` and the link have this node's address (`5gc.sbi.advertise_address`), so that the confirmation reaches the same node.
-- Not supported: EAP-AKA' and the other EAP methods, `deregister`, `rg-authentications`, `prose-authentications`, SoR and UPU protection.
+- Not supported: EAP-AKA' and the other EAP methods, `rg-authentications`, `prose-authentications`, SoR and UPU protection.
 - VectorCore does not start with the AUSF and: no UDM; `oauth2_enabled: true` without `oauth2_bypass`, as the AUSF has no token for the UDM; TLS without `udm_address`; or a UDM or PCF configured in the older top-level `udm:` / `pcf:` blocks.
 
 ### N36 — PCF policy data endpoints
@@ -2039,6 +2040,7 @@ curl -s -X POST $BASE/subscriber \
 | GET | `/api/v1/oam/sbi/peers` | List connected and forwarded SBI peers |
 | POST | `/nausf-auth/v1/ue-authentications` | **5G N12** — AMF: start 5G AKA |
 | PUT | `/nausf-auth/v1/ue-authentications/{authCtxId}/5g-aka-confirmation` | **5G N12** — AMF: confirm RES* |
+| POST | `/nausf-auth/v1/ue-authentications/deregister` | **5G N12/N13** — UDM: clear the keys of a UE |
 | DELETE | `/nausf-auth/v1/ue-authentications/{authCtxId}/5g-aka-confirmation` | **5G N12** — AMF: remove the authentication result |
 | POST | `/nudm-ueau/v{1,2}/{supi}/security-information/generate-auth-data` | **5G N13** — AUSF: generate 5G-AKA vectors |
 | POST | `/nudm-ueau/v{1,2}/{supi}/auth-events` | **5G N13** — AUSF: auth event notification |

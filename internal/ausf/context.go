@@ -182,6 +182,27 @@ func (s *contextStore) removeLocked(id string) {
 	}
 }
 
+// clearKeys drops the contexts of the successful authentications of a UE, with
+// their keys, and reports whether it knows any such authentication. The records
+// have no keys and stay, for the removal of the result. An authentication that
+// is not confirmed yet is not a stale one and goes on.
+func (s *contextStore) clearKeys(supi string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	found := false
+	for id, r := range s.records {
+		if r.key.supi != supi {
+			continue
+		}
+		found = true
+		if e, ok := s.pending[id]; ok {
+			e.timer.Stop()
+			delete(s.pending, id)
+		}
+	}
+	return found
+}
+
 // expire drops the context, with its keys. The record of a success stays.
 func (s *contextStore) expire(id string) {
 	s.mu.Lock()

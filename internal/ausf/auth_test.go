@@ -477,3 +477,41 @@ func TestAddresses(t *testing.T) {
 		t.Errorf("Location %q, want the address %s", loc, srv.URL)
 	}
 }
+
+// TS 29.509 §5.2.2.3.
+func TestDeregister(t *testing.T) {
+	s, udm, h, _ := newTestServer(t, testConfig())
+	const url = "/nausf-auth/v1/ue-authentications/deregister"
+	body := `{"supi":"` + testSUPI + `"}`
+
+	wantHTTPProblem(t, do(h, "POST", url, body), 404, "CONTEXT_NOT_FOUND")
+	path := start(t, h, testSUPI)
+	// The challenge is not answered yet: nothing is stale, and it goes on.
+	wantHTTPProblem(t, do(h, "POST", url, body), 404, "CONTEXT_NOT_FOUND")
+	if code, b := confirm(h, path, testXRES); code != 200 || !strings.Contains(b, "AUTHENTICATION_SUCCESS") {
+		t.Fatalf("confirmation: %d %s", code, b)
+	}
+
+	wantHTTPProblem(t, do(h, "POST", url, `{"supi":"imsi-001010000000002"}`), 404, "CONTEXT_NOT_FOUND")
+	wantHTTPProblem(t, do(h, "POST", url, `{}`), 400, "MANDATORY_IE_MISSING")
+	wantHTTPProblem(t, do(h, "POST", url, `{"supi":"`+testSUCI+`"}`), 400, "MANDATORY_IE_INCORRECT")
+	wantHTTPProblem(t, do(h, "POST", url, `[`), 400, "INVALID_MSG_FORMAT")
+	if len(s.store.pending) != 1 {
+		t.Fatal("cleared by a refused request")
+	}
+
+	if rec := do(h, "POST", url, body); rec.Code != 204 || rec.Body.Len() != 0 {
+		t.Errorf("deregistration: %d %s", rec.Code, rec.Body)
+	}
+	if len(s.store.pending) != 0 {
+		t.Error("the keys are still there")
+	}
+	if code, b := confirm(h, path, testXRES); code != 404 {
+		t.Errorf("KSEAF after the deregistration: %d %s", code, b)
+	}
+	// The AMF can still have the result removed in the UDM.
+	if rec := do(h, "DELETE", path, ""); rec.Code != 204 || len(udm.removals) != 1 {
+		t.Errorf("removal: %d, %d at the UDM", rec.Code, len(udm.removals))
+	}
+	wantHTTPProblem(t, do(h, "POST", url, body), 404, "CONTEXT_NOT_FOUND")
+}

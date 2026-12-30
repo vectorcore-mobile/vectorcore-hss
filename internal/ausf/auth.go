@@ -350,3 +350,31 @@ func (s *Server) handleRemove(w http.ResponseWriter, r *http.Request) {
 	s.log.Info("ausf: authentication result removed", zap.String("supi", rec.key.supi), zap.String("snn", rec.key.snn))
 	w.WriteHeader(http.StatusNoContent)
 }
+
+// handleDeregister is POST /ue-authentications/deregister (TS 29.509
+// §5.2.2.3): the UDM asks to "clear the stale security context", after the UE
+// was authenticated through another AUSF. TS 33.501 §14.1.2.2: these are KAUSF
+// and the counters for SoR and UPU, which we do not have. "It is responsibility
+// of NF Service Consumers to ensure" that it is not the latest KAUSF.
+func (s *Server) handleDeregister(w http.ResponseWriter, r *http.Request) {
+	const what = "deregistration refused"
+	var req struct {
+		SUPI string `json:"supi"` // table 6.1.6.2.11-1
+	}
+	p := readBody(w, r, &req)
+	switch {
+	case p != nil:
+	case req.SUPI == "":
+		p = badIE(causeMandatoryIEMissing, "/supi", "missing")
+	case !validUEID(req.SUPI) || isSUCI(req.SUPI):
+		p = badIE(causeMandatoryIEIncorrect, "/supi", "not a SUPI")
+	case !s.store.clearKeys(req.SUPI):
+		p = contextNotFound() // table 6.1.3.2.4.2.2-2
+	}
+	if p != nil {
+		s.fail(w, r, what, p, zap.String("supi", req.SUPI))
+		return
+	}
+	s.log.Info("ausf: security context cleared", append(sbi.RequestMetaFromContext(r.Context()).LogFields(), zap.String("supi", req.SUPI))...)
+	w.WriteHeader(http.StatusNoContent)
+}
