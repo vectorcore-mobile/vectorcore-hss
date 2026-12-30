@@ -77,7 +77,7 @@ func TestLoadAUSFRejects(t *testing.T) {
 		"legacy udm":   {"udm:\n  enabled: true\n5gc:\n  ausf:\n    enabled: true\n", "5gc.udm"},
 		"legacy pcf":   {"pcf:\n  enabled: true\n5gc:\n  udm:\n    enabled: true\n  ausf:\n    enabled: true\n", "5gc.pcf"},
 		"no udm":       {"5gc:\n  ausf:\n    enabled: true\n", "needs a UDM"},
-		"oauth2":       {"5gc:\n  sbi:\n    oauth2_enabled: true\n  udm:\n    enabled: true\n  ausf:\n    enabled: true\n", "OAuth2 token"},
+		"oauth2":       {"5gc:\n  sbi:\n    oauth2_enabled: true\n  udm:\n    enabled: true\n  ausf:\n    enabled: true\n", "nrf_address is required"},
 		"tls":          {"5gc:\n  sbi:\n    tls_cert_file: c\n    tls_key_file: k\n  udm:\n    enabled: true\n  ausf:\n    enabled: true\n", "required with TLS"},
 		"bad address":  {"5gc:\n  ausf:\n    enabled: true\n    udm_address: \"192.0.2.1:7777\"\n", "not an API root"},
 		"bad plmn":     {"5gc:\n  udm:\n    enabled: true\n  ausf:\n    enabled: true\n    allowed_serving_plmns: [\"001-01\"]\n", "5 or 6 digits"},
@@ -89,6 +89,12 @@ func TestLoadAUSFRejects(t *testing.T) {
 				t.Errorf("error %v, want one with %q", err, c.want)
 			}
 		})
+	}
+}
+
+func TestLoadAUSFOAuth2(t *testing.T) {
+	if _, err := Load(writeTestConfig(t, ausfTestBase+"\n5gc:\n  sbi:\n    oauth2_enabled: true\n  udm:\n    enabled: true\n  ausf:\n    enabled: true\n    nrf_address: \"http://192.0.2.9:7777\"\n")); err != nil {
+		t.Error(err)
 	}
 }
 

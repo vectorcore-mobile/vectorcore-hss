@@ -618,8 +618,8 @@ func validateAUSF(cfg *AUSFConfig, udmEnabled bool) error {
 	if cfg.AuthContextTTL < 0 || cfg.MaxAuthContexts < 0 {
 		return fmt.Errorf("config: 5gc.ausf.auth_context_ttl and max_auth_contexts must not be negative")
 	}
-	if cfg.OAuth2Enabled && !cfg.OAuth2Bypass {
-		return fmt.Errorf("config: 5gc.ausf does not work with 5gc.sbi.oauth2_enabled and without oauth2_bypass yet: the AUSF has no OAuth2 token to send to the UDM")
+	if cfg.OAuth2Enabled && !cfg.OAuth2Bypass && cfg.NRFAddress == "" {
+		return fmt.Errorf("config: 5gc.ausf.nrf_address is required with 5gc.sbi.oauth2_enabled and without oauth2_bypass: the NRF gives the access tokens for the UDM")
 	}
 	for _, p := range cfg.AllowedServingPLMNs {
 		if (len(p) != 5 && len(p) != 6) || strings.Trim(p, "0123456789") != "" {

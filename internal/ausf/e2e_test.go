@@ -34,6 +34,7 @@ import (
 	"github.com/svinson1121/vectorcore-hss/internal/geored"
 	"github.com/svinson1121/vectorcore-hss/internal/models"
 	pgstore "github.com/svinson1121/vectorcore-hss/internal/repository/postgres"
+	"github.com/svinson1121/vectorcore-hss/internal/sbi"
 	"github.com/svinson1121/vectorcore-hss/internal/udm"
 )
 
@@ -77,9 +78,10 @@ func hnetKeyFile(t *testing.T, curve ecdh.Curve, key string) string {
 }
 
 type e2e struct {
-	t    *testing.T
-	ausf *httptest.Server
-	db   *gorm.DB
+	ausfServer *Server
+	t          *testing.T
+	ausf       *httptest.Server
+	db         *gorm.DB
 
 	mu     sync.Mutex
 	events []string // auth-events bodies seen by the UDM
@@ -112,6 +114,12 @@ func (e *e2e) checkSQNs(n int, used uint64) {
 
 func newE2E(t *testing.T) *e2e {
 	t.Helper()
+	return newE2EWith(t, func(*config.UDMConfig, *config.AUSFConfig) {})
+}
+
+// newE2EWith changes the settings of the UDM and the AUSF first.
+func newE2EWith(t *testing.T, change func(*config.UDMConfig, *config.AUSFConfig)) *e2e {
+	t.Helper()
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "hss.db")+"?_busy_timeout=5000&_txlock=immediate"), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
@@ -130,10 +138,13 @@ func newE2E(t *testing.T) *e2e {
 	}
 
 	e := &e2e{t: t, db: db}
-	udmSrv := udm.New(config.UDMConfig{SUCIDecryptionKeys: []config.HNetKeyConfig{
+	cfg := testConfig()
+	udmCfg := config.UDMConfig{SUCIDecryptionKeys: []config.HNetKeyConfig{
 		{KeyID: 27, Scheme: 1, KeyFile: hnetKeyFile(t, ecdh.X25519(), profileAKey)},
 		{KeyID: 28, Scheme: 2, KeyFile: hnetKeyFile(t, ecdh.P256(), profileBKey)},
-	}}, pgstore.New(db, 2), zap.NewNop()).WithGeored(&e.sqns)
+	}}
+	change(&udmCfg, &cfg)
+	udmSrv := udm.New(udmCfg, pgstore.New(db, 2), zap.NewNop()).WithGeored(&e.sqns)
 	ur := chi.NewRouter()
 	ur.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -149,17 +160,26 @@ func newE2E(t *testing.T) *e2e {
 	})
 	udmSrv.MountRoutes(ur)
 
-	cfg := testConfig()
 	cfg.AdvertiseAddress = "" // URIs then have the address of the test server
 	cfg.UDMAddress = newH2CServer(t, ur).URL
 	s, err := New(cfg, zap.NewNop())
 	if err != nil {
 		t.Fatal(err)
 	}
+	e.ausfServer = s
 	ar := chi.NewRouter()
 	s.MountRoutes(ar)
 	e.ausf = newH2CServer(t, ar)
 	return e
+}
+
+func (e *e2e) withoutTokenCheck() {
+	e.t.Helper()
+	tokens, err := sbi.NewTokenCheck(false, false, "", "", zap.NewNop())
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	*e.ausfServer.tokens = *tokens
 }
 
 func (e *e2e) call(method, url string, body any) (int, http.Header, map[string]any) {

@@ -60,13 +60,21 @@ func New(cfg config.AUSFConfig, log *zap.Logger) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ausf: %w", err)
 	}
+	client := sbi.NewClient(cfg.SBIClient)
+	udm := &sbiUDMClient{client: client, apiRoot: udmRoot, instanceID: cfg.NFInstanceID, log: log}
+	if cfg.OAuth2Enabled && !cfg.OAuth2Bypass {
+		// TS 29.500 §6.7.3: "an NF service consumer may use OAuth 2.0 for the
+		// authorization of the API access, based on local configuration": the
+		// setting that makes our own NFs want a token.
+		udm.tokens = sbi.NewTokenClient(client, cfg.NRFAddress, "AUSF", cfg.NFInstanceID)
+	}
 	return &Server{
 		cfg:        cfg,
 		log:        log,
 		tokens:     tokens,
 		pt:         peertracker.New(),
 		store:      newContextStore(cfg.AuthContextTTL, cfg.MaxAuthContexts),
-		udm:        &sbiUDMClient{client: sbi.NewClient(cfg.SBIClient), apiRoot: udmRoot, instanceID: cfg.NFInstanceID},
+		udm:        udm,
 		allowed:    allowed,
 		advertised: advertisedRoot(cfg),
 		now:        time.Now,

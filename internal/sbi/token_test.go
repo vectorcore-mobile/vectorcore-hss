@@ -184,7 +184,7 @@ func TestTokenNotGiven(t *testing.T) {
 			l := newTokenLab(t)
 			l.answer = func(int32) (int, string) { return c.status, c.answer }
 			_, err := l.send(context.Background())
-			if err == nil || errors.Is(err, ErrNoAnswer) != c.noAnswer || len(l.got) != 0 {
+			if err == nil || errors.Is(err, ErrNoAnswer) != c.noAnswer || errors.Is(err, ErrNoToken) == c.noAnswer || len(l.got) != 0 {
 				t.Errorf("%v, sent %v", err, l.got)
 			}
 			if err != nil && strings.Contains(err.Error(), "t1") {

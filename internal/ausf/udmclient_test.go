@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"go.uber.org/zap"
 	"golang.org/x/net/http2"
 	"golang.org/x/net/http2/h2c"
 
@@ -44,7 +45,7 @@ func newH2CServer(t *testing.T, h http.Handler) *httptest.Server {
 }
 
 func newTestClient(apiRoot string) *sbiUDMClient {
-	return &sbiUDMClient{client: sbi.NewClient(config.SBIClientConfig{}), apiRoot: apiRoot, instanceID: "11111111-1111-4111-8111-111111111111"}
+	return &sbiUDMClient{client: sbi.NewClient(config.SBIClientConfig{}), apiRoot: apiRoot, instanceID: "11111111-1111-4111-8111-111111111111", log: zap.NewNop()}
 }
 
 func wantProblem(t *testing.T, err error, status int, cause string) {

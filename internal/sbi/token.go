@@ -22,6 +22,9 @@ import (
 // refused.
 var ErrNoAnswer = errors.New("no answer")
 
+// ErrNoToken is in the error if the NRF answered but gave no usable token.
+var ErrNoToken = errors.New("no access token")
+
 const maxTokenAnswer = 64 << 10
 
 // TokenClient gets access tokens from the NRF and keeps them: "Stored tokens
@@ -125,11 +128,14 @@ func (t *TokenClient) get(ctx context.Context, key tokenKey, refused string) (st
 	}
 	e.token = ""
 	token, expires, err := t.request(ctx, key)
-	if err != nil {
+	if err == nil && token == refused {
+		err = errors.New("the NRF gave the token again that was refused")
+	}
+	if errors.Is(err, ErrNoAnswer) {
 		return "", fmt.Errorf("access token: %w", err)
 	}
-	if token == refused {
-		return "", errors.New("access token: the NRF gave the token again that was refused")
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrNoToken, err)
 	}
 	e.token, e.expires = token, expires
 	return token, nil

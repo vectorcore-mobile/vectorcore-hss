@@ -8,12 +8,15 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"go.uber.org/zap"
 
 	"github.com/svinson1121/vectorcore-hss/internal/sbi"
 )
@@ -84,8 +87,10 @@ type heAV struct {
 
 type sbiUDMClient struct {
 	client     *sbi.Client
+	tokens     *sbi.TokenClient // nil: requests have no access token
 	apiRoot    string
 	instanceID string
+	log        *zap.Logger
 }
 
 // send does one request to the UDM and returns the status, the Location
@@ -98,22 +103,30 @@ func (c *sbiUDMClient) send(ctx context.Context, method, ueID, path string, body
 	ctx, cancel := context.WithTimeout(ctx, udmTimeout)
 	defer cancel()
 	target := c.apiRoot + "/nudm-ueau/v1/" + url.PathEscape(ueID) + path
-	req, err := c.client.NewRequestWithOptions(ctx, method, target, bytes.NewReader(payload), sbi.RequestOptions{
-		RequesterNFType:       "AUSF",
-		RequesterNFInstanceID: c.instanceID,
-		TargetNFType:          "UDM",
-		TargetServiceName:     "nudm-ueau",
-	})
-	if err != nil {
-		return 0, "", nil, newProblem(http.StatusInternalServerError, causeUnspecifiedNFFailure, "request to the UDM could not be built")
+	build := func() (*http.Request, error) {
+		req, err := c.client.NewRequestWithOptions(ctx, method, target, bytes.NewReader(payload), sbi.RequestOptions{
+			RequesterNFType:       "AUSF",
+			RequesterNFInstanceID: c.instanceID,
+			TargetNFType:          "UDM",
+			TargetServiceName:     "nudm-ueau",
+		})
+		if err != nil {
+			return nil, newProblem(http.StatusInternalServerError, causeUnspecifiedNFFailure, "request to the UDM could not be built")
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, application/problem+json")
+		return req, nil
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json, application/problem+json")
-	resp, err := c.client.Do(req)
+	resp, err := c.do(ctx, build)
 	if err != nil {
-		return 0, "", nil, noAnswer()
+		return 0, "", nil, err
 	}
 	defer resp.Body.Close()
+	if sbi.TokenRefused(resp) {
+		// Not about the UE, so not AUTHENTICATION_REJECTED. No cause is
+		// specific to it: UNSPECIFIED_NF_FAILURE (TS 29.500 table 5.2.7.2-1).
+		return 0, "", nil, badAnswer("the UDM refused the access of the AUSF")
+	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxUDMBodySize+1))
 	if err != nil {
 		return 0, "", nil, noAnswer()
@@ -122,6 +135,35 @@ func (c *sbiUDMClient) send(ctx context.Context, method, ueID, path string, body
 		return 0, "", nil, badAnswer("answer of the UDM is too large")
 	}
 	return resp.StatusCode, resp.Header.Get("Location"), raw, nil
+}
+
+// do sends the request, with an access token if they are used.
+func (c *sbiUDMClient) do(ctx context.Context, build func() (*http.Request, error)) (*http.Response, error) {
+	if c.tokens == nil {
+		req, err := build()
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.client.Do(req)
+		if err != nil {
+			return nil, noAnswer()
+		}
+		return resp, nil
+	}
+	resp, err := c.tokens.Do(ctx, "UDM", "nudm-ueau", build)
+	var p *problem
+	switch {
+	case err == nil:
+		return resp, nil
+	case errors.As(err, &p):
+		return nil, p
+	case errors.Is(err, sbi.ErrNoToken):
+		c.log.Error("ausf: no access token for the UDM", zap.Error(err))
+		return nil, badAnswer("no access token for the UDM")
+	case errors.Is(err, sbi.ErrNoAnswer):
+		c.log.Error("ausf: no answer to the access token request", zap.Error(err))
+	}
+	return nil, noAnswer()
 }
 
 // noAnswer: TS 29.509 table 6.1.7.3-1, UPSTREAM_SERVER_ERROR, "No response is
