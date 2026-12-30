@@ -17,7 +17,6 @@ import (
 	"net/http"
 	"net/netip"
 	"reflect"
-	"sort"
 	"strings"
 	"time"
 
@@ -25,7 +24,6 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/svinson1121/vectorcore-hss/internal/policy"
-	"github.com/svinson1121/vectorcore-hss/internal/sbi"
 )
 
 const appSessionsPath = "/npcf-policyauthorization/v1/app-sessions"
@@ -61,6 +59,8 @@ type mediaComponent struct {
 	FStatus     string                        `json:"fStatus,omitempty"`
 	MarBwDl     string                        `json:"marBwDl,omitempty"`
 	MarBwUl     string                        `json:"marBwUl,omitempty"`
+	RrBw        string                        `json:"rrBw,omitempty"`
+	RsBw        string                        `json:"rsBw,omitempty"`
 	MedSubComps map[string]*mediaSubComponent `json:"medSubComps,omitempty"`
 }
 
@@ -93,7 +93,10 @@ type appSession struct {
 	ResourceURI string
 	SMPolicyID  string
 	Req         appSessionContextReqData
-	Rules       map[string]appRule // pccRuleId → rule
+	// Services is the media the rules are for: that of Req, or of all early
+	// dialogues together while SeveralDialogues is set.
+	Services map[string]*mediaService
+	Rules    map[string]appRule // pccRuleId → rule
 	// SuppFeat are the features negotiated at creation (TS 29.514 §5.8),
 	// applying to every later operation on the session (TS 29.500 §6.6.2).
 	SuppFeat string
@@ -161,11 +164,12 @@ func (s *Server) handleAppSessionCreate(w http.ResponseWriter, r *http.Request) 
 	}
 
 	id := newContextID()
-	rules, err := buildAppRules(id, req.MedComponents)
+	services, err := newMediaServices(req.MedComponents)
 	if err != nil {
 		writeProblem(w, http.StatusBadRequest, "INVALID_MSG_FORMAT", err.Error())
 		return
 	}
+	rules := buildAppRules(id, services)
 
 	assoc := s.findSMPolicyForUE(req.UeIpv4, req.UeIpv6, req.Dnn)
 	logFields := []zap.Field{zap.String("app_session", id), zap.String("ue_ipv4", req.UeIpv4),
@@ -186,6 +190,7 @@ func (s *Server) handleAppSessionCreate(w http.ResponseWriter, r *http.Request) 
 		ID:          id,
 		ResourceURI: requestBaseURL(r) + appSessionsPath + "/" + id,
 		Req:         req,
+		Services:    services,
 		Rules:       rules,
 		SuppFeat:    negotiateFeatures(req.SuppFeat),
 		SMPolicyID:  assoc.ID,
@@ -270,21 +275,22 @@ func (s *Server) handleAppSessionPatch(w http.ResponseWriter, r *http.Request) {
 	if refusedFilter(w, next.Req.MedComponents) {
 		return
 	}
-	rules, err := buildAppRules(id, next.Req.MedComponents)
+	services, err := newMediaServices(next.Req.MedComponents)
 	if err != nil {
 		writeProblem(w, http.StatusBadRequest, "INVALID_MSG_FORMAT", err.Error())
 		return
 	}
 	if next.SeveralDialogues {
 		// Annex B.3.1: the rules of every early dialogue together.
-		rules = mergeForkedRules(cur.Rules, rules)
+		services = mergeForked(cur.Services, services)
 	}
 	// Otherwise Annex B.3.2 ("SINGLE_DIALOGUE", or null at the final
 	// answer): "update installed PCC Rules information and Authorized-QoS
 	// information to match only the requirements of the service information
 	// within this Npcf_PolicyAuthorization_Update", removing the rest at
 	// once (notifyAppRules sends them as null).
-	next.Rules = rules
+	rules := buildAppRules(id, services)
+	next.Services, next.Rules = services, rules
 
 	assoc, bound := s.getAssociation(next.SMPolicyID)
 	if !bound {
@@ -456,104 +462,6 @@ func sameDNN(a, b string) bool {
 	return label(a) == label(b)
 }
 
-// buildAppRules maps an app session's media components to PCC rules, one
-// per non-signalling component, with the QoS VoLTE uses over Rx.
-func buildAppRules(appID string, comps map[string]*mediaComponent) (map[string]appRule, error) {
-	rules := make(map[string]appRule)
-	for key, mc := range comps {
-		if mc == nil || mc.FStatus == "REMOVED" {
-			continue
-		}
-		mt := n5IMSMediaType(mc.MedType)
-		subKeys := make([]string, 0, len(mc.MedSubComps))
-		usages := make([]policy.IMSFlowUsage, 0, len(mc.MedSubComps))
-		for k, sc := range mc.MedSubComps {
-			if sc == nil {
-				continue
-			}
-			subKeys = append(subKeys, k)
-			usages = append(usages, n5FlowUsage(sc.FlowUsage))
-		}
-		if policy.IsIMSSignalling(mt, usages) {
-			continue
-		}
-		q, ok := policy.IMSMediaQoSFor(mt)
-		if !ok {
-			continue
-		}
-		sort.Strings(subKeys)
-
-		var flows []flow
-		dl, ul := mc.MarBwDl, mc.MarBwUl
-		var subDL, subUL uint64
-		for _, k := range subKeys {
-			sc := mc.MedSubComps[k]
-			if sc.FStatus == "REMOVED" {
-				continue
-			}
-			for _, fd := range sc.FDescs {
-				f, err := n5FlowToPCC(fd)
-				if err != nil {
-					return nil, fmt.Errorf("medComponents.%s.medSubComps.%s: %w", key, k, err)
-				}
-				flows = append(flows, f)
-			}
-			for _, b := range []struct {
-				s   string
-				max *uint64
-			}{{sc.MarBwDl, &subDL}, {sc.MarBwUl, &subUL}} {
-				if b.s == "" {
-					continue
-				}
-				v, err := sbi.ParseBitRate(b.s)
-				if err != nil {
-					return nil, fmt.Errorf("medComponents.%s.medSubComps.%s: %w", key, k, err)
-				}
-				if v > *b.max {
-					*b.max = v
-				}
-			}
-		}
-		if len(flows) == 0 {
-			continue
-		}
-		bwDL, err := mediaBandwidth(dl, subDL, q.DefaultBW)
-		if err != nil {
-			return nil, fmt.Errorf("medComponents.%s: %w", key, err)
-		}
-		bwUL, err := mediaBandwidth(ul, subUL, q.DefaultBW)
-		if err != nil {
-			return nil, fmt.Errorf("medComponents.%s: %w", key, err)
-		}
-
-		id := fmt.Sprintf("n5-%s-%d", appID, mc.MedCompN)
-		if _, dup := rules[id]; dup {
-			return nil, fmt.Errorf("duplicate medCompN %d", mc.MedCompN)
-		}
-		qd := qosDecision{
-			QosID:   id,
-			Var5qi:  int32ptr(int32(q.QCI)),
-			MaxbrUl: sbi.FormatBitRate(int(bwUL)),
-			MaxbrDl: sbi.FormatBitRate(int(bwDL)),
-			// As over Rx: dedicated IMS flows never pre-empt and may be pre-empted.
-			Arp: &arp{PriorityLevel: int32(q.ARPPriority), PreemptCap: "NOT_PREEMPT", PreemptVuln: "PREEMPTABLE"},
-		}
-		if q.GBR {
-			qd.GbrUl, qd.GbrDl = qd.MaxbrUl, qd.MaxbrDl
-		}
-		rules[id] = appRule{
-			PCC: pccRule{
-				PccRuleID:  id,
-				Precedence: int32ptr(int32(q.Precedence)),
-				RefQosData: []string{id},
-				FlowInfos:  flows,
-			},
-			QoS: qd,
-		}
-	}
-	return rules, nil
-}
-
 // refusedFilter answers a request whose flow descriptions break a
 // restriction. TS 29.514 §5.7.3: 400 FILTER_RESTRICTIONS, "the IP flow
 // descriptions cannot be handled by the PCF because the restrictions defined
@@ -577,24 +485,6 @@ func refusedFilter(w http.ResponseWriter, comps map[string]*mediaComponent) bool
 		}
 	}
 	return false
-}
-
-// mediaBandwidth picks the component's bandwidth (else the largest
-// sub-component one), falling back to and capped at the default, the same
-// as the Rx AAR path. "0 Kbps" (no b=AS in the SDP) means the default.
-func mediaBandwidth(component string, sub uint64, def uint32) (uint64, error) {
-	bw := sub
-	if component != "" {
-		v, err := sbi.ParseBitRate(component)
-		if err != nil {
-			return 0, err
-		}
-		bw = v
-	}
-	if bw == 0 || bw > uint64(def) {
-		bw = uint64(def)
-	}
-	return bw, nil
 }
 
 // n5FlowToPCC converts an AF flow description to a PCC flow (TS 29.512):
