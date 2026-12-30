@@ -338,6 +338,8 @@ make build
 
 Output: `bin/hss`
 
+The build uses the npm modules of `web/package-lock.json`. To update them, run `make update-ui`, check the UI, and commit `web/package-lock.json` and `web/dist`. It stays within the version ranges of `web/package.json` and lists the known vulnerabilities that are left.
+
 Optional test tools:
 
 ```bash
