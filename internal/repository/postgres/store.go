@@ -520,8 +520,12 @@ func (s *Store) UpsertServingAPN(ctx context.Context, record *models.ServingAPN)
 
 // ApplyServingAPN stores a Gx session; rule compares its ServingPGWTimestamp
 // with that of the stored row. A row that is kept is not an error.
+// SubscriberID 0 is a UE that is not a subscriber (models.EmergencyGxSession).
 func (s *Store) ApplyServingAPN(ctx context.Context, record *models.ServingAPN, rule repository.StoredTimestampRule) error {
 	record.ServingPGWTimestamp = utcTime(record.ServingPGWTimestamp)
+	if record.SubscriberID == 0 {
+		return s.applyEmergencyGxSession(ctx, record, rule)
+	}
 	cols := []string{"apn_name", "pcrf_session_id", "ip_version", "ue_ip", "ue_ipv6_prefix", "serving_pgw", "serving_pgw_timestamp", "serving_pgw_realm", "serving_pgw_peer", "last_modified",
 		"ip_can_type", "rat_type", "charging_id", "charging_address"}
 	// The PCEF's features are negotiated on CCR-I only (TS 29.212 §5.4.1);
@@ -574,20 +578,14 @@ func (s *Store) DeleteEmergencySubscriberByIMSI(ctx context.Context, imsi string
 }
 
 func (s *Store) DeleteServingAPNBySession(ctx context.Context, pcrfSessionID string) error {
-	return s.db.WithContext(ctx).
-		Where("pcrf_session_id = ?", pcrfSessionID).
-		Delete(&models.ServingAPN{}).Error
+	return errors.Join(
+		s.db.WithContext(ctx).Where("pcrf_session_id = ?", pcrfSessionID).Delete(&models.ServingAPN{}).Error,
+		s.db.WithContext(ctx).Where("pcrf_session_id = ?", pcrfSessionID).Delete(&models.EmergencyGxSession{}).Error,
+	)
 }
 
 func (s *Store) GetServingAPNBySession(ctx context.Context, pcrfSessionID string) (*models.ServingAPN, error) {
-	var rec models.ServingAPN
-	if err := s.db.WithContext(ctx).Where("pcrf_session_id = ?", pcrfSessionID).First(&rec).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, repository.ErrNotFound
-		}
-		return nil, err
-	}
-	return &rec, nil
+	return s.gxSessionWhere(ctx, "pcrf_session_id = ?", pcrfSessionID)
 }
 
 func (s *Store) GetServingAPNByIMSI(ctx context.Context, imsi string) (*models.ServingAPN, error) {
@@ -643,25 +641,11 @@ func (s *Store) GetServingAPNByIdentity(ctx context.Context, identity string) (*
 }
 
 func (s *Store) GetServingAPNByUEIP(ctx context.Context, ueIP string) (*models.ServingAPN, error) {
-	var rec models.ServingAPN
-	if err := s.db.WithContext(ctx).Where("ue_ip = ?", ueIP).First(&rec).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, repository.ErrNotFound
-		}
-		return nil, err
-	}
-	return &rec, nil
+	return s.gxSessionWhere(ctx, "ue_ip = ?", ueIP)
 }
 
 func (s *Store) GetServingAPNByUEIPv6Prefix(ctx context.Context, prefix string) (*models.ServingAPN, error) {
-	var rec models.ServingAPN
-	if err := s.db.WithContext(ctx).Where("ue_ipv6_prefix = ?", prefix).First(&rec).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, repository.ErrNotFound
-		}
-		return nil, err
-	}
-	return &rec, nil
+	return s.gxSessionWhere(ctx, "ue_ipv6_prefix = ?", prefix)
 }
 
 func (s *Store) GetAllChargingRules(ctx context.Context) ([]models.ChargingRule, error) {
@@ -846,6 +830,28 @@ func (s *Store) ListAllServingAPN(ctx context.Context) ([]repository.GeoredServi
 			IPVersion:       r.IPVersion,
 			Timestamp:       r.PGWTimestamp,
 			AccessInfo:      r.AccessInfo,
+		})
+	}
+	var emergency []models.EmergencyGxSession
+	if err := s.db.WithContext(ctx).Find(&emergency).Error; err != nil {
+		return nil, err
+	}
+	for i := range emergency {
+		e := &emergency[i]
+		out = append(out, repository.GeoredServingAPN{
+			PCRFSessionID:   e.PCRFSessionID,
+			NoSubscriber:    true,
+			APNID:           &e.APNID,
+			APNName:         &e.APNName,
+			PGWIP:           e.ServingPGW,
+			UEIP:            e.UEIP,
+			PCEFRestoration: e.PCEFRestoration,
+			PGWPeer:         e.ServingPGWPeer,
+			PGWRealm:        e.ServingPGWRealm,
+			UEIPv6Prefix:    e.UEIPv6Prefix,
+			IPVersion:       e.IPVersion,
+			Timestamp:       e.ServingPGWTimestamp,
+			AccessInfo:      e.AccessInfo,
 		})
 	}
 	return out, nil

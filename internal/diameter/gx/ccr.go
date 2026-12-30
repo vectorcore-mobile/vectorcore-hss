@@ -41,6 +41,7 @@ func (h *Handlers) CCR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	// key for IPv6 (TS 29.213 §4).
 	ueIPv6Prefix, _ := avputil.IPv6BindingKey(avputil.FramedIPv6PrefixRaw(msg))
 	var storedAccess models.AccessInfo
+	var emergencyAPN string // of a stored session without a subscriber
 	if ueIP == "" || ueIPv6Prefix == "" || reqType == CCRequestTypeUpdate {
 		if stored, err := h.store.GetServingAPNBySession(ctx, sessionID); err == nil {
 			if ueIP == "" && stored.UEIP != nil {
@@ -51,6 +52,9 @@ func (h *Handlers) CCR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 			}
 			if reqType == CCRequestTypeUpdate {
 				storedAccess = stored.AccessInfo
+				if stored.SubscriberID == 0 {
+					emergencyAPN = stored.APNName
+				}
 			}
 		}
 	}
@@ -127,15 +131,20 @@ func (h *Handlers) CCR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	// CCR-I or CCR-U: look up subscriber and APN, install policy.
 	imsi := extractIMSI(ccr.SubscriptionIDs)
 	apnName := stripAPNFQDN(string(ccr.CalledStationID))
+	if apnName == "" {
+		apnName = emergencyAPN
+	}
 
 	h.log.Debug("gx: CCR identity", zap.String("imsi", imsi), zap.String("apn", apnName))
 
 	// Subscriber lookup (best-effort — policy still applied if not found).
 	var sub *models.Subscriber
+	noSubscriber := imsi == ""
 	if imsi != "" {
 		var err error
 		sub, err = h.store.GetSubscriberByIMSI(ctx, imsi)
 		if err == repository.ErrNotFound {
+			noSubscriber = true
 			h.log.Warn("gx: CCR unknown IMSI", zap.String("imsi", imsi))
 		} else if err != nil {
 			h.log.Error("gx: CCR subscriber lookup failed", zap.Error(err))
@@ -259,7 +268,16 @@ func (h *Handlers) CCR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 
 	// Track session in serving_apn on CCR-I and CCR-U.
 	// Store even when apnRecord is nil (APN not configured in DB) — subscriber presence is enough.
-	if sub != nil && (reqType == CCRequestTypeInitial || reqType == CCRequestTypeUpdate) {
+	// TS 29.212 §4.5.15.1: "For emergency APNs, the IMSI may not be present. The
+	// PCEF, BBERF and PCRF shall support request for PCC/QoS Rules that do not
+	// include an IMSI": such a session is stored without a subscriber, so that
+	// Rx can bind the emergency call to it.
+	noSubscriber = noSubscriber && (emergencyAPN != "" || h.pcrf.IsEmergencyAPN(apnName))
+	if (sub != nil || noSubscriber) && (reqType == CCRequestTypeInitial || reqType == CCRequestTypeUpdate) {
+		subscriberID, msisdn := 0, (*string)(nil)
+		if sub != nil {
+			subscriberID, msisdn = sub.SubscriberID, sub.MSISDN
+		}
 		now := time.Now().UTC()
 		pgw := conn.RemoteAddr().String()
 		pgwHost := string(ccr.OriginHost)
@@ -279,7 +297,7 @@ func (h *Handlers) CCR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 			ipVersion = apnRecord.IPVersion
 		}
 		record := &models.ServingAPN{
-			SubscriberID:        sub.SubscriberID,
+			SubscriberID:        subscriberID,
 			APNID:               apnID,
 			APNName:             apnName,
 			PCRFSessionID:       &sessionID,
@@ -302,7 +320,8 @@ func (h *Handlers) CCR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 			h.pub.PublishGxSessionAdd(geored.PayloadGxSessionAdd{
 				PCRFSessionID:   sessionID,
 				IMSI:            imsi,
-				MSISDN:          sub.MSISDN,
+				MSISDN:          msisdn,
+				NoSubscriber:    noSubscriber,
 				APNID:           apnIDPtr,
 				APNName:         apnNamePtr,
 				PGWIP:           record.ServingPGW,

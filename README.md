@@ -379,6 +379,7 @@ pcrf:
   # APNs for IMS emergency sessions (TS 29.212 4.5.15). The APN record gives
   # their charging rules, and the ARP of the default bearer and the calls. An
   # Rx session on such an APN without an emergency Service-URN is refused (5066).
+  # Phones that are not subscribers, or give no IMSI, can call on these APNs.
   emergency_apns: []        # e.g. ["sos"]
 
 logging:
@@ -601,7 +602,7 @@ startup - it is additive-only and safe to run against an existing PyHSS database
 
 **Tables:** `apn`, `auc`, `algorithm_profile`, `subscriber`, `subscriber_routing`,
 `serving_apn`, `ims_subscriber`, `ifc_profile`, `roaming_network`, `roaming_rule`,
-`emergency_subscriber`, `charging_rule`, `tft`, `eir`, `eir_history`,
+`emergency_subscriber`, `emergency_gx_session`, `charging_rule`, `tft`, `eir`, `eir_history`,
 `subscriber_attributes`, `operation_log`, `message_waiting_data`
 
 ---

@@ -193,6 +193,7 @@ func BuildSnapshot(ctx context.Context, store repository.Repository) (*Snapshot,
 		for _, s := range sessions {
 			snap.GxSessions = append(snap.GxSessions, SnapshotGxSession{
 				PCRFSessionID: s.PCRFSessionID,
+				NoSubscriber:  s.NoSubscriber,
 				IMSI:          s.IMSI,
 				MSISDN:        s.MSISDN,
 				APNID:         s.APNID,
@@ -351,12 +352,16 @@ func applyGxSessionAdd(ctx context.Context, store repository.Repository, p Paylo
 	if !ok {
 		return
 	}
-	sub, err := store.GetSubscriberByIMSI(ctx, p.IMSI)
-	if err != nil {
-		return
+	subscriberID := 0
+	if !p.NoSubscriber {
+		sub, err := store.GetSubscriberByIMSI(ctx, p.IMSI)
+		if err != nil {
+			return
+		}
+		subscriberID = sub.SubscriberID
 	}
 	rec := &models.ServingAPN{
-		SubscriberID:        sub.SubscriberID,
+		SubscriberID:        subscriberID,
 		PCRFSessionID:       &p.PCRFSessionID,
 		IPVersion:           p.IPVersion,
 		UEIP:                p.UEIP,

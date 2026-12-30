@@ -72,6 +72,8 @@ type Repository interface {
 	GetChargingRulesByNames(ctx context.Context, names []string) ([]models.ChargingRule, error)
 	GetChargingRulesByIDs(ctx context.Context, ids []int) ([]models.ChargingRule, error)
 	GetTFTsByGroupID(ctx context.Context, groupID int) ([]models.TFT, error)
+	// A Gx session with SubscriberID 0 is that of an emergency APN for a UE
+	// that is not a subscriber (models.EmergencyGxSession).
 	UpsertServingAPN(ctx context.Context, record *models.ServingAPN) error
 	DeleteServingAPNBySession(ctx context.Context, pcrfSessionID string) error
 	GetServingAPNBySession(ctx context.Context, pcrfSessionID string) (*models.ServingAPN, error)
@@ -153,6 +155,8 @@ type Repository interface {
 // GeoredServingAPN is a serving_apn row joined with subscriber identity.
 // Used exclusively by BuildSnapshot for GeoRed state replication.
 type GeoredServingAPN struct {
+	// NoSubscriber: see models.EmergencyGxSession. IMSI is empty.
+	NoSubscriber  bool
 	PCRFSessionID string
 	IMSI          string
 	MSISDN        *string

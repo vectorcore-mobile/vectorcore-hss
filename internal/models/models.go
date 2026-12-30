@@ -341,6 +341,29 @@ type AccessInfo struct {
 
 func (ServingAPN) TableName() string { return "serving_apn" }
 
+// EmergencyGxSession is the Gx session of an emergency APN for a UE that is
+// not a subscriber: "For emergency APNs, the IMSI may not be present" (TS
+// 29.212 §4.5.15.1). The store takes and returns it as a ServingAPN with
+// SubscriberID 0; its columns are those of serving_apn, its key the session.
+type EmergencyGxSession struct {
+	EmergencyGxSessionID int        `gorm:"column:emergency_gx_session_id;primaryKey;autoIncrement"`
+	PCRFSessionID        string     `gorm:"column:pcrf_session_id;size:255;not null;uniqueIndex"`
+	APNID                int        `gorm:"column:apn;default:0"`
+	APNName              string     `gorm:"column:apn_name;size:100"`
+	IPVersion            int        `gorm:"column:ip_version;default:0"`
+	UEIP                 *string    `gorm:"column:ue_ip;size:64;index"`
+	UEIPv6Prefix         *string    `gorm:"column:ue_ipv6_prefix;size:64;index"`
+	ServingPGW           *string    `gorm:"column:serving_pgw;size:512"`
+	ServingPGWTimestamp  *time.Time `gorm:"column:serving_pgw_timestamp"`
+	ServingPGWRealm      *string    `gorm:"column:serving_pgw_realm;size:512"`
+	ServingPGWPeer       *string    `gorm:"column:serving_pgw_peer;size:512"`
+	LastModified         string     `gorm:"column:last_modified;size:100"`
+	PCEFRestoration      *bool      `gorm:"column:pcef_restoration"`
+	AccessInfo
+}
+
+func (EmergencyGxSession) TableName() string { return "emergency_gx_session" }
+
 // ── PGW_IDENTITY ──────────────────────────────────────────────────────────────
 
 // PGW identity sources.
@@ -759,7 +782,7 @@ func AllModels() []interface{} {
 	return []interface{}{
 		&AlgorithmProfile{}, &APN{}, &AUC{}, &Subscriber{}, &SubscriberRouting{},
 		&ServingAPN{}, &IMSSubscriber{}, &RoamingRules{},
-		&EmergencySubscriber{}, &ChargingRule{},
+		&EmergencySubscriber{}, &EmergencyGxSession{}, &ChargingRule{},
 		&TFT{}, &EIR{}, &IMSIIMEIHistory{}, &SubscriberAttribute{},
 		&OperationLog{}, &IFCProfile{}, &TACModel{},
 		&ServingPDUSession{}, &MessageWaitingData{}, &PGWIdentity{},

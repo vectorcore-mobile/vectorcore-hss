@@ -9,6 +9,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/svinson1121/vectorcore-hss/internal/models"
+	"github.com/svinson1121/vectorcore-hss/internal/repository"
 	"github.com/svinson1121/vectorcore-hss/internal/repository/postgres"
 )
 
@@ -100,4 +101,65 @@ func TestGeoredGxSession(t *testing.T) {
 	if r, err := bySnapshot.GetServingAPNBySession(ctx, "newest"); err != nil || r.ServingPGWTimestamp == nil {
 		t.Fatalf("event without a time: %+v, %v", r, err)
 	}
+}
+
+// TS 29.212 §4.5.15.1: emergency sessions of UEs that are not subscribers are
+// kept apart from each other, found by address and replicated.
+func TestGeoredEmergencyGxSession(t *testing.T) {
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	t1, t2 := t0.Add(time.Hour), t0.Add(2*time.Hour)
+	payload := func(sid, ip string, ts *time.Time) PayloadGxSessionAdd {
+		p := gxPayload(sid, "pgw", ts)
+		p.IMSI, p.NoSubscriber, p.APNName, p.UEIP, p.UEIPv6Prefix = "", true, sp("sos"), sp(ip), nil
+		return p
+	}
+	event := func(to *postgres.Store, e EventType, p any) {
+		applyEvent(ctx, to, wire(t, newEvent(e, p)), zap.NewNop(), nil)
+	}
+	require := func(name string, st *postgres.Store, ip, sid string) {
+		t.Helper()
+		r, err := st.GetServingAPNByUEIP(ctx, ip)
+		if sid == "" {
+			if err != repository.ErrNotFound {
+				t.Fatalf("%s: %s still there: %+v, %v", name, ip, r, err)
+			}
+			return
+		}
+		if err != nil || *r.PCRFSessionID != sid {
+			t.Fatalf("%s: %s: %+v, %v, want session %s", name, ip, r, err, sid)
+		}
+	}
+	a, b := newNode(t, "a", 1), newNode(t, "b", 42)
+	event(a, EventGxSessionAdd, payload("e1", "10.47.0.1", &t0))
+	event(a, EventGxSessionAdd, payload("e2", "10.47.0.2", &t0))
+	if err := (&Manager{store: b, log: zap.NewNop()}).applySnapshot(ctx, overWire(t, a)); err != nil {
+		t.Fatal(err)
+	}
+	for name, st := range map[string]*postgres.Store{"event": a, "snapshot": b} {
+		require(name, st, "10.47.0.1", "e1")
+		require(name, st, "10.47.0.2", "e2")
+		r, err := st.GetServingAPNBySession(ctx, "e1")
+		if err != nil || r.SubscriberID != 0 || r.APNName != "sos" || r.APNID != 2 || *r.ServingPGWPeer != "pgw" || *r.ServingPGWRealm == "" ||
+			r.ServingPGW == nil || r.IPVersion != 3 || !*r.PCEFRestoration || !r.ServingPGWTimestamp.Equal(t0) || !reflect.DeepEqual(r.AccessInfo, gxAccess()) {
+			t.Fatalf("%s: %+v, %v", name, r, err)
+		}
+	}
+
+	// The address is used again; the CCR-T of e1 was lost.
+	event(a, EventGxSessionAdd, payload("e3", "10.47.0.1", &t1))
+	require("address used again", a, "10.47.0.1", "e3")
+	if _, err := a.GetServingAPNBySession(ctx, "e1"); err != repository.ErrNotFound {
+		t.Fatalf("the old session is still there: %v", err)
+	}
+	// Then by a subscriber: the newer session has it.
+	p := gxPayload(gxSID, "pgw", &t2)
+	p.UEIP = sp("10.47.0.1")
+	event(a, EventGxSessionAdd, p)
+	require("subscriber has the address", a, "10.47.0.1", gxSID)
+	event(a, EventGxSessionAdd, payload("e2", "10.46.0.26", &t2))
+	require("emergency session is newer", a, "10.46.0.26", "e2")
+
+	event(a, EventGxSessionDel, PayloadGxSessionDel{PCRFSessionID: "e2"})
+	require("ended", a, "10.46.0.26", "")
 }

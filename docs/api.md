@@ -758,7 +758,7 @@ Exports all HSS provisioning data as a downloadable JSON file. The response incl
 | `subscriber_attributes` | Custom subscriber key/value attributes |
 | `ims_subscribers` | IMS subscriber records |
 
-**Excluded:** `serving_apn`, `emergency_subscriber`, `eir_history`, `operation_log`, `tac`
+**Excluded:** `serving_apn`, `emergency_subscriber`, `emergency_gx_session`, `eir_history`, `operation_log`, `tac`
 
 **Envelope fields:**
 

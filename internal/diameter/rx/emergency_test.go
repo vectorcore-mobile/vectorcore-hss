@@ -142,3 +142,18 @@ func TestEmergencyCallARP(t *testing.T) {
 		t.Fatalf("no APN record: ARP %+v", got)
 	}
 }
+
+// TS 29.212 §4.5.15.1: the call of a UE that is not a subscriber is bound by
+// its address, whatever identity the AF gives.
+func TestEmergencyCallWithoutSubscriber(t *testing.T) {
+	rt := newEmergencyTest(t, "sos")
+	b := rt.h.store.(aarStore).b
+	for i := range b.serving {
+		if *b.serving[i].PCRFSessionID == imsGxSession {
+			b.serving[i].SubscriberID = 0
+		}
+	}
+	if len(ruleARPs(rt.lastRAR(t, serviceURN("sos"), audio))) == 0 {
+		t.Fatal("no rule for the call")
+	}
+}

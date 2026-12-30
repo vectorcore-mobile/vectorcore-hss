@@ -164,6 +164,9 @@ type PayloadGxSessionAdd struct {
 	PGWRealm     *string `json:"pgw_realm,omitempty"`
 	UEIPv6Prefix *string `json:"ue_ipv6_prefix,omitempty"`
 	IPVersion    int     `json:"ip_version,omitempty"`
+	// NoSubscriber: an emergency session of a UE that is not a subscriber
+	// (models.EmergencyGxSession). Older nodes find no subscriber and skip it.
+	NoSubscriber bool `json:"no_subscriber,omitempty"`
 	models.AccessInfo
 }
 

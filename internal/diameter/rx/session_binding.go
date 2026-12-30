@@ -70,7 +70,9 @@ func usableBinding(ctx context.Context, store rxBindingStore, rec *models.Servin
 // does not resolve to a subscriber (e.g. an unrecognised SIP-URI local part),
 // the UE IP match is trusted.
 func belongsToIdentity(ctx context.Context, store rxBindingStore, rec *models.ServingAPN, identity string) bool {
-	if identity == "" {
+	// The session of a UE that was no subscriber (an emergency APN, TS 29.212
+	// §4.5.15.1): there is nobody to compare with.
+	if identity == "" || rec.SubscriberID == 0 {
 		return true
 	}
 	sub, err := store.GetSubscriberByIMSI(ctx, identity)

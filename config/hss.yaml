@@ -81,6 +81,7 @@ s6c:
 # Service-URN ("sos") is refused with UNAUTHORIZED_NON_EMERGENCY_SESSION
 # (5066, TS 29.214 4.4.1): the P-CSCF must send the Service-URN. Kamailio
 # 6.1.1 (ims_qos) does not.
+# Phones that are not subscribers, or give no IMSI, can call on these APNs.
 # Empty: no APN is an emergency APN.
 pcrf:
   emergency_apns: []
