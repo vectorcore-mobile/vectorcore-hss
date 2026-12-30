@@ -236,7 +236,12 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
       <data type="Grouped">
         <rule avp="Media-Component-Number" required="true" max="1"/>
         <rule avp="Flow-Number" required="false"/>
+        <rule avp="Media-Component-Status" required="false" max="1"/>
       </data>
+    </avp>
+    <!-- TS 29.214 §5.3.48, table 5.3.0.1: V, not M -->
+    <avp name="Media-Component-Status" code="549" must="V" may="-" must-not="M" may-encrypt="Y" vendor-id="10415">
+      <data type="Unsigned32"/>
     </avp>
     <avp name="Media-Component-Number" code="518" must="M,V" may="-" must-not="-" may-encrypt="Y" vendor-id="10415">
       <data type="Unsigned32"/>

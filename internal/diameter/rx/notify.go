@@ -3,7 +3,6 @@ package rx
 import (
 	"context"
 	"fmt"
-	"slices"
 	"sort"
 
 	"github.com/fiorix/go-diameter/v4/diam"
@@ -36,7 +35,13 @@ const (
 	SpecificActionReleaseOfBearer           = 4
 	SpecificActionFailedResourcesAllocation = 9
 
-	avpFlows = uint32(510) // TS 29.214 §5.3.10, Grouped, M,V
+	avpFlows                = uint32(510) // TS 29.214 §5.3.10, Grouped, M,V
+	avpMediaComponentStatus = uint32(549) // §5.3.48, Unsigned32, V
+
+	// Media-Component-Status values (§5.3.48).
+	mediaComponentActive   = 0
+	mediaComponentInactive = 1
+	mediaStatusNotGiven    = -1
 
 	// ruleFailureResourceAllocationFailure, Rule-Failure-Code
 	// RESOURCE_ALLOCATION_FAILURE (TS 29.212 §5.3.38).
@@ -50,6 +55,32 @@ const (
 type ruleEvent struct {
 	action    uint32 // Specific-Action
 	component uint32 // Media-Component-Number
+	status    int    // Media-Component-Status, for FAILED_RESOURCES_ALLOCATION
+}
+
+// affectedMedia is a media component in a RAR, with its
+// Media-Component-Status or mediaStatusNotGiven.
+type affectedMedia struct {
+	component uint32
+	status    int
+}
+
+// addMedia adds the media component of e. It can have more than one rule: it
+// is active only if every reported one is, and inactive if one is gone.
+func addMedia(media []affectedMedia, e ruleEvent) []affectedMedia {
+	for i := range media {
+		if media[i].component != e.component {
+			continue
+		}
+		switch {
+		case media[i].status == mediaComponentInactive || e.status == mediaComponentInactive:
+			media[i].status = mediaComponentInactive
+		case media[i].status != e.status:
+			media[i].status = mediaStatusNotGiven
+		}
+		return media
+	}
+	return append(media, affectedMedia{e.component, e.status})
 }
 
 // GxRuleReport takes the Charging-Rule-Reports of a CCR-U on the Gx session
@@ -93,15 +124,15 @@ func (h *Handlers) applyRuleReports(gxSessionID string, reports []gx.RuleReport)
 					// TS 29.214 §5.3.13, INDICATION_OF_SUCCESSFUL_RESOURCES_ALLOCATION:
 					// "the resources requested for particular service
 					// information have been successfully allocated".
-					events = append(events, ruleEvent{specificActionSuccessfulAllocation, mc})
+					events = append(events, ruleEvent{specificActionSuccessfulAllocation, mc, mediaStatusNotGiven})
 				case r.Status == gx.PCCRuleStatusInactive:
 					// TS 29.212 §4.5.6 / §4.5.12: the rule is removed at the
 					// PCEF ("When the PCRF receives PCC-Rule-Status set to
 					// INACTIVE, the PCRF does not need request the PCEF to
 					// remove the inactive PCC rule").
-					action := uint32(SpecificActionFailedResourcesAllocation)
+					action, status := uint32(SpecificActionFailedResourcesAllocation), mediaComponentInactive
 					if s.allocated[name] {
-						action = SpecificActionReleaseOfBearer
+						action, status = SpecificActionReleaseOfBearer, mediaStatusNotGiven
 					}
 					// TS 29.212 §A.3.6, §B.3.11: the bearer ended because of
 					// the PS to CS handover (SRVCC). TS 29.214 §5.3.1: "used
@@ -114,7 +145,7 @@ func (h *Handlers) applyRuleReports(gxSessionID string, reports []gx.RuleReport)
 					delete(s.components, name)
 					delete(s.allocated, name)
 					delete(s.chargingIDs, name)
-					events = append(events, ruleEvent{action, mc})
+					events = append(events, ruleEvent{action, mc, status})
 				case r.Status == gx.PCCRuleStatusTemporarilyInactive:
 					h.log.Info("rx: rule temporarily inactive (loss of bearer); not reported to the AF",
 						zap.String("session", sid), zap.String("rule", name))
@@ -123,8 +154,14 @@ func (h *Handlers) applyRuleReports(gxSessionID string, reports []gx.RuleReport)
 					// modification of a currently active PCC rule using PUSH
 					// mode fails, the PCEF shall retain the existing PCC rule
 					// as active" (TS 29.212 §4.5.12). TS 29.214 §4.4.2: the
-					// AF gets INDICATION_OF_FAILED_RESOURCES_ALLOCATION.
-					events = append(events, ruleEvent{SpecificActionFailedResourcesAllocation, mc})
+					// AF gets INDICATION_OF_FAILED_RESOURCES_ALLOCATION, with the
+					// Media-Component-Status "according to the status reported for
+					// the related PCC/QoS rules" (NOTE 6): none if the PCEF gave none.
+					status := mediaStatusNotGiven
+					if r.Status == gx.PCCRuleStatusActive {
+						status = mediaComponentActive
+					}
+					events = append(events, ruleEvent{SpecificActionFailedResourcesAllocation, mc, status})
 				}
 			}
 		}
@@ -160,16 +197,13 @@ func (h *Handlers) applyRuleReports(gxSessionID string, reports []gx.RuleReport)
 			h.afterFunc(h.abortGrace, func() { h.dropAborted(o.sid) })
 			continue
 		}
-		byAction := map[uint32][]uint32{}
+		byAction := map[uint32][]affectedMedia{}
 		for _, e := range o.events {
-			// A component can have more than one rule.
-			if !slices.Contains(byAction[e.action], e.component) {
-				byAction[e.action] = append(byAction[e.action], e.component)
-			}
+			byAction[e.action] = addMedia(byAction[e.action], e)
 		}
-		for action, mcs := range byAction {
-			action, mcs := action, mcs
-			h.async(func() { h.sendRAR(o.sid, o.host, o.realm, action, mcs) })
+		for action, media := range byAction {
+			action, media := action, media
+			h.async(func() { h.sendRAR(o.sid, o.host, o.realm, action, media) })
 		}
 	}
 }
@@ -185,7 +219,7 @@ func (h *Handlers) installFailed(gxSessionID string, newRules, existing []string
 			FailureCode: ruleFailureResourceAllocationFailure})
 	}
 	if len(existing) > 0 {
-		reports = append(reports, gx.RuleReport{Names: existing, Status: -1,
+		reports = append(reports, gx.RuleReport{Names: existing, Status: gx.PCCRuleStatusActive,
 			FailureCode: ruleFailureResourceAllocationFailure})
 	}
 	h.applyRuleReports(gxSessionID, reports)
@@ -235,10 +269,12 @@ func answerResult(ans *diam.Message) uint32 {
 // affected IP Flows encoded in the Flows AVP, the cause encoded in the
 // Specific-Action AVP" (§4.4.6.2). One rule is one media component; a Flows
 // AVP without Flow-Number "refers to all Flows matching the media component
-// number" (§5.3.10). Content-Version is not sent: MediaComponentVersioning
+// number" (§5.3.10). A Media-Component-Status goes with a failed allocation:
+// without it the AF takes the rules of the component as inactive (§5.3.48),
+// also when a failed change left them in place. Content-Version is not sent: MediaComponentVersioning
 // is not supported.
-func (h *Handlers) sendRAR(sid, afHost, afRealm string, action uint32, components []uint32, more ...*diam.AVP) {
-	sort.Slice(components, func(i, j int) bool { return components[i] < components[j] })
+func (h *Handlers) sendRAR(sid, afHost, afRealm string, action uint32, media []affectedMedia, more ...*diam.AVP) {
+	sort.Slice(media, func(i, j int) bool { return media[i].component < media[j].component })
 	if afHost == "" || afRealm == "" {
 		h.log.Warn("rx: RAR not sent: AF Origin-Host/Realm not known", zap.String("session", sid))
 		return
@@ -257,8 +293,12 @@ func (h *Handlers) sendRAR(sid, afHost, afRealm string, action uint32, component
 	msg.NewAVP(avp.DestinationHost, avp.Mbit, 0, datatype.DiameterIdentity(afHost))
 	msg.NewAVP(avp.AuthApplicationID, avp.Mbit, 0, datatype.Unsigned32(AppIDRx))
 	msg.NewAVP(avpSpecificAction, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Enumerated(action))
-	for _, a := range append(flowsAVPs(components), more...) {
+	for _, a := range append(mediaFlowsAVPs(media), more...) {
 		msg.AddAVP(a)
+	}
+	var components []uint32
+	for _, m := range media {
+		components = append(components, m.component)
 	}
 	ans, err := h.exchange(conn, msg, sid)
 	switch {
@@ -270,6 +310,23 @@ func (h *Handlers) sendRAR(sid, afHost, afRealm string, action uint32, component
 		h.log.Info("rx: AF informed", zap.String("session", sid), zap.Uint32("specific_action", action),
 			zap.Uint32s("media_components", components))
 	}
+}
+
+// mediaFlowsAVPs is one Flows AVP for each media component, with its status.
+// Table 5.3.0.1: Media-Component-Status must have the V bit and must not have
+// the M bit.
+func mediaFlowsAVPs(media []affectedMedia) []*diam.AVP {
+	var out []*diam.AVP
+	for _, m := range media {
+		a := flowsAVPs([]uint32{m.component})[0]
+		if m.status != mediaStatusNotGiven {
+			g := a.Data.(*diam.GroupedAVP)
+			g.AVP = append(g.AVP, diam.NewAVP(avpMediaComponentStatus, avp.Vbit, Vendor3GPP, datatype.Unsigned32(m.status)))
+			a = diam.NewAVP(avpFlows, avp.Mbit|avp.Vbit, Vendor3GPP, g)
+		}
+		out = append(out, a)
+	}
+	return out
 }
 
 // flowsAVPs is one Flows AVP for each media component.

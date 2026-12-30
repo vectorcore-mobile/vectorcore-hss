@@ -187,7 +187,7 @@ Service-Indications or Identity-Sets gets `DIAMETER_AVP_OCCURS_TOO_MANY_TIMES`
 |---------|-----------|-------------|
 | AAR / AAA | P-CSCF -> HSS | AA-Request - provisions QoS resources for a VoLTE media session; triggers a Gx RAR to the PGW to install a dedicated bearer. A later AAR changes it: Flow-Status opens, closes or removes the media flows. |
 | STR / STA | P-CSCF -> HSS | Session-Termination - tears down the Rx session and triggers a Gx RAR to the PGW to remove the dedicated bearer. |
-| RAR / RAA | HSS -> P-CSCF | Re-Auth - tells an AF that asked for it (Specific-Action) about its bearers (allocated, failed, released), an IP-CAN or RAT type change, or the access network charging identifier. |
+| RAR / RAA | HSS -> P-CSCF | Re-Auth - tells an AF that asked for it (Specific-Action) about its bearers (allocated, failed, released; for a failed one, whether the old bearer is still active), an IP-CAN or RAT type change, or the access network charging identifier. |
 | ASR / ASA | HSS -> P-CSCF | Abort-Session - ends the Rx session when its IP-CAN session or all its bearers are gone. |
 
 ### SWx - AAA Server <-> HSS for non-3GPP WiFi (3GPP TS 29.273)
