@@ -295,7 +295,7 @@ With discovery the AUSF:
 
 - keeps the answer of the NRF for its `validityPeriod`;
 - takes the UDMs that serve the routing indicator of the SUCI, or the SUPI, by their `udmInfo` (TS 23.501 §6.3.8); a UDM without it serves everyone;
-- uses the lowest `priority` first and shares the load by `capacity` (TS 29.510). The Open5GS NRF (v2.8.0) sends priority 0 for the service of every UDM, whatever the UDM registered, so behind it all UDMs share the load;
+- uses the lowest `priority` first and shares the load by `capacity` (TS 29.510);
 - tries up to two other UDMs, within 5 s in all, if one does not answer or answers `502`, `503` or `504`, and uses the one that failed last for the next 30 s;
 - reports the result to the UDM that gave the vector, or to another one if it does not answer. A result is removed only in the UDM that stored it.
 
@@ -345,7 +345,7 @@ When `nrf_address` is set VectorCore registers the enabled UDM, UDR, PCF and AUS
 
 The UDR comes with the UDM (`5gc.udm`) and has a profile of its own: type `UDR`, service `nudr-dr`, `supportedDataSets` `POLICY` and `P_UE`, the `priority` and `capacity` of the UDM, and an instance ID made at each start.
 
-With several nodes, `priority` and `capacity` of each NF tell the others which instance to use (TS 29.510, used like the priority and weight of SRV records): the lowest `priority` first, and the load shared by `capacity` between those of the same priority. Same values: equal shares; a higher `priority` on one node: standby. They are sent only if set. Open5GS (v2.8.0) accepts them but does not use them for its choice.
+With several nodes, `priority` and `capacity` of each NF tell the others which instance to use (TS 29.510, used like the priority and weight of SRV records): the lowest `priority` first, and the load shared by `capacity` between those of the same priority. Same values: equal shares; a higher `priority` on one node: standby. They are sent only if set, in the profile and in each service, as the values of a service have precedence. Open5GS (v2.8.0) accepts them but does not use them for its choice.
 
 ### OAuth2
 

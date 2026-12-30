@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -36,6 +37,8 @@ type NFService struct {
 	Versions          []APIVersion `json:"versions"`
 	Scheme            string       `json:"scheme"`
 	NFServiceStatus   string       `json:"nfServiceStatus"`
+	Priority          *int         `json:"priority,omitempty"`
+	Capacity          *int         `json:"capacity,omitempty"`
 	IPEndPoints       []IPEndPoint `json:"ipEndPoints"`
 }
 
@@ -117,6 +120,15 @@ type NRFRegistrar struct {
 }
 
 func NewNRFRegistrar(nfName, nrfAddress, instanceID string, profile NFProfile, log *zap.Logger, peers *peertracker.Tracker, clientCfg config.SBIClientConfig) *NRFRegistrar {
+	profile.NFServices = slices.Clone(profile.NFServices)
+	for i := range profile.NFServices {
+		// TS 29.510 table 6.1.6.2.2-1: priority and capacity of the service
+		// have precedence over those of the profile. An NRF may add its own
+		// to a service without them (Open5GS does: 0 and 100), and ours would
+		// have no effect. All services of an NF have the same.
+		profile.NFServices[i].Priority = profile.Priority
+		profile.NFServices[i].Capacity = profile.Capacity
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &NRFRegistrar{
 		nfName:     nfName,
