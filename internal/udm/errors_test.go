@@ -59,14 +59,17 @@ func TestErrorAnswers(t *testing.T) {
 
 		"AUTS": {"POST", ueau + "imsi-001010000000001" + gen, resync, 400, "OPTIONAL_IE_INCORRECT", "/resynchronizationInfo"},
 
-		"sdm, SUPI":          {"GET", "/nudm-sdm/v2/x/am-data", "", 400, "MANDATORY_IE_INCORRECT", "{supi}"},
-		"sdm, unknown":       {"GET", "/nudm-sdm/v2/imsi-001010000000099/am-data", "", 404, "USER_NOT_FOUND", ""},
-		"sdm, no dataset":    {"GET", "/nudm-sdm/v2/imsi-001010000000001", "", 400, "MANDATORY_QUERY_PARAM_MISSING", "query: dataset-names"},
-		"sdm, subscribe":     {"POST", "/nudm-sdm/v2/imsi-001010000000001/sdm-subscriptions", "[", 400, "INVALID_MSG_FORMAT", ""},
-		"uecm, body":         {"PUT", "/nudm-uecm/v1/imsi-001010000000001/registrations/amf-3gpp-access", "[", 400, "INVALID_MSG_FORMAT", ""},
-		"uecm, pduSessionId": {"PUT", "/nudm-uecm/v1/imsi-001010000000001/registrations/smf-registrations/x", "{}", 400, "MANDATORY_IE_INCORRECT", "{pduSessionId}"},
-		"udr, unknown":       {"GET", "/nudr-dr/v1/policy-data/ues/imsi-001010000000099/am-data", "", 404, "USER_NOT_FOUND", ""},
-		"udr, ueId":          {"GET", "/nudr-dr/v1/policy-data/ues/x/sm-data", "", 400, "MANDATORY_IE_INCORRECT", "{ueId}"},
+		"sdm, SUPI":              {"GET", "/nudm-sdm/v2/x/am-data", "", 400, "MANDATORY_IE_INCORRECT", "{supi}"},
+		"sdm, unknown":           {"GET", "/nudm-sdm/v2/imsi-001010000000099/am-data", "", 404, "USER_NOT_FOUND", ""},
+		"sdm, no dataset":        {"GET", "/nudm-sdm/v2/imsi-001010000000001", "", 400, "MANDATORY_QUERY_PARAM_MISSING", "query: dataset-names"},
+		"sdm, subscribe":         {"POST", "/nudm-sdm/v2/imsi-001010000000001/sdm-subscriptions", "[", 400, "INVALID_MSG_FORMAT", ""},
+		"uecm, unknown AMF reg.": {"PUT", "/nudm-uecm/v1/imsi-001010000000099/registrations/amf-3gpp-access", "{}", 404, "USER_NOT_FOUND", ""},
+		"uecm, unknown PATCH":    {"PATCH", "/nudm-uecm/v1/imsi-001010000000099/registrations/amf-3gpp-access", "{}", 404, "USER_NOT_FOUND", ""},
+		"uecm, unknown SMF reg.": {"PUT", "/nudm-uecm/v1/imsi-001010000000099/registrations/smf-registrations/5", "{}", 404, "USER_NOT_FOUND", ""},
+		"uecm, body":             {"PUT", "/nudm-uecm/v1/imsi-001010000000001/registrations/amf-3gpp-access", "[", 400, "INVALID_MSG_FORMAT", ""},
+		"uecm, pduSessionId":     {"PUT", "/nudm-uecm/v1/imsi-001010000000001/registrations/smf-registrations/x", "{}", 400, "MANDATORY_IE_INCORRECT", "{pduSessionId}"},
+		"udr, unknown":           {"GET", "/nudr-dr/v1/policy-data/ues/imsi-001010000000099/am-data", "", 404, "USER_NOT_FOUND", ""},
+		"udr, ueId":              {"GET", "/nudr-dr/v1/policy-data/ues/x/sm-data", "", 400, "MANDATORY_IE_INCORRECT", "{ueId}"},
 	} {
 		req := httptest.NewRequest(c.method, "http://udm.example.org/", strings.NewReader(c.body))
 		req.URL.Path, req.URL.RawQuery = c.path, ""

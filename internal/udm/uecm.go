@@ -74,6 +74,7 @@ func (s *Server) handleAMFRegistrationPut(w http.ResponseWriter, r *http.Request
 		AMFInstanceID: &reg.AMFInstanceID,
 		Timestamp:     &ts,
 	})
+	// TS 29.503 table 6.2.7.3-1: 404 USER_NOT_FOUND.
 	if err == repository.ErrNotFound {
 		userNotFound(w)
 		return
@@ -203,6 +204,16 @@ func (s *Server) handleSMFRegistrationPut(w http.ResponseWriter, r *http.Request
 
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
+
+	// TS 29.503 table 6.2.7.3-1: 404 USER_NOT_FOUND.
+	if _, err := s.store.GetSubscriberByIMSI(ctx, imsi); err == repository.ErrNotFound {
+		userNotFound(w)
+		return
+	} else if err != nil {
+		s.log.Error("udm: smf reg db error", append(metaFields, zap.String("imsi", imsi), zap.Error(err))...)
+		systemFailure(w)
+		return
+	}
 
 	rec := &models.ServingPDUSession{
 		IMSI:          imsi,

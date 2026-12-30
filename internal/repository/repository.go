@@ -52,6 +52,7 @@ type Repository interface {
 	UpdateServingAAA(ctx context.Context, imsi string, update *ServingAAAUpdate) error
 	UpdateServingVLR(ctx context.Context, imsi string, update *ServingVLRUpdate) error
 	UpdateServingMSC(ctx context.Context, imsi string, update *ServingMSCUpdate) error
+	// UpdateServingAMF returns ErrNotFound for an unknown subscriber.
 	UpdateServingAMF(ctx context.Context, imsi string, update *ServingAMFUpdate) error
 
 	// PutAuthEvent stores the authentication status of a UE in a serving

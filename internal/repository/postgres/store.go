@@ -354,7 +354,11 @@ func (s *Store) UpdateServingAMF(ctx context.Context, imsi string, update *repos
 		"serving_amf_timestamp":   update.Timestamp,
 		"serving_amf_instance_id": update.AMFInstanceID,
 	}
-	return s.db.WithContext(ctx).Model(&models.Subscriber{}).Where("imsi = ?", imsi).Updates(updates).Error
+	res := s.db.WithContext(ctx).Model(&models.Subscriber{}).Where("imsi = ?", imsi).Updates(updates)
+	if res.Error == nil && res.RowsAffected == 0 {
+		return repository.ErrNotFound
+	}
+	return res.Error
 }
 
 func (s *Store) PutAuthEvent(ctx context.Context, rec *models.AuthEvent) error {
