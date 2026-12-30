@@ -154,11 +154,13 @@ gsup:
     # tls_cert_file: /etc/hss/tls/cert.pem
     # tls_key_file:  /etc/hss/tls/key.pem
 
-    # OAuth2 token validation on inbound Nudm/Npcf requests.
+    # OAuth2 on inbound Nudm/Npcf/Nausf requests. A token is required only with
+    # oauth2_enabled: true and oauth2_bypass: false.
     oauth2_enabled: false
     oauth2_bypass: true
     # The NRF's public key(s) or certificate(s), PEM, to check the signature of
-    # the tokens. Needed with oauth2_enabled: true and oauth2_bypass: false.
+    # the tokens. Needed with oauth2_enabled: true and oauth2_bypass: false, and
+    # if the other NFs send tokens: a token is checked whenever there is one.
     # nrf_public_key_file: /etc/hss/tls/nrf.pem
 
     # Outbound SBI client routing.

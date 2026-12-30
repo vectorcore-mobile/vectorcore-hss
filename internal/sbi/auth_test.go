@@ -184,29 +184,43 @@ func TestTokenCheckAnswers(t *testing.T) {
 
 func TestTokenCheckSetup(t *testing.T) {
 	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	keyFile := filepath.Join(t.TempDir(), "nrf.pem")
+	if err := os.WriteFile(keyFile, []byte(testRSAPublicKey), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// TS 29.500 §6.7.3: no token may be fine, a token is always checked.
 	for _, c := range []struct {
-		enabled, bypass bool
-		want            int
-	}{{false, false, 204}, {false, true, 204}, {true, true, 204}, {true, false, 503}} {
-		// Off: the file is not even read. On without a file: all refused.
-		file := "/does/not/exist"
-		if c.want == 503 {
-			file = ""
-		}
-		check, err := NewTokenCheck(c.enabled, c.bypass, file, "id", zap.NewNop(), "UDM")
+		enabled, bypass           bool
+		file                      string
+		noToken, badToken, goodTk int
+	}{
+		{false, false, "", 204, 503, 503},
+		{false, true, "", 204, 503, 503},
+		{false, false, keyFile, 204, 401, 204},
+		{true, true, keyFile, 204, 401, 204},
+		{true, false, keyFile, 401, 401, 204},
+		{true, false, "", 401, 503, 503},
+	} {
+		check, err := NewTokenCheck(c.enabled, c.bypass, c.file, "id", zap.NewNop(), "UDM")
 		if err != nil {
 			t.Fatal(err)
 		}
-		req := httptest.NewRequest(http.MethodGet, "http://udm.example.org/nudm-sdm/v2/x", nil)
-		req.Header.Set("Authorization", "Bearer abc")
-		rec := httptest.NewRecorder()
-		check.Require("nudm-sdm", zap.NewNop(), ok).ServeHTTP(rec, req)
-		if rec.Code != c.want {
-			t.Errorf("enabled %v, bypass %v: %d, want %d", c.enabled, c.bypass, rec.Code, c.want)
+		for auth, want := range map[string]int{"": c.noToken, "Bearer abc": c.badToken, "Bearer " + testRS256Token: c.goodTk} {
+			req := httptest.NewRequest(http.MethodGet, "http://udm.example.org/nudm-sdm/v2/x", nil)
+			if auth != "" {
+				req.Header.Set("Authorization", auth)
+			}
+			rec := httptest.NewRecorder()
+			check.Require("nudm-sdm", zap.NewNop(), ok).ServeHTTP(rec, req)
+			if rec.Code != want {
+				t.Errorf("enabled %v, bypass %v, key %v, %.10q: %d, want %d", c.enabled, c.bypass, c.file != "", auth, rec.Code, want)
+			}
 		}
 	}
-	if _, err := NewTokenCheck(true, false, "/does/not/exist", "id", zap.NewNop(), "UDM"); err == nil {
-		t.Error("a missing key file is accepted")
+	for _, enabled := range []bool{true, false} {
+		if _, err := NewTokenCheck(enabled, false, "/does/not/exist", "id", zap.NewNop(), "UDM"); err == nil {
+			t.Error("a missing key file is accepted")
+		}
 	}
 	for name, raw := range map[string]string{
 		"empty": "", "no PEM": "abc",

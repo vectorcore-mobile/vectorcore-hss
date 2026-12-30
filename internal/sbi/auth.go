@@ -26,28 +26,30 @@ import (
 // TokenCheck checks the OAuth2 access tokens of requests to one of our NFs, as
 // NF service producer.
 type TokenCheck struct {
-	on         bool
+	required   bool // a request without a token is refused
 	keys       []crypto.PublicKey
 	instanceID string
 	nfTypes    []string
 }
 
 // NewTokenCheck returns the check for the NF with this instance ID and these
-// NF types. It is off unless enabled and not bypassed: "An NF service producer
-// shall decide to accept or reject an API request without the OAuth2.0 access
-// token [...] based on local configuration" (TS 29.500 §6.7.3).
+// NF types. TS 29.500 §6.7.3: "An NF service producer shall decide to accept or
+// reject an API request without the OAuth2.0 access token [...] based on local
+// configuration": rejected if enabled and not bypassed. But "if an NF service
+// receives an OAuth 2.0 access token [...], the NF service shall validate the
+// access token [...] before allowing access", so a token that is there is
+// checked in any case.
 //
 // The signature is verified "using NRF's public key" (TS 33.501 §13.4.1.1.2
 // step 2), which "the NRF and NF Service Producer share" beforehand: 3GPP has
-// no request for it, so it comes from keyFile. Without a keyFile every request
-// is refused.
+// no request for it, so it comes from keyFile. Without a keyFile no token can
+// be checked, and a request with one is refused.
 func NewTokenCheck(enabled, bypass bool, keyFile, instanceID string, log *zap.Logger, nfTypes ...string) (*TokenCheck, error) {
-	c := &TokenCheck{on: enabled && !bypass, instanceID: instanceID, nfTypes: nfTypes}
-	if !c.on {
-		return c, nil
-	}
+	c := &TokenCheck{required: enabled && !bypass, instanceID: instanceID, nfTypes: nfTypes}
 	if keyFile == "" {
-		log.Error("sbi: oauth2_enabled is set without nrf_public_key_file: all requests are refused", zap.Strings("nf_type", nfTypes))
+		if c.required {
+			log.Error("sbi: oauth2_enabled is set without nrf_public_key_file: all requests are refused", zap.Strings("nf_type", nfTypes))
+		}
 		return c, nil
 	}
 	raw, err := os.ReadFile(keyFile)
@@ -129,10 +131,10 @@ func (a *audience) UnmarshalJSON(raw []byte) error {
 var errScope = errors.New("jwt: required scope is not in the token")
 
 // Require lets a request through to next if its access token is valid for the
-// service named scope, or if the check is off.
+// service named scope, or if it has none and none is required.
 func (c *TokenCheck) Require(scope string, log *zap.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !c.on {
+		if r.Header.Get("Authorization") == "" && !c.required {
 			next.ServeHTTP(w, r)
 			return
 		}

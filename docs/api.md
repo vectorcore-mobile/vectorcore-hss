@@ -318,7 +318,7 @@ With several nodes, `priority` and `capacity` of each NF tell the others which i
 
 ### OAuth2
 
-With `oauth2_enabled: true` and `oauth2_bypass: false` the UDM/UDR and PCF check the `Authorization: Bearer <JWT>` header of inbound SBI requests: signature, expiry, audience (the NF type or our `nf_instance_id`) and scope (the service name). The key is the NRF's, from `5gc.sbi.nrf_public_key_file`: PEM public keys or certificates, more than one if the NRF changes its key (RS, PS and ES 256/384/512, EdDSA). It is read at startup. A file that cannot be read stops the start; without the setting every request with a token gets `503`.
+With `oauth2_enabled: true` and `oauth2_bypass: false` a request to the UDM/UDR or PCF must have an access token. In the other cases it may have none; a token that is there is always checked (TS 29.500 §6.7.3). The check is of the `Authorization: Bearer <JWT>` header of inbound SBI requests: signature, expiry, audience (the NF type or our `nf_instance_id`) and scope (the service name). The key is the NRF's, from `5gc.sbi.nrf_public_key_file`: PEM public keys or certificates, more than one if the NRF changes its key (RS, PS and ES 256/384/512, EdDSA). It is read at startup. A file that cannot be read stops the start; without the setting every request with a token gets `503`.
 
 A request without a token or with an invalid one gets `401`, one without the scope `403`, both with `WWW-Authenticate: Bearer` (TS 29.500 §6.7.3).
 
