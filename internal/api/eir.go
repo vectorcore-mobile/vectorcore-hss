@@ -17,7 +17,9 @@ import (
 
 type EIRListOutput struct{ Body []models.EIR }
 type EIROutput struct{ Body *models.EIR }
-type EIRIDInput struct{ ID int `path:"id"` }
+type EIRIDInput struct {
+	ID int `path:"id"`
+}
 type EIRCreateInput struct{ Body *models.EIR }
 type EIRUpdateInput struct {
 	ID   int `path:"id"`
@@ -94,7 +96,9 @@ func (s *Server) deleteEIR(ctx context.Context, input *EIRIDInput) (*struct{}, e
 
 type EIRHistoryListOutput struct{ Body []models.IMSIIMEIHistory }
 type EIRHistoryOutput struct{ Body *models.IMSIIMEIHistory }
-type EIRHistoryIDInput struct{ ID int `path:"id"` }
+type EIRHistoryIDInput struct {
+	ID int `path:"id"`
+}
 
 func registerEIRHistoryRoutes(s *Server, api huma.API) {
 	huma.Register(api, huma.Operation{OperationID: "list-eir-history", Method: http.MethodGet, Path: "/eir/history", Summary: "List EIR History", Tags: []string{"EIR"}}, s.listEIRHistory)

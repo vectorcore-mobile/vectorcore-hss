@@ -14,7 +14,9 @@ import (
 
 type SubscriberRoutingListOutput struct{ Body []models.SubscriberRouting }
 type SubscriberRoutingOutput struct{ Body *models.SubscriberRouting }
-type SubscriberRoutingIDInput struct{ ID int `path:"id"` }
+type SubscriberRoutingIDInput struct {
+	ID int `path:"id"`
+}
 type SubscriberRoutingCreateInput struct{ Body *models.SubscriberRouting }
 type SubscriberRoutingUpdateInput struct {
 	ID   int `path:"id"`

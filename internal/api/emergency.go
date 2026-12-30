@@ -17,7 +17,9 @@ import (
 
 type EmergencySubscriberListOutput struct{ Body []models.EmergencySubscriber }
 type EmergencySubscriberOutput struct{ Body *models.EmergencySubscriber }
-type EmergencySubscriberIDInput struct{ ID int `path:"id"` }
+type EmergencySubscriberIDInput struct {
+	ID int `path:"id"`
+}
 
 func registerEmergencySubscriberRoutes(s *Server, api huma.API) {
 	huma.Register(api, huma.Operation{

@@ -14,7 +14,9 @@ import (
 
 type RoamingRulesListOutput struct{ Body []models.RoamingRules }
 type RoamingRulesOutput struct{ Body *models.RoamingRules }
-type RoamingRulesIDInput struct{ ID int `path:"id"` }
+type RoamingRulesIDInput struct {
+	ID int `path:"id"`
+}
 type RoamingRulesCreateInput struct{ Body *models.RoamingRules }
 type RoamingRulesUpdateInput struct {
 	ID   int `path:"id"`

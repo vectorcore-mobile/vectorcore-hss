@@ -34,9 +34,9 @@ func Load() error {
 		return fmt.Errorf("basedict: new parser: %w", err)
 	}
 	for name, xml := range map[string]string{
-		"base":          baseXML,
+		"base":           baseXML,
 		"credit_control": creditControlXML,
-		"tgpp_s6a":      s6aXML,
+		"tgpp_s6a":       s6aXML,
 	} {
 		if err := fresh.Load(strings.NewReader(xml)); err != nil {
 			return fmt.Errorf("basedict: load %s: %w", name, err)

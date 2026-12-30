@@ -86,13 +86,13 @@ const maxAuthVectors = 5
 
 // GMM cause codes (3GPP TS 24.008 Table 10.5.147) used in error responses
 const (
-	CauseIMSIUnknown        = 0x02
-	CauseIllegalMS          = 0x03
-	CauseIMEINotAccepted    = 0x05
-	CauseIllegalME          = 0x06
-	CauseNetworkFailure     = 0x11
-	CauseCongestion         = 0x16
-	CauseServiceNotAllowed  = 0x20
+	CauseIMSIUnknown       = 0x02
+	CauseIllegalMS         = 0x03
+	CauseIMEINotAccepted   = 0x05
+	CauseIllegalME         = 0x06
+	CauseNetworkFailure    = 0x11
+	CauseCongestion        = 0x16
+	CauseServiceNotAllowed = 0x20
 )
 
 // Msg is a decoded GSUP message.

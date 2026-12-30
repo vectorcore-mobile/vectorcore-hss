@@ -83,8 +83,8 @@ func parseULI(b []byte) (ULIFields, bool) {
 			(uint32(ecgi[4]) << 16) |
 			(uint32(ecgi[5]) << 8) |
 			uint32(ecgi[6])
-		eNodeBID := eci >> 8       // top 20 bits
-		cellID := eci & 0xFF       // bottom 8 bits
+		eNodeBID := eci >> 8 // top 20 bits
+		cellID := eci & 0xFF // bottom 8 bits
 		// Prefer MCC/MNC from ECGI when TAI was not present.
 		if f.MCC == "" {
 			f.MCC = mcc

@@ -32,11 +32,11 @@ type LoadConfig struct {
 // Responses are demultiplexed by session ID so many requests can be in-flight
 // concurrently over the same TCP connection.
 type loadConn struct {
-	cfg    *Config
-	conn   diam.Conn
-	mux    *sm.StateMachine
-	sidSeq atomic.Int64
-	mu     sync.Mutex
+	cfg     *Config
+	conn    diam.Conn
+	mux     *sm.StateMachine
+	sidSeq  atomic.Int64
+	mu      sync.Mutex
 	pending map[string]chan *diam.Message
 }
 

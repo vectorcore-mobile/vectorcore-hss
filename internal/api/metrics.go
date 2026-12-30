@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
-	dto "github.com/prometheus/client_model/go"
 	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
 )
 
 // ── Payload types ─────────────────────────────────────────────────────────────
@@ -29,9 +29,9 @@ type MetricsPayload struct {
 
 // TACMetrics summarises the Type Allocation Code device database.
 type TACMetrics struct {
-	CacheSize    float64  `json:"cache_size"     doc:"Number of TAC entries currently in memory"`
-	ImportedTotal float64 `json:"imported_total" doc:"Cumulative TAC records written via CSV import"`
-	Lookups      []TACLookupStat `json:"lookups" doc:"Lookup result breakdown"`
+	CacheSize     float64         `json:"cache_size"     doc:"Number of TAC entries currently in memory"`
+	ImportedTotal float64         `json:"imported_total" doc:"Cumulative TAC records written via CSV import"`
+	Lookups       []TACLookupStat `json:"lookups" doc:"Lookup result breakdown"`
 }
 
 type TACLookupStat struct {
@@ -93,10 +93,10 @@ type APIMetrics struct {
 }
 
 type APIRequestStat struct {
-	Method  string  `json:"method"`
-	Path    string  `json:"path"`
-	Total   float64 `json:"total"   doc:"Total requests"`
-	MeanMs  float64 `json:"mean_ms" doc:"Mean response time in milliseconds"`
+	Method string  `json:"method"`
+	Path   string  `json:"path"`
+	Total  float64 `json:"total"   doc:"Total requests"`
+	MeanMs float64 `json:"mean_ms" doc:"Mean response time in milliseconds"`
 }
 
 // CryptoMetrics summarises Milenage vector generation performance.
@@ -157,23 +157,23 @@ func gatherMetrics() (*MetricsPayload, error) {
 
 	// Intermediate maps for aggregation.
 	type diamKey struct{ cmd, result string }
-	diamCounts := map[string]map[string]float64{}  // cmd → result → count
-	diamSum    := map[string]float64{}              // cmd → duration sum (seconds)
-	diamCount  := map[string]uint64{}               // cmd → sample count
+	diamCounts := map[string]map[string]float64{} // cmd → result → count
+	diamSum := map[string]float64{}               // cmd → duration sum (seconds)
+	diamCount := map[string]uint64{}              // cmd → sample count
 
 	type dbKey struct{ op, table string }
-	dbSum   := map[dbKey]float64{}
+	dbSum := map[dbKey]float64{}
 	dbCount := map[dbKey]uint64{}
 
 	type cacheKey struct{ entity, result string }
 	cacheVals := map[cacheKey]float64{}
 
 	type apiKey struct{ method, path string }
-	apiTotal   := map[apiKey]float64{}
-	apiSum     := map[apiKey]float64{}
+	apiTotal := map[apiKey]float64{}
+	apiSum := map[apiKey]float64{}
 	apiSamples := map[apiKey]uint64{}
 
-	cryptoSum   := map[string]float64{}
+	cryptoSum := map[string]float64{}
 	cryptoCount := map[string]uint64{}
 
 	tacLookups := map[string]float64{} // result → count
