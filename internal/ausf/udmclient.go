@@ -33,11 +33,17 @@ const (
 type udmClient interface {
 	// generateAuthData gets a 5G HE AV (TS 29.503 §5.4.2.2.2).
 	generateAuthData(ctx context.Context, supiOrSuci string, req authInfoRequest) (*heAV, error)
-	// reportResult creates an AuthEvent (§5.4.2.3.2) and returns its id,
-	// which is empty when the UDM gave none.
-	reportResult(ctx context.Context, supi string, ev authEvent) (string, error)
+	// reportResult creates an AuthEvent (§5.4.2.3.2), if possible in udm, the
+	// UDM that gave the vector.
+	reportResult(ctx context.Context, supi, udm string, ev authEvent) (storedEvent, error)
 	// removeResult removes a reported result (§5.4.2.3.3).
-	removeResult(ctx context.Context, supi, eventID string, ev authEvent) error
+	removeResult(ctx context.Context, supi string, stored storedEvent, ev authEvent) error
+}
+
+// storedEvent is an AuthEvent in a UDM.
+type storedEvent struct {
+	id  string // authEventId, empty if the UDM gave none
+	udm string // API root
 }
 
 // authInfoRequest is TS 29.503 table 6.3.6.2.2-1.
@@ -82,33 +88,32 @@ type authEvent struct {
 // heAV is a checked 5G HE AV with the SUPI it is for.
 type heAV struct {
 	supi                        string
+	udm                         string // API root of the UDM it is from
 	rand, autn, xresStar, kausf []byte
 }
 
 type sbiUDMClient struct {
 	client     *sbi.Client
 	tokens     *sbi.TokenClient // nil: requests have no access token
+	discovery  *sbi.Discovery   // nil: apiRoot is the UDM
 	apiRoot    string
 	instanceID string
 	log        *zap.Logger
 }
 
-// send does one request to the UDM and returns the status, the Location
-// header and the body. An error means there is no usable answer.
-func (c *sbiUDMClient) send(ctx context.Context, method, ueID, path string, body any) (int, string, []byte, error) {
-	payload, err := json.Marshal(body)
-	if err != nil {
-		return 0, "", nil, newProblem(http.StatusInternalServerError, causeUnspecifiedNFFailure, "request to the UDM could not be built")
-	}
-	ctx, cancel := context.WithTimeout(ctx, udmTimeout)
+// attempt does the request once, to one UDM. left are the tries that share the
+// time, this one included.
+func (c *sbiUDMClient) attempt(ctx context.Context, left int, udm string, r udmRequest) (*udmAnswer, error) {
+	ctx, cancel := share(ctx, left)
 	defer cancel()
-	target := c.apiRoot + "/nudm-ueau/v1/" + url.PathEscape(ueID) + path
+	target := udm + "/nudm-ueau/v1/" + url.PathEscape(r.ueID) + r.path
 	build := func() (*http.Request, error) {
-		req, err := c.client.NewRequestWithOptions(ctx, method, target, bytes.NewReader(payload), sbi.RequestOptions{
+		req, err := c.client.NewRequestWithOptions(ctx, r.method, target, bytes.NewReader(r.body), sbi.RequestOptions{
 			RequesterNFType:       "AUSF",
 			RequesterNFInstanceID: c.instanceID,
 			TargetNFType:          "UDM",
 			TargetServiceName:     "nudm-ueau",
+			TargetAPIRoot:         udm,
 		})
 		if err != nil {
 			return nil, newProblem(http.StatusInternalServerError, causeUnspecifiedNFFailure, "request to the UDM could not be built")
@@ -119,22 +124,22 @@ func (c *sbiUDMClient) send(ctx context.Context, method, ueID, path string, body
 	}
 	resp, err := c.do(ctx, build)
 	if err != nil {
-		return 0, "", nil, err
+		return nil, err
 	}
 	defer resp.Body.Close()
 	if sbi.TokenRefused(resp) {
 		// Not about the UE, so not AUTHENTICATION_REJECTED. No cause is
 		// specific to it: UNSPECIFIED_NF_FAILURE (TS 29.500 table 5.2.7.2-1).
-		return 0, "", nil, badAnswer("the UDM refused the access of the AUSF")
+		return nil, badAnswer("the UDM refused the access of the AUSF")
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxUDMBodySize+1))
 	if err != nil {
-		return 0, "", nil, noAnswer()
+		return nil, errUDMUnreachable{noAnswer()}
 	}
 	if len(raw) > maxUDMBodySize {
-		return 0, "", nil, badAnswer("answer of the UDM is too large")
+		return nil, badAnswer("answer of the UDM is too large")
 	}
-	return resp.StatusCode, resp.Header.Get("Location"), raw, nil
+	return &udmAnswer{status: resp.StatusCode, location: resp.Header.Get("Location"), body: raw, udm: udm, indirect: c.client.Indirect()}, nil
 }
 
 // do sends the request, with an access token if they are used.
@@ -146,7 +151,7 @@ func (c *sbiUDMClient) do(ctx context.Context, build func() (*http.Request, erro
 		}
 		resp, err := c.client.Do(req)
 		if err != nil {
-			return nil, noAnswer()
+			return nil, errUDMUnreachable{noAnswer()}
 		}
 		return resp, nil
 	}
@@ -162,8 +167,9 @@ func (c *sbiUDMClient) do(ctx context.Context, build func() (*http.Request, erro
 		return nil, badAnswer("no access token for the UDM")
 	case errors.Is(err, sbi.ErrNoAnswer):
 		c.log.Error("ausf: no answer to the access token request", zap.Error(err))
+		return nil, newProblem(http.StatusGatewayTimeout, causeUpstreamServerError, "no answer from the NRF")
 	}
-	return nil, noAnswer()
+	return nil, errUDMUnreachable{noAnswer()}
 }
 
 // noAnswer: TS 29.509 table 6.1.7.3-1, UPSTREAM_SERVER_ERROR, "No response is
@@ -180,14 +186,20 @@ func badAnswer(detail string) *problem {
 }
 
 func (c *sbiUDMClient) generateAuthData(ctx context.Context, supiOrSuci string, req authInfoRequest) (*heAV, error) {
-	status, _, raw, err := c.send(ctx, http.MethodPost, supiOrSuci, "/security-information/generate-auth-data", req)
+	body, _ := json.Marshal(req) // strings only
+	a, err := c.send(ctx, udmRequest{method: http.MethodPost, ueID: supiOrSuci, path: "/security-information/generate-auth-data", body: body})
 	if err != nil {
 		return nil, err
 	}
-	if status != http.StatusOK {
-		return nil, translateAuthDataError(status, raw)
+	if a.status != http.StatusOK {
+		return nil, translateAuthDataError(a.status, a.body)
 	}
-	return parseAuthInfoResult(raw, supiOrSuci)
+	av, err := parseAuthInfoResult(a.body, supiOrSuci)
+	if err != nil {
+		return nil, err
+	}
+	av.udm = a.udm
+	return av, nil
 }
 
 func isSUCI(id string) bool { return strings.HasPrefix(id, "suci-") }
@@ -290,19 +302,20 @@ func translateAuthDataError(status int, raw []byte) *problem {
 	return badAnswer(fmt.Sprintf("unexpected answer %d from the UDM", status))
 }
 
-func (c *sbiUDMClient) reportResult(ctx context.Context, supi string, ev authEvent) (string, error) {
-	status, location, _, err := c.send(ctx, http.MethodPost, supi, "/auth-events", ev)
+func (c *sbiUDMClient) reportResult(ctx context.Context, supi, udm string, ev authEvent) (storedEvent, error) {
+	body, _ := json.Marshal(ev)
+	a, err := c.send(ctx, udmRequest{method: http.MethodPost, ueID: supi, path: "/auth-events", body: body, udm: udm})
 	if err != nil {
-		return "", err
+		return storedEvent{}, err
 	}
-	if status != http.StatusCreated {
-		return "", translateEventError(status)
+	if a.status != http.StatusCreated {
+		return storedEvent{}, translateEventError(a.status)
 	}
-	return authEventID(location), nil
+	return storedEvent{id: authEventID(a.location), udm: a.udm}, nil
 }
 
 // authEventID returns the authEventId in the Location of a new AuthEvent. Only
-// the id is used, and the URI is built again from the configured UDM: the host
+// the id is used, and the URI is built again from the API root of the UDM: the host
 // in it can be the SCP's.
 func authEventID(location string) string {
 	u, err := url.Parse(location)
@@ -331,19 +344,24 @@ func translateEventError(status int) *problem {
 // removeResult uses PUT with authRemovalInd, as TS 29.503 §5.4.2.3.3 defines.
 // TS 29.509 §5.2.2.2.5 says the AUSF sends a DELETE, which the UDM does not
 // have (operator decision 6, 2026-12-29).
-func (c *sbiUDMClient) removeResult(ctx context.Context, supi, eventID string, ev authEvent) error {
-	status, _, _, err := c.send(ctx, http.MethodPut, supi, "/auth-events/"+url.PathEscape(eventID), ev)
+//
+// Only the UDM that stored it is asked: another one may not have it, and TS
+// 23.527 §6.5.3 says the AUSF "shall not assume that the resources created in
+// the former service instance are still valid".
+func (c *sbiUDMClient) removeResult(ctx context.Context, supi string, stored storedEvent, ev authEvent) error {
+	body, _ := json.Marshal(ev)
+	a, err := c.send(ctx, udmRequest{method: http.MethodPut, ueID: supi, path: "/auth-events/" + url.PathEscape(stored.id), body: body, udm: stored.udm, only: true})
 	if err != nil {
 		return err
 	}
-	switch status {
+	switch a.status {
 	case http.StatusNoContent:
 		return nil
 	case http.StatusNotFound:
 		// 404 DATA_NOT_FOUND: there is nothing left to remove.
 		return nil
 	}
-	return translateEventError(status)
+	return translateEventError(a.status)
 }
 
 // validUEID refuses identifiers that would change the path of the request.

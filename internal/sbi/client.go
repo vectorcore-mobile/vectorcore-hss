@@ -51,6 +51,9 @@ func NewClient(cfg config.SBIClientConfig) *Client {
 	}
 }
 
+// Indirect reports whether the requests go through an SCP.
+func (c *Client) Indirect() bool { return c.cfg.Mode == RoutingModeSCP }
+
 func (c *Client) HTTPClient() *http.Client { return c.httpClientH2C }
 
 func (c *Client) NewRequest(ctx context.Context, method, targetURL string, body io.Reader) (*http.Request, error) {

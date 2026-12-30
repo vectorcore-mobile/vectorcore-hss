@@ -98,6 +98,21 @@ func TestLoadAUSFOAuth2(t *testing.T) {
 	}
 }
 
+func TestLoadAUSFDiscoversUDM(t *testing.T) {
+	const nrf = "    nrf_address: \"http://192.0.2.9:7777\"\n"
+	for yaml, want := range map[string]bool{
+		"5gc:\n  ausf:\n    enabled: true\n" + nrf:                                                    true,
+		"5gc:\n  sbi:\n    tls_cert_file: c\n    tls_key_file: k\n  ausf:\n    enabled: true\n" + nrf: true,
+		"5gc:\n  ausf:\n    enabled: true\n    udm_address: \"http://192.0.2.1:7777\"\n" + nrf:        false,
+		"5gc:\n  udm:\n    enabled: true\n  ausf:\n    enabled: true\n" + nrf:                         false,
+	} {
+		cfg, err := Load(writeTestConfig(t, ausfTestBase+"\n"+yaml))
+		if err != nil || cfg.AUSF.DiscoverUDM != want {
+			t.Errorf("%s: %v %v", yaml, cfg != nil && cfg.AUSF.DiscoverUDM, err)
+		}
+	}
+}
+
 func TestLoadAUSFExternalUDM(t *testing.T) {
 	cfg, err := Load(writeTestConfig(t, ausfTestBase+`
 5gc:

@@ -172,7 +172,7 @@ type FiveGCPCFConfig struct {
 type FiveGCAUSFConfig struct {
 	FiveGCNFConfig `yaml:",inline"`
 	// UDMAddress is the API root of the UDM, e.g. "http://10.0.0.5:7777".
-	// Empty uses the UDM in this process.
+	// Empty uses the UDM in this process, or without one those the NRF knows.
 	UDMAddress string `yaml:"udm_address"`
 	// AuthContextTTL is how long an unconfirmed authentication is kept.
 	AuthContextTTL time.Duration `yaml:"auth_context_ttl"`
@@ -202,6 +202,9 @@ type AUSFConfig struct {
 	OAuth2Bypass     bool
 	NRFPublicKeyFile string
 	SBIClient        SBIClientConfig
+	// DiscoverUDM: there is no udm_address and no UDM in this process, so the
+	// NRF is asked.
+	DiscoverUDM bool
 }
 
 // UDMConfig controls the 5G UDR/UDM listener (Nudm SBI interfaces).
@@ -629,7 +632,11 @@ func validateAUSF(cfg *AUSFConfig, udmEnabled bool) error {
 	cfg.UDMAddress = strings.TrimRight(strings.TrimSpace(cfg.UDMAddress), "/")
 	if cfg.UDMAddress == "" {
 		if !udmEnabled {
-			return fmt.Errorf("config: 5gc.ausf needs a UDM: enable 5gc.udm or set 5gc.ausf.udm_address")
+			if cfg.NRFAddress == "" {
+				return fmt.Errorf("config: 5gc.ausf needs a UDM: enable 5gc.udm, or set 5gc.ausf.udm_address, or 5gc.ausf.nrf_address to find one")
+			}
+			cfg.DiscoverUDM = true
+			return nil
 		}
 		if cfg.TLSCertFile != "" {
 			return fmt.Errorf("config: 5gc.ausf.udm_address is required with TLS, and the UDM's certificate must be valid for it")

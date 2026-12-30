@@ -139,7 +139,7 @@ func TestUDMNotReachable(t *testing.T) {
 	c := newTestClient(srv.URL)
 	_, err := c.generateAuthData(context.Background(), testSUPI, authInfoRequest{})
 	wantProblem(t, err, 504, "UPSTREAM_SERVER_ERROR")
-	_, err = c.reportResult(context.Background(), testSUPI, authEvent{})
+	_, err = c.reportResult(context.Background(), testSUPI, "", authEvent{})
 	wantProblem(t, err, 504, "UPSTREAM_SERVER_ERROR")
 
 	// A UDM that does not answer in time.
@@ -167,9 +167,9 @@ func TestReportAndRemoveResult(t *testing.T) {
 	}))
 	c := newTestClient(srv.URL)
 	ev := authEvent{NFInstanceID: "id", Success: true, TimeStamp: "2026-01-01T00:00:00Z", AuthType: "5G_AKA", ServingNetworkName: testSNN}
-	id, err := c.reportResult(context.Background(), testSUPI, ev)
-	if err != nil || id != "42" {
-		t.Fatalf("id %q err %v", id, err)
+	id, err := c.reportResult(context.Background(), testSUPI, "", ev)
+	if err != nil || id != (storedEvent{"42", srv.URL}) {
+		t.Fatalf("%+v err %v", id, err)
 	}
 	for _, m := range []string{"nfInstanceId", "success", "timeStamp", "authType", "servingNetworkName"} {
 		if _, ok := last[m]; !ok {

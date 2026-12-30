@@ -52,16 +52,17 @@ func New(cfg config.AUSFConfig, log *zap.Logger) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	udmRoot, err := udmAPIRoot(cfg)
-	if err != nil {
+	client := sbi.NewClient(cfg.SBIClient)
+	udm := &sbiUDMClient{client: client, instanceID: cfg.NFInstanceID, log: log}
+	if cfg.DiscoverUDM {
+		udm.discovery = sbi.NewDiscovery(client, cfg.NRFAddress, "AUSF", cfg.NFInstanceID, "UDM", "nudm-ueau")
+	} else if udm.apiRoot, err = udmAPIRoot(cfg); err != nil {
 		return nil, err
 	}
 	tokens, err := sbi.NewTokenCheck(cfg.OAuth2Enabled, cfg.OAuth2Bypass, cfg.NRFPublicKeyFile, cfg.NFInstanceID, log, "AUSF")
 	if err != nil {
 		return nil, fmt.Errorf("ausf: %w", err)
 	}
-	client := sbi.NewClient(cfg.SBIClient)
-	udm := &sbiUDMClient{client: client, apiRoot: udmRoot, instanceID: cfg.NFInstanceID, log: log}
 	if cfg.OAuth2Enabled && !cfg.OAuth2Bypass {
 		// TS 29.500 §6.7.3: "an NF service consumer may use OAuth 2.0 for the
 		// authorization of the API access, based on local configuration": the

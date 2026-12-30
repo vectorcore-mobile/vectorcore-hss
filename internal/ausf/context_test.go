@@ -22,7 +22,7 @@ func TestStoreExpiry(t *testing.T) {
 	s := newContextStore(30*time.Millisecond, 10)
 	lost := mustAdd(t, s, "imsi-001010000000001")
 	done := mustAdd(t, s, "imsi-001010000000002")
-	done.eventID = "7"
+	done.event.id = "7"
 	s.confirmed(done)
 	if _, ok := s.get(lost.id); !ok {
 		t.Fatal("context missing before its expiry")
@@ -40,7 +40,7 @@ func TestStoreExpiry(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	if r, ok := s.record(done.id); !ok || r.eventID != "7" {
+	if r, ok := s.record(done.id); !ok || r.event.id != "7" {
 		t.Errorf("the record of a success must outlive the context: %+v %v", r, ok)
 	}
 	if _, ok := s.record(lost.id); ok {

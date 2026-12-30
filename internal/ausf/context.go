@@ -27,9 +27,9 @@ type authContext struct {
 	xresStar []byte
 	kausf    []byte
 	outcome  outcome
-	// eventID is the authEventId the UDM gave the reported result.
-	eventID string
-	when    time.Time // time of the authentication, as reported to the UDM
+	udm      string      // API root of the UDM that gave the vector
+	event    storedEvent // the reported result
+	when     time.Time   // time of the authentication, as reported to the UDM
 }
 
 type outcome int
@@ -44,10 +44,10 @@ const (
 // authRecord is what stays of a successful authentication for the later
 // removal of its result (TS 29.509 §5.2.2.2.5). It has no keys.
 type authRecord struct {
-	id      string
-	key     ueKey
-	eventID string
-	when    time.Time
+	id    string
+	key   ueKey
+	event storedEvent
+	when  time.Time
 }
 
 // contextStore keeps the authentication contexts in memory. An expired
@@ -133,7 +133,7 @@ func (s *contextStore) confirmed(c *authContext) {
 	if _, ok := s.records[c.id]; !ok {
 		s.order = append(s.order, c.id)
 	}
-	s.records[c.id] = &authRecord{id: c.id, key: c.key, eventID: c.eventID, when: c.when}
+	s.records[c.id] = &authRecord{id: c.id, key: c.key, event: c.event, when: c.when}
 	for len(s.records) > s.maxRecords {
 		s.removeLocked(s.order[0])
 		s.order = s.order[1:]

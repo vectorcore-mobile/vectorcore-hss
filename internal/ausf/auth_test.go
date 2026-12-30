@@ -46,23 +46,23 @@ func (f *fakeUDM) generateAuthData(_ context.Context, id string, req authInfoReq
 	return &heAV{supi: supi, rand: h(testRAND), autn: h(testAUTN), xresStar: h(testXRES), kausf: h(testKAUSF)}, nil
 }
 
-func (f *fakeUDM) reportResult(_ context.Context, _ string, ev authEvent) (string, error) {
+func (f *fakeUDM) reportResult(_ context.Context, _, _ string, ev authEvent) (storedEvent, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.reportErr != nil {
-		return "", f.reportErr
+		return storedEvent{}, f.reportErr
 	}
 	f.reports = append(f.reports, ev)
-	return fmt.Sprint(len(f.reports)), nil
+	return storedEvent{id: fmt.Sprint(len(f.reports))}, nil
 }
 
-func (f *fakeUDM) removeResult(_ context.Context, supi, id string, ev authEvent) error {
+func (f *fakeUDM) removeResult(_ context.Context, supi string, stored storedEvent, ev authEvent) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.removeErr != nil {
 		return f.removeErr
 	}
-	f.removals = append(f.removals, fmt.Sprintf("%s %s %v %v", supi, id, ev.Success, ev.AuthRemovalInd))
+	f.removals = append(f.removals, fmt.Sprintf("%s %s %v %v", supi, stored.id, ev.Success, ev.AuthRemovalInd))
 	return nil
 }
 

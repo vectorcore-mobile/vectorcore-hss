@@ -146,6 +146,7 @@ func (s *Server) handleAuthenticate(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, what, newProblem(http.StatusInternalServerError, causeInsufficientResources, err.Error()), ue, snn)
 		return
 	}
+	c.udm = av.udm // nobody knows the id yet
 	location := s.root(r) + basePath + "/ue-authentications/" + c.id
 	w.Header().Set("Location", location)
 	s.log.Info("ausf: authentication started", append(sbi.RequestMetaFromContext(r.Context()).LogFields(),
@@ -265,7 +266,7 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
 		s.log.Warn("ausf: authentication failed", supi, snn, zap.Bool("reported_by_amf", resStar == nil))
 		// TS 33.501 §6.1.4.1a: the AUSF informs the UDM of an unsuccessful
 		// authentication too. The answer to the AMF is a failure either way.
-		if _, err := s.udm.reportResult(detached(r), c.key.supi, s.event(c.key.snn, false, c.when)); err != nil {
+		if _, err := s.udm.reportResult(detached(r), c.key.supi, c.udm, s.event(c.key.snn, false, c.when)); err != nil {
 			s.log.Warn("ausf: failed authentication not reported to the UDM", supi, snn, zap.Error(err))
 		}
 	case c.outcome == outcomeNone:
@@ -285,14 +286,14 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
 		// inform UDM". Step 12: "If the authentication was successful, the
 		// K_SEAF shall be sent", with no condition on the report. So a report
 		// that fails is logged, and tried again if the AMF repeats the PUT.
-		id, err := s.udm.reportResult(detached(r), c.key.supi, s.event(c.key.snn, true, c.when))
+		stored, err := s.udm.reportResult(detached(r), c.key.supi, c.udm, s.event(c.key.snn, true, c.when))
 		if err != nil {
 			s.log.Warn("ausf: successful authentication not reported to the UDM", supi, snn, zap.Error(err))
 		} else {
-			if id == "" {
+			if stored.id == "" {
 				s.log.Warn("ausf: the UDM gave no authEventId, the result cannot be removed later", supi, snn)
 			}
-			c.outcome, c.eventID = outcomeSuccess, id
+			c.outcome, c.event = outcomeSuccess, stored
 		}
 		s.store.confirmed(c)
 		s.log.Info("ausf: authentication successful", supi, snn)
@@ -353,12 +354,12 @@ func (s *Server) handleRemove(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	if rec.eventID != "" {
+	if rec.event.id != "" {
 		// TS 29.503 table 6.3.6.2.7-1: success is "Set to false in case of
 		// authentication result removal".
 		ev := s.event(rec.key.snn, false, rec.when)
 		ev.AuthRemovalInd = true
-		if err := s.udm.removeResult(detached(r), rec.key.supi, rec.eventID, ev); err != nil {
+		if err := s.udm.removeResult(detached(r), rec.key.supi, rec.event, ev); err != nil {
 			s.fail(w, r, "authentication result not removed in the UDM", err, zap.String("supi", rec.key.supi))
 			return // the record stays, the AMF can try again
 		}
