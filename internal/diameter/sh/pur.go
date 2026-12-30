@@ -49,9 +49,14 @@ func (h *Handlers) pur(_ diam.Conn, msg *diam.Message) (*diam.Message, error) {
 		return avputil.ConstructFailureAnswer(msg, sid, h.originHost, h.originRealm, code)
 	}
 
-	// Checks of the message itself first (as UDR). "*{ Data-Reference }" and
-	// "{ User-Data }" are required by the TS 29.329 §6.1.3 ABNF: RFC 6733
-	// §7.1.5 DIAMETER_MISSING_AVP, with an example of the missing AVP.
+	// Checks of the message itself first (as UDR). "{ User-Identity }",
+	// "*{ Data-Reference }" and "{ User-Data }" are required by the
+	// TS 29.329 §6.1.3 ABNF: RFC 6733 §7.1.5 DIAMETER_MISSING_AVP, with an
+	// example of the missing AVP.
+	if !hasUserIdentity(msg) {
+		h.log.Warn("sh: PUR without User-Identity (DIAMETER_MISSING_AVP)", zap.String("origin_host", originHostOf(msg)))
+		return missingUserIdentityAnswer(h, msg, sid), nil
+	}
 	ref, ok := firstDataReference(msg)
 	if !ok {
 		return failedAVPAnswer(h, msg, sid, diam.MissingAVP,
