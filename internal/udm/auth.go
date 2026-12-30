@@ -5,13 +5,15 @@ package udm
 // POST /nudm-ueau/v{1,2}/{supi}/security-information/generate-auth-data
 //
 // Called by Open5GS AUSF when a UE initiates a 5G registration.
-// We run Milenage + 5G-AKA key derivation and return the auth vector.
+// We run Milenage and the key derivation of 5G AKA or EAP-AKA' and return the
+// auth vector.
 
 import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"regexp"
 	"time"
@@ -41,9 +43,9 @@ type resyncInfo struct {
 
 // authResponse is the JSON body returned to the AUSF.
 type authResponse struct {
-	AuthType             string           `json:"authType"`
-	SUPI                 string           `json:"supi"`
-	AuthenticationVector *authVector5GAKA `json:"authenticationVector"`
+	AuthType             string `json:"authType"`
+	SUPI                 string `json:"supi"`
+	AuthenticationVector any    `json:"authenticationVector"`
 }
 
 type authVector5GAKA struct {
@@ -52,6 +54,15 @@ type authVector5GAKA struct {
 	Autn     string `json:"autn"`
 	XresStar string `json:"xresStar"`
 	Kausf    string `json:"kausf"`
+}
+
+type authVectorEAPAKAPrime struct {
+	AVType  string `json:"avType"`
+	Rand    string `json:"rand"`
+	Xres    string `json:"xres"`
+	Autn    string `json:"autn"`
+	CKPrime string `json:"ckPrime"`
+	IKPrime string `json:"ikPrime"`
 }
 
 func (s *Server) handleGenerateAuthData(w http.ResponseWriter, r *http.Request) {
@@ -142,7 +153,13 @@ func (s *Server) handleGenerateAuthData(w http.ResponseWriter, r *http.Request) 
 			s.log.Warn("udm: auth AUTS does not verify; SQN not reset", append(metaFields, zap.String("imsi", imsi))...)
 		}
 	}
-	vec, err := crypto.Generate5GAKAVector(auc, profile, snn, s.store, ctx)
+	// TS 33.501 §6.1.2: "Based on SUPI, the UDM/ARPF shall choose the
+	// authentication method."
+	method := models.AuthMethod5GAKA
+	if auc.AuthenticationMethod != nil && *auc.AuthenticationMethod != "" {
+		method = *auc.AuthenticationMethod
+	}
+	vector, sqn, err := s.generateVector(ctx, auc, profile, method, snn)
 	if err != nil {
 		s.log.Error("udm: auth vector generation failed", append(metaFields, zap.String("imsi", imsi), zap.Error(err))...)
 		systemFailure(w)
@@ -153,22 +170,45 @@ func (s *Server) handleGenerateAuthData(w http.ResponseWriter, r *http.Request) 
 	// The other GeoRed nodes get a value above the one of this vector, also
 	// after a resynchronisation, so that they do not use it again; one SEQ (32)
 	// higher, as for Cx and Zh.
-	s.pub.PublishSQNUpdate(auc.AUCID, vec.SQN+32)
+	s.pub.PublishSQNUpdate(auc.AUCID, sqn+32)
 
-	resp := authResponse{
-		AuthType: "5G_AKA",
-		SUPI:     "imsi-" + imsi,
-		AuthenticationVector: &authVector5GAKA{
-			AVType:   "5G_HE_AKA",
-			Rand:     hex.EncodeToString(vec.RAND),
-			Autn:     hex.EncodeToString(vec.AUTN),
-			XresStar: hex.EncodeToString(vec.XRESStar),
-			Kausf:    hex.EncodeToString(vec.KAUSF),
-		},
-	}
+	resp := authResponse{AuthType: method, SUPI: "imsi-" + imsi, AuthenticationVector: vector}
 
-	s.log.Info("udm: auth success", append(metaFields, zap.String("imsi", imsi), zap.String("snn", snn))...)
+	s.log.Info("udm: auth success", append(metaFields, zap.String("imsi", imsi), zap.String("snn", snn), zap.String("method", method))...)
 	jsonOK(w, resp)
+}
+
+// generateVector returns the authenticationVector of the answer (TS 29.503
+// tables 6.3.6.2.4-1 and 6.3.6.2.5-1) and the SQN in it.
+func (s *Server) generateVector(ctx context.Context, auc *models.AUC, profile *models.AlgorithmProfile, method, snn string) (any, int64, error) {
+	switch method {
+	case models.AuthMethod5GAKA:
+		v, err := crypto.Generate5GAKAVector(auc, profile, snn, s.store, ctx)
+		if err != nil {
+			return nil, 0, err
+		}
+		return authVector5GAKA{
+			AVType:   "5G_HE_AKA",
+			Rand:     hex.EncodeToString(v.RAND),
+			Autn:     hex.EncodeToString(v.AUTN),
+			XresStar: hex.EncodeToString(v.XRESStar),
+			Kausf:    hex.EncodeToString(v.KAUSF),
+		}, v.SQN, nil
+	case models.AuthMethodEAPAKAPrime:
+		v, err := crypto.GenerateEAPAKAPrimeVector(auc, profile, snn, s.store, ctx)
+		if err != nil {
+			return nil, 0, err
+		}
+		return authVectorEAPAKAPrime{
+			AVType:  "EAP_AKA_PRIME",
+			Rand:    hex.EncodeToString(v.RAND),
+			Xres:    hex.EncodeToString(v.XRES),
+			Autn:    hex.EncodeToString(v.AUTN),
+			CKPrime: hex.EncodeToString(v.CKPrime),
+			IKPrime: hex.EncodeToString(v.IKPrime),
+		}, v.SQN, nil
+	}
+	return nil, 0, fmt.Errorf("authentication method %q of the subscriber is not supported", method)
 }
 
 // authEvent is TS 29.503 table 6.3.6.2.7-1, without the optional members that

@@ -38,28 +38,29 @@ type AUCCreateInput struct{ Body *models.AUC }
 // Huma does not mark them as required in the JSON schema.  When nil (absent from
 // the request body) the existing database values are preserved.
 type AUCUpdateBody struct {
-	Ki                 *string `json:"ki,omitempty"            doc:"Authentication key Ki (hex 32). Omit to keep existing value."`
-	OPc                *string `json:"opc,omitempty"           doc:"Operator key OPc (hex 32). Omit to keep existing value."`
-	AMF                *string `json:"amf,omitempty"           doc:"Authentication Management Field (hex 4)."`
-	ICCID              *string `json:"iccid,omitempty"`
-	IMSI               *string `json:"imsi,omitempty"`
-	AlgorithmProfileID *int64  `json:"algorithm_profile_id,omitempty"`
-	BatchName          *string `json:"batch_name,omitempty"`
-	SIMVendor          *string `json:"sim_vendor,omitempty"`
-	ESim               *bool   `json:"esim,omitempty"`
-	LPA                *string `json:"lpa,omitempty"`
-	PIN1               *string `json:"pin1,omitempty"`
-	PIN2               *string `json:"pin2,omitempty"`
-	PUK1               *string `json:"puk1,omitempty"`
-	PUK2               *string `json:"puk2,omitempty"`
-	KID                *string `json:"kid,omitempty"`
-	PSK                *string `json:"psk,omitempty"`
-	DES                *string `json:"des,omitempty"`
-	ADM1               *string `json:"adm1,omitempty"`
-	Misc1              *string `json:"misc1,omitempty"`
-	Misc2              *string `json:"misc2,omitempty"`
-	Misc3              *string `json:"misc3,omitempty"`
-	Misc4              *string `json:"misc4,omitempty"`
+	Ki                   *string `json:"ki,omitempty"            doc:"Authentication key Ki (hex 32). Omit to keep existing value."`
+	OPc                  *string `json:"opc,omitempty"           doc:"Operator key OPc (hex 32). Omit to keep existing value."`
+	AMF                  *string `json:"amf,omitempty"           doc:"Authentication Management Field (hex 4)."`
+	ICCID                *string `json:"iccid,omitempty"`
+	IMSI                 *string `json:"imsi,omitempty"`
+	AlgorithmProfileID   *int64  `json:"algorithm_profile_id,omitempty"`
+	AuthenticationMethod *string `json:"authentication_method,omitempty" enum:"5G_AKA,EAP_AKA_PRIME" doc:"5G authentication method. Omit to keep existing value."`
+	BatchName            *string `json:"batch_name,omitempty"`
+	SIMVendor            *string `json:"sim_vendor,omitempty"`
+	ESim                 *bool   `json:"esim,omitempty"`
+	LPA                  *string `json:"lpa,omitempty"`
+	PIN1                 *string `json:"pin1,omitempty"`
+	PIN2                 *string `json:"pin2,omitempty"`
+	PUK1                 *string `json:"puk1,omitempty"`
+	PUK2                 *string `json:"puk2,omitempty"`
+	KID                  *string `json:"kid,omitempty"`
+	PSK                  *string `json:"psk,omitempty"`
+	DES                  *string `json:"des,omitempty"`
+	ADM1                 *string `json:"adm1,omitempty"`
+	Misc1                *string `json:"misc1,omitempty"`
+	Misc2                *string `json:"misc2,omitempty"`
+	Misc3                *string `json:"misc3,omitempty"`
+	Misc4                *string `json:"misc4,omitempty"`
 }
 
 type AUCUpdateInput struct {
@@ -178,6 +179,9 @@ func (s *Server) updateAUC(ctx context.Context, input *AUCUpdateInput) (*AUCOutp
 	}
 	if b.AlgorithmProfileID != nil {
 		updated.AlgorithmProfileID = b.AlgorithmProfileID
+	}
+	if b.AuthenticationMethod != nil {
+		updated.AuthenticationMethod = b.AuthenticationMethod
 	}
 	if b.BatchName != nil {
 		updated.BatchName = b.BatchName

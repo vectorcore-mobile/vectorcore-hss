@@ -941,7 +941,7 @@ func (s *Store) UpsertAUC(ctx context.Context, rec *models.AUC) error {
 	return s.db.WithContext(ctx).
 		Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "auc_id"}},
-			DoUpdates: clause.AssignmentColumns([]string{"ki", "opc", "amf", "iccid", "imsi", "algorithm_profile_id", "batch_name", "sim_vendor", "esim", "lpa", "pin1", "pin2", "puk1", "puk2", "kid", "psk", "des", "adm1", "algo", "misc1", "misc2", "misc3", "misc4", "last_modified"}),
+			DoUpdates: clause.AssignmentColumns([]string{"ki", "opc", "amf", "iccid", "imsi", "algorithm_profile_id", "authentication_method", "batch_name", "sim_vendor", "esim", "lpa", "pin1", "pin2", "puk1", "puk2", "kid", "psk", "des", "adm1", "algo", "misc1", "misc2", "misc3", "misc4", "last_modified"}),
 		}).
 		Create(rec).Error
 }

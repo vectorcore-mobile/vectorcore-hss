@@ -116,6 +116,10 @@ type AUC struct {
 	// AlgorithmProfileID links to a custom Milenage profile.  When nil the
 	// standard 3GPP Milenage constants are used.
 	AlgorithmProfileID *int64  `gorm:"column:algorithm_profile_id" json:"algorithm_profile_id,omitempty"`
+	// AuthenticationMethod is authenticationMethod of TS 29.505 table
+	// 5.4.2.2-1, for 5G access only: AuthMethod5GAKA or AuthMethodEAPAKAPrime.
+	// Without a value it is 5G AKA.
+	AuthenticationMethod *string `gorm:"column:authentication_method;size:20" json:"authentication_method,omitempty" enum:"5G_AKA,EAP_AKA_PRIME" doc:"5G authentication method. Default: 5G_AKA"`
 	BatchName          *string `gorm:"column:batch_name;size:20"              json:"batch_name,omitempty"`
 	SIMVendor          *string `gorm:"column:sim_vendor;size:20"              json:"sim_vendor,omitempty"`
 	ESim               *bool   `gorm:"column:esim;default:false"              json:"esim,omitempty"`
@@ -137,6 +141,12 @@ type AUC struct {
 }
 
 func (AUC) TableName() string { return "auc" }
+
+// Values of AUC.AuthenticationMethod (TS 29.505 table 5.4.3.3-1).
+const (
+	AuthMethod5GAKA       = "5G_AKA"
+	AuthMethodEAPAKAPrime = "EAP_AKA_PRIME"
+)
 
 // ── SUBSCRIBER ───────────────────────────────────────────────────────────────
 

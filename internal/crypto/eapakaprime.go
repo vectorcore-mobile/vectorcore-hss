@@ -1,9 +1,13 @@
 package crypto
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"fmt"
+
+	"github.com/svinson1121/vectorcore-hss/internal/models"
+	"github.com/svinson1121/vectorcore-hss/internal/repository"
 )
 
 // eapakaprime.go - keys of the EAP server for EAP-AKA' (RFC 5448, which TS
@@ -58,4 +62,34 @@ func EAPAKAPrimeMAC(kAut, packet []byte) []byte {
 	mac := hmac.New(sha256.New, kAut)
 	mac.Write(packet)
 	return mac.Sum(nil)[:EAPAKAPrimeMACSize]
+}
+
+// EAPAKAPrimeVector is AV' of TS 33.501 §6.1.3.1 step 2.
+type EAPAKAPrimeVector struct {
+	RAND    []byte
+	XRES    []byte
+	AUTN    []byte
+	CKPrime []byte
+	IKPrime []byte
+	SQN     int64 // the SQN the vector was generated with
+}
+
+// GenerateEAPAKAPrimeVector is TS 33.501 §6.1.3.1 step 1: a vector with the
+// "separation bit = 1", in which CK' and IK' replace CK and IK. Annex A.3: "the
+// serving network name [...] shall be used as the value of access network
+// identity".
+func GenerateEAPAKAPrimeVector(auc *models.AUC, profile *models.AlgorithmProfile, snn string, store repository.Repository, ctx context.Context) (*EAPAKAPrimeVector, error) {
+	auc, err := WithSeparationBit(auc, true)
+	if err != nil {
+		return nil, err
+	}
+	v, err := GenerateEAPAKAVector(auc, profile, store, ctx)
+	if err != nil {
+		return nil, err
+	}
+	ckPrime, ikPrime, err := DeriveEAPAKAPrimeKeys(v.CK, v.IK, snn, v.AUTN[:6])
+	if err != nil {
+		return nil, err
+	}
+	return &EAPAKAPrimeVector{RAND: v.RAND, XRES: v.XRES, AUTN: v.AUTN, CKPrime: ckPrime, IKPrime: ikPrime, SQN: v.SQN}, nil
 }
