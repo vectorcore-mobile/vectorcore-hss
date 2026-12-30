@@ -42,6 +42,23 @@ import (
 
 // peerListAdapter adapts diameter.PeerTracker to the api.PeerLister interface.
 type peerListAdapter struct{ pt *diameter.PeerTracker }
+
+// sharedSBIListener returns the listener of the shared 5GC server. All enabled
+// NFs have the same address there (fivegc.UseShared).
+func sharedSBIListener(cfg *config.Config) fivegc.Listener {
+	l := fivegc.Listener{
+		BindAddress: cfg.UDM.BindAddress,
+		BindPort:    cfg.UDM.BindPort,
+		TLSCertFile: cfg.UDM.TLSCertFile,
+		TLSKeyFile:  cfg.UDM.TLSKeyFile,
+		SCPAddress:  cfg.UDM.SBIClient.SCPAddress,
+	}
+	if l.SCPAddress == "" {
+		l.SCPAddress = cfg.PCF.SBIClient.SCPAddress
+	}
+	return l
+}
+
 type servicePeerListAdapter struct{ pt *peertracker.Tracker }
 type multiServicePeerListAdapter struct{ trackers []*peertracker.Tracker }
 
@@ -332,9 +349,12 @@ func main() {
 		}
 	}
 
+	var fiveGCNFs []fivegc.NF
+
 	var udmSrv *udm.Server
 	if cfg.UDM.Enabled {
 		udmSrv = udm.New(cfg.UDM, store, log)
+		fiveGCNFs = append(fiveGCNFs, udmSrv)
 		udmSrv.WithEIR(cfg.EIR.NoMatchResponse, cfg.EIR.IMSIIMEILogging)
 		if tacCache != nil {
 			udmSrv.WithTAC(tacCache)
@@ -344,11 +364,12 @@ func main() {
 	var pcfSrv *pcf.Server
 	if cfg.PCF.Enabled {
 		pcfSrv = pcf.New(cfg.PCF, store, log)
+		fiveGCNFs = append(fiveGCNFs, pcfSrv)
 	}
 
 	var fivegcSrv *fivegc.Server
-	if udmSrv != nil && pcfSrv != nil && fivegc.Compatible(cfg.UDM, cfg.PCF) {
-		fivegcSrv = fivegc.New(udmSrv, pcfSrv, log)
+	if fivegc.UseShared(cfg.UDM, cfg.PCF, cfg.AUSF) {
+		fivegcSrv = fivegc.New(sharedSBIListener(cfg), log, fiveGCNFs...)
 	}
 
 	if cfg.API.Enabled {
@@ -364,6 +385,10 @@ func main() {
 		if pcfSrv != nil {
 			sbiTrackers = append(sbiTrackers, pcfSrv.Peers())
 			sbiTrackers = append(sbiTrackers, pcfSrv.ForwardedPeers())
+		}
+		if udmSrv == nil && pcfSrv == nil && fivegcSrv != nil {
+			// AUSF without a UDM or PCF in this process.
+			sbiTrackers = append(sbiTrackers, fivegcSrv.Peers(), fivegcSrv.ForwardedPeers())
 		}
 		if len(sbiTrackers) == 1 {
 			apiSrv.WithSBIPeers(&servicePeerListAdapter{sbiTrackers[0]})
@@ -402,9 +427,13 @@ func main() {
 		readyFields = append(readyFields, zap.String("gsup", fmt.Sprintf("%s:%d", cfg.GSUP.BindAddress, cfg.GSUP.BindPort)))
 	}
 	if fivegcSrv != nil {
-		readyFields = append(readyFields, zap.String("5gc_sbi", fmt.Sprintf("%s:%d", cfg.UDM.BindAddress, cfg.UDM.BindPort)))
-		readyFields = append(readyFields, zap.String("udm", "enabled"))
-		readyFields = append(readyFields, zap.String("pcf", "enabled"))
+		readyFields = append(readyFields, zap.String("5gc_sbi", fmt.Sprintf("%s:%d", fivegcSrv.BindAddress, fivegcSrv.BindPort)))
+		if cfg.UDM.Enabled {
+			readyFields = append(readyFields, zap.String("udm", "enabled"))
+		}
+		if cfg.PCF.Enabled {
+			readyFields = append(readyFields, zap.String("pcf", "enabled"))
+		}
 	} else {
 		if cfg.UDM.Enabled {
 			readyFields = append(readyFields, zap.String("udm", fmt.Sprintf("%s:%d", cfg.UDM.BindAddress, cfg.UDM.BindPort)))
