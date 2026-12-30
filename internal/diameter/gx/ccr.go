@@ -120,6 +120,10 @@ func (h *Handlers) CCR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		}
 	}
 
+	if mode := bearerControlMode(msg); mode != nil {
+		ans.AddAVP(mode)
+	}
+
 	// CCR-I or CCR-U: look up subscriber and APN, install policy.
 	imsi := extractIMSI(ccr.SubscriptionIDs)
 	apnName := stripAPNFQDN(string(ccr.CalledStationID))
