@@ -248,6 +248,8 @@ replicates changes to its peers over HTTP/2 using batched event streams.
 Two replication tracks are supported:
 
 - **OAM sync** - subscriber, AUC, APN, IMS subscriber, and EIR record changes
+  (algorithm profiles, IFC profiles and other tables are not replicated: create
+  them on each node, with the same IDs)
 - **State sync** - SQN increments, serving MME/SGSN assignments, Gx sessions,
   Sh repository data and Sh subscriptions (the node where an Sh change happens
   sends the Sh-Notif; a replicated change sends none)

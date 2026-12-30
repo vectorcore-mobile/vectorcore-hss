@@ -816,12 +816,16 @@ func (s *Store) ListAllServingAPN(ctx context.Context) ([]repository.GeoredServi
 
 // ── GeoRed — OAM record apply ─────────────────────────────────────────────────
 
+// The Upsert methods of the OAM records update every provisioned column of a
+// stored record. Not updated: its key, and what the HSS stores from signalling
+// (serving nodes, last seen location, S-CSCF, SQN), which has its own events.
+
 func (s *Store) UpsertSubscriber(ctx context.Context, rec *models.Subscriber) error {
 	s.InvalidateCache(rec.IMSI)
 	return s.db.WithContext(ctx).
 		Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "imsi"}},
-			DoUpdates: clause.AssignmentColumns([]string{"enabled", "auc_id", "default_apn", "apn_list", "msisdn", "alias", "ue_ambr_dl", "ue_ambr_ul", "nam", "access_restriction_data", "roaming_enabled", "subscribed_rau_tau_timer", "last_modified"}),
+			DoUpdates: clause.AssignmentColumns([]string{"enabled", "auc_id", "default_apn", "apn_list", "msisdn", "alias", "ue_ambr_dl", "ue_ambr_ul", "nam", "access_restriction_data", "roaming_enabled", "subscriber_status", "operator_determined_barring", "nssai", "subscribed_rau_tau_timer", "last_modified"}),
 		}).
 		Create(rec).Error
 }
@@ -838,7 +842,7 @@ func (s *Store) UpsertAUC(ctx context.Context, rec *models.AUC) error {
 	return s.db.WithContext(ctx).
 		Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "auc_id"}},
-			DoUpdates: clause.AssignmentColumns([]string{"ki", "opc", "amf", "iccid", "imsi", "batch_name", "sim_vendor", "esim", "lpa", "last_modified"}),
+			DoUpdates: clause.AssignmentColumns([]string{"ki", "opc", "amf", "iccid", "imsi", "algorithm_profile_id", "batch_name", "sim_vendor", "esim", "lpa", "pin1", "pin2", "puk1", "puk2", "kid", "psk", "des", "adm1", "algo", "misc1", "misc2", "misc3", "misc4", "last_modified"}),
 		}).
 		Create(rec).Error
 }
@@ -848,15 +852,17 @@ func (s *Store) DeleteAUCByID(ctx context.Context, id int) error {
 }
 
 func (s *Store) UpsertAPN(ctx context.Context, rec *models.APN) error {
+	defer s.InvalidateAPNCache(rec.APNID)
 	return s.db.WithContext(ctx).
 		Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "apn_id"}},
-			DoUpdates: clause.AssignmentColumns([]string{"apn", "ip_version", "pgw_address", "sgw_address", "charging_characteristics", "apn_ambr_dl", "apn_ambr_ul", "qci", "arp_priority", "arp_preemption_capability", "arp_preemption_vulnerability", "charging_rule_list", "last_modified"}),
+			DoUpdates: clause.AssignmentColumns([]string{"apn", "ip_version", "pgw_address", "sgw_address", "charging_characteristics", "apn_ambr_dl", "apn_ambr_ul", "qci", "arp_priority", "arp_preemption_capability", "arp_preemption_vulnerability", "charging_rule_list", "nbiot", "non_ip_pdn", "nidd_scef_id", "nidd_scef_realm", "nidd_mechanism", "nidd_rds", "nidd_preferred_data_mode", "last_modified"}),
 		}).
 		Create(rec).Error
 }
 
 func (s *Store) DeleteAPNByID(ctx context.Context, id int) error {
+	defer s.InvalidateAPNCache(id)
 	return s.db.WithContext(ctx).Delete(&models.APN{}, id).Error
 }
 
