@@ -348,13 +348,25 @@ func (s *Store) UpdateServingMSC(ctx context.Context, imsi string, update *repos
 }
 
 func (s *Store) UpdateServingAMF(ctx context.Context, imsi string, update *repository.ServingAMFUpdate) error {
-	s.InvalidateCache(imsi)
+	defer s.InvalidateCache(imsi) // after the write, so that no old copy stays
 	updates := map[string]interface{}{
 		"serving_amf":             update.ServingAMF,
 		"serving_amf_timestamp":   update.Timestamp,
 		"serving_amf_instance_id": update.AMFInstanceID,
+		"serving_amf_purged":      nil,
 	}
 	res := s.db.WithContext(ctx).Model(&models.Subscriber{}).Where("imsi = ?", imsi).Updates(updates)
+	if res.Error == nil && res.RowsAffected == 0 {
+		return repository.ErrNotFound
+	}
+	return res.Error
+}
+
+func (s *Store) SetServingAMFPurged(ctx context.Context, imsi, servingAMF string, purged bool) error {
+	res := s.db.WithContext(ctx).Model(&models.Subscriber{}).
+		Where("imsi = ? AND serving_amf = ?", imsi, servingAMF).
+		Update("serving_amf_purged", purged)
+	s.InvalidateCache(imsi)
 	if res.Error == nil && res.RowsAffected == 0 {
 		return repository.ErrNotFound
 	}

@@ -164,7 +164,7 @@ func keepSubscriberNetworkState(body, stored *models.Subscriber) {
 	body.SMSRegisterRequest, body.SMSRegistrationTimestamp = stored.SMSRegisterRequest, stored.SMSRegistrationTimestamp
 	body.MMEPCSCFRestoration = stored.MMEPCSCFRestoration
 	body.ServingAMF, body.ServingAMFTimestamp = stored.ServingAMF, stored.ServingAMFTimestamp
-	body.ServingAMFInstanceID = stored.ServingAMFInstanceID
+	body.ServingAMFInstanceID, body.ServingAMFPurged = stored.ServingAMFInstanceID, stored.ServingAMFPurged
 	body.ServingMSC, body.ServingMSCTimestamp = stored.ServingMSC, stored.ServingMSCTimestamp
 	body.ServingVLR, body.ServingVLRTimestamp = stored.ServingVLR, stored.ServingVLRTimestamp
 	body.ServingSGSN, body.ServingSGSNTimestamp = stored.ServingSGSN, stored.ServingSGSNTimestamp

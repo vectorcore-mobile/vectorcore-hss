@@ -267,6 +267,7 @@ The following fields on the `subscriber` record are relevant to the UDM:
 | `serving_amf` | `serving_amf` | Serving AMF address (written by nudm-uecm PUT, read-only). |
 | `serving_amf_instance_id` | `serving_amf_instance_id` | AMF NF instance UUID (read-only). |
 | `serving_amf_timestamp` | `serving_amf_timestamp` | Timestamp of last AMF registration (read-only). |
+| `serving_amf_purged` | `serving_amf_purged` | `true` once the serving AMF has deregistered the UE; the registration stays (read-only). |
 
 Set `nssai` via the subscriber update endpoint:
 
@@ -2051,11 +2052,11 @@ curl -s -X POST $BASE/subscriber \
 | GET | `/nudm-sdm/v{1,2}/{supi}/nssai` | **5G N8** — AMF: allowed NSSAI |
 | POST | `/nudm-sdm/v{1,2}/{supi}/sdm-subscriptions` | **5G N8/N10** — SDM change subscription |
 | DELETE | `/nudm-sdm/v{1,2}/{supi}/sdm-subscriptions/{id}` | **5G N8/N10** — SDM unsubscribe |
-| PUT | `/nudm-uecm/v1/{supi}/registrations/amf-3gpp-access` | **5G N8** — AMF registration |
-| PATCH | `/nudm-uecm/v1/{supi}/registrations/amf-3gpp-access` | **5G N8** — AMF registration update |
+| PUT | `/nudm-uecm/v1/{supi}/registrations/amf-3gpp-access` | **5G N8** — AMF registration: `201` with `Location`, or `200` if there was one |
+| PATCH | `/nudm-uecm/v1/{supi}/registrations/amf-3gpp-access` | **5G N8** — AMF deregistration (`purgeFlag`) or update: `204`; `403 INVALID_GUAMI` if another AMF is registered |
 | DELETE | `/nudm-uecm/v1/{supi}/registrations/amf-3gpp-access` | **5G N8** — AMF deregistration |
 | GET | `/nudm-uecm/v1/{supi}/registrations` | **5G N8** — Get UE registrations |
-| PUT | `/nudm-uecm/v1/{supi}/registrations/smf-registrations/{pduSessionId}` | **5G N10** — SMF PDU session registration |
+| PUT | `/nudm-uecm/v1/{supi}/registrations/smf-registrations/{pduSessionId}` | **5G N10** — SMF PDU session registration: `201` with `Location`, or `200` if there was one |
 | DELETE | `/nudm-uecm/v1/{supi}/registrations/smf-registrations/{pduSessionId}` | **5G N10** — SMF PDU session deregistration |
 | GET | `/nudr-dr/v{1,2}/policy-data/ues/{ueId}/am-data` | **5G N36** — PCF: AM policy data |
 | GET | `/nudr-dr/v{1,2}/policy-data/ues/{ueId}/sm-data` | **5G N36** — PCF: SM policy data |

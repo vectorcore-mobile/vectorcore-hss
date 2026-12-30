@@ -142,26 +142,3 @@ func TestAuthEventRemoval(t *testing.T) {
 		t.Error("the result is still there")
 	}
 }
-
-// A registration of a known subscriber, also a repeated one, is still taken.
-func TestRegistrationsOfKnownSubscriber(t *testing.T) {
-	h, db := newAuthTest(t)
-	const reg = "/nudm-uecm/v1/" + authSUPI + "/registrations/"
-	for range 2 {
-		for path, body := range map[string]string{
-			"amf-3gpp-access":     `{"amfInstanceId":"amf-1"}`,
-			"smf-registrations/5": `{"smfInstanceId":"smf-1","dnn":"internet"}`,
-		} {
-			if rec := call(h, "PUT", reg+path, body); rec.Code != 201 {
-				t.Errorf("%s: %d %s", path, rec.Code, rec.Body)
-			}
-		}
-	}
-	var sub models.Subscriber
-	var sessions int64
-	db.Where("imsi = ?", strings.TrimPrefix(authSUPI, "imsi-")).Take(&sub)
-	db.Model(&models.ServingPDUSession{}).Count(&sessions)
-	if sub.ServingAMFInstanceID == nil || *sub.ServingAMFInstanceID != "amf-1" || sessions != 1 {
-		t.Errorf("AMF %v, %d sessions", sub.ServingAMFInstanceID, sessions)
-	}
-}

@@ -257,6 +257,7 @@ type Subscriber struct {
 	ServingAMF           *string    `gorm:"column:serving_amf;size:512"                     json:"serving_amf,omitempty"`
 	ServingAMFTimestamp  *time.Time `gorm:"column:serving_amf_timestamp"                    json:"serving_amf_timestamp,omitempty"`
 	ServingAMFInstanceID *string    `gorm:"column:serving_amf_instance_id;size:64"          json:"serving_amf_instance_id,omitempty"`
+	ServingAMFPurged     *bool      `gorm:"column:serving_amf_purged"                       json:"serving_amf_purged,omitempty"`
 
 	// 3GPP AAA Server serving the subscriber on non-3GPP access (TS 29.273
 	// §8.1.2.2): Origin-Host/Realm of its SWx SAR. Target of SWx PPR/RTR.

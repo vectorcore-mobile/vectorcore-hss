@@ -153,7 +153,7 @@ func TestHandleAMFRegistrationPutStoresPEIHistory(t *testing.T) {
 	r := chi.NewRouter()
 	r.Put("/nudm-uecm/v1/{supi}/registrations/amf-3gpp-access", s.handleAMFRegistrationPut)
 
-	body := `{"amfInstanceId":"amf-1","pei":"imeisv-3561750601234567"}`
+	body := `{"amfInstanceId":"amf-1","guami":{"plmnId":{"mcc":"001","mnc":"01"},"amfId":"020040"},"pei":"imeisv-3561750601234567"}`
 	req := httptest.NewRequest(http.MethodPut, "/nudm-uecm/v1/imsi-001010000000001/registrations/amf-3gpp-access", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()

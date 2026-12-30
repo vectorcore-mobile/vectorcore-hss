@@ -53,7 +53,11 @@ type Repository interface {
 	UpdateServingVLR(ctx context.Context, imsi string, update *ServingVLRUpdate) error
 	UpdateServingMSC(ctx context.Context, imsi string, update *ServingMSCUpdate) error
 	// UpdateServingAMF returns ErrNotFound for an unknown subscriber.
+	// It is a new registration (or none): the purge flag is cleared.
 	UpdateServingAMF(ctx context.Context, imsi string, update *ServingAMFUpdate) error
+	// SetServingAMFPurged sets the purge flag of the registration of servingAMF.
+	// ErrNotFound: another AMF has registered.
+	SetServingAMFPurged(ctx context.Context, imsi, servingAMF string, purged bool) error
 
 	// PutAuthEvent stores the authentication status of a UE in a serving
 	// network, and replaces the one before it (Nudm_UEAuthentication).
