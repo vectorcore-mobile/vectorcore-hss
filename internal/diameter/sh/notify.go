@@ -15,12 +15,37 @@ import (
 	"encoding/xml"
 
 	"go.uber.org/zap"
+
+	"github.com/svinson1121/vectorcore-hss/internal/ims"
 )
+
+// shUpdater is the AS whose Sh-Update changed repository data, and the User
+// Identity of that Sh-Update.
+type shUpdater struct {
+	originHost   string
+	userIdentity string
+}
+
+// made reports whether a subscription is the updating AS's own to the
+// identity it updated, the one no Sh-Notif is sent for. TS 29.328 §6.1.2.1
+// step 6: the Sh-Notif goes "to any other ASs that are subscribed to
+// Notifications for updates to the service data for that IMS Public User
+// Identity", but "for an alias of that IMS Public User Identity to any AS
+// that is subscribed to Notifications for updates to the service data for
+// that alias": the updating AS included. Identities are the same when equal
+// as text or as SIP URIs (RFC 3261 §19.1.4). Stored Origin-Hosts are lower
+// case without a trailing dot (postgres.NormalizeDiameterIdentity);
+// normalizeRealm is the same form.
+func (u *shUpdater) made(originHost, userIdentity string) bool {
+	return u != nil && originHost == normalizeRealm(u.originHost) &&
+		(userIdentity == u.userIdentity || ims.SIPURIEqual(userIdentity, u.userIdentity))
+}
 
 // notifyRepositoryData sends the Sh-Notif for a change of one IMS
 // subscriber's repository data to the subscribed ASs. serviceData nil is a
-// removal. exceptHost is the AS that made the change (a PUR), "" for a
-// change made in the HSS itself. identitiesDeleted: the subscriber's Public
+// removal. updatedBy is the AS that made the change (a PUR) and the User
+// Identity it updated, nil for a change made in the HSS itself.
+// identitiesDeleted: the subscriber's Public
 // Identities are deleted with the data (IMS subscriber deleted), so each
 // AS's Sh-Notif also names the identity it subscribed with in
 // DeletedIdentities.
@@ -28,7 +53,7 @@ import (
 // Run on the node where the change happens, never for a change replicated
 // in (operator, Q111).
 func (h *Handlers) notifyRepositoryData(ctx context.Context, imsSubscriberID int, serviceIndication string,
-	sequenceNumber int, serviceData *string, exceptHost string, identitiesDeleted bool) {
+	sequenceNumber int, serviceData *string, updatedBy *shUpdater, identitiesDeleted bool) {
 	if h.repoData == nil {
 		return
 	}
@@ -51,9 +76,6 @@ func (h *Handlers) notifyRepositoryData(ctx context.Context, imsSubscriberID int
 	repository := b.String()
 
 	now := h.now()
-	// Stored Origin-Hosts are lower case without a trailing dot
-	// (postgres.NormalizeDiameterIdentity); normalizeRealm is the same form.
-	except := normalizeRealm(exceptHost)
 	var expired []int
 	for _, s := range subs {
 		// §6.1.3.1 step 4: "no notification shall be sent to the AS after
@@ -64,9 +86,7 @@ func (h *Handlers) notifyRepositoryData(ctx context.Context, imsSubscriberID int
 			expired = append(expired, s.ShSubscriptionID)
 			continue
 		}
-		// §6.1.2.1 step 6: "to any other ASs that are subscribed" - not to
-		// the AS whose Sh-Update made the change.
-		if except != "" && s.OriginHost == except {
+		if updatedBy.made(s.OriginHost, s.UserIdentity) {
 			continue
 		}
 		// §6.1.4.1 / table 6.1.4.1: the User Identity subscribed with (so an
@@ -168,7 +188,7 @@ func (h *Handlers) RemoveUnauthorizedSubscriptions(ctx context.Context) {
 // deleted (or gone after a restore); each Sh-Notif then also carries
 // DeletedIdentities (§6.1.4.1; operator, Q118 c, Q124 a).
 func (h *Handlers) NotifyRepositoryDataRemoved(ctx context.Context, imsSubscriberID int, serviceIndication string, storedSequenceNumber int, identitiesDeleted bool) {
-	h.notifyRepositoryData(ctx, imsSubscriberID, serviceIndication, nextSequenceNumber(storedSequenceNumber), nil, "", identitiesDeleted)
+	h.notifyRepositoryData(ctx, imsSubscriberID, serviceIndication, nextSequenceNumber(storedSequenceNumber), nil, nil, identitiesDeleted)
 }
 
 // NotifyRepositoryDataRestored sends the Sh-Notif for repository data that a
@@ -181,5 +201,5 @@ func (h *Handlers) NotifyRepositoryDataRemoved(ctx context.Context, imsSubscribe
 // the HSS (TS 29.364 §8.1, "HSS and AS shall use Sequence Number information
 // to ensure data synchronization").
 func (h *Handlers) NotifyRepositoryDataRestored(ctx context.Context, imsSubscriberID int, serviceIndication string, sequenceNumber int, serviceData string) {
-	h.notifyRepositoryData(ctx, imsSubscriberID, serviceIndication, sequenceNumber, &serviceData, "", false)
+	h.notifyRepositoryData(ctx, imsSubscriberID, serviceIndication, sequenceNumber, &serviceData, nil, false)
 }

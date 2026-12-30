@@ -178,12 +178,14 @@ func (h *Handlers) pur(_ diam.Conn, msg *diam.Message) (*diam.Message, error) {
 		zap.String("service_indication", up.ServiceIndication), zap.Int("sequence_number", up.SequenceNumber),
 		zap.Bool("removed", removed))
 	// §6.1.2.1 step 6: the update or removal "triggers the sending of
-	// Sh-Notif messages ... to any other ASs that are subscribed".
+	// Sh-Notif messages ... to any other ASs that are subscribed", and for
+	// an alias "to any AS that is subscribed" (shUpdater).
 	var serviceData *string
 	if !removed {
 		serviceData = up.ServiceData
 	}
-	h.notifyRepositoryData(ctx, sub.IMSSubscriberID, up.ServiceIndication, up.SequenceNumber, serviceData, originHostOf(msg), false)
+	h.notifyRepositoryData(ctx, sub.IMSSubscriberID, up.ServiceIndication, up.SequenceNumber, serviceData,
+		&shUpdater{originHost: originHostOf(msg), userIdentity: identity}, false)
 	// SH-5: replicate the change; the peer sends no Sh-Notif for it (Q111).
 	h.pub.PublishShRepositoryData(geored.PayloadShRepositoryData{MSISDN: sub.MSISDN,
 		ServiceIndication: up.ServiceIndication, SequenceNumber: up.SequenceNumber, ServiceData: serviceData, LastModified: at})
