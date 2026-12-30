@@ -323,13 +323,15 @@ Data sources — all derived from existing tables, no new DB columns required:
 
 ### NRF registration
 
-When `nrf_address` is set VectorCore registers the enabled UDM, PCF and AUSF instances with the NRF at startup using `PUT /nnrf-nfm/v1/nf-instances/{nf_instance_id}` and maintains a heartbeat `PATCH` at the interval the NRF gives in its answer (set in the NRF, 10 s by default in Open5GS). At a normal shutdown it removes them with a `DELETE`, so that other NFs stop using them at once. The `nf_instance_id` is auto-generated (UUID v4) if left blank in config.
+When `nrf_address` is set VectorCore registers the enabled UDM, UDR, PCF and AUSF instances with the NRF at startup using `PUT /nnrf-nfm/v1/nf-instances/{nf_instance_id}` and maintains a heartbeat `PATCH` at the interval the NRF gives in its answer (set in the NRF, 10 s by default in Open5GS). At a normal shutdown it removes them with a `DELETE`, so that other NFs stop using them at once. The `nf_instance_id` is auto-generated (UUID v4) if left blank in config.
+
+The UDR comes with the UDM (`5gc.udm`) and has a profile of its own: type `UDR`, service `nudr-dr`, `supportedDataSets` `POLICY` and `P_UE`, the `priority` and `capacity` of the UDM, and an instance ID made at each start.
 
 With several nodes, `priority` and `capacity` of each NF tell the others which instance to use (TS 29.510, used like the priority and weight of SRV records): the lowest `priority` first, and the load shared by `capacity` between those of the same priority. Same values: equal shares; a higher `priority` on one node: standby. They are sent only if set. Open5GS (v2.8.0) accepts them but does not use them for its choice.
 
 ### OAuth2
 
-With `oauth2_enabled: true` and `oauth2_bypass: false` a request to the UDM/UDR or PCF must have an access token. In the other cases it may have none; a token that is there is always checked (TS 29.500 §6.7.3). The check is of the `Authorization: Bearer <JWT>` header of inbound SBI requests: signature, expiry, audience (the NF type or our `nf_instance_id`) and scope (the service name). The key is the NRF's, from `5gc.sbi.nrf_public_key_file`: PEM public keys or certificates, more than one if the NRF changes its key (RS, PS and ES 256/384/512, EdDSA). It is read at startup. A file that cannot be read stops the start; without the setting every request with a token gets `503`.
+With `oauth2_enabled: true` and `oauth2_bypass: false` a request to the UDM/UDR or PCF must have an access token. In the other cases it may have none; a token that is there is always checked (TS 29.500 §6.7.3). The check is of the `Authorization: Bearer <JWT>` header of inbound SBI requests: signature, expiry, audience (the NF type or our NF instance ID; for `nudr-dr` those of the UDR) and scope (the service name). The key is the NRF's, from `5gc.sbi.nrf_public_key_file`: PEM public keys or certificates, more than one if the NRF changes its key (RS, PS and ES 256/384/512, EdDSA). It is read at startup. A file that cannot be read stops the start; without the setting every request with a token gets `503`.
 
 A request without a token or with an invalid one gets `401`, one without the scope `403`, both with `WWW-Authenticate: Bearer` (TS 29.500 §6.7.3).
 

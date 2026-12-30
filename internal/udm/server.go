@@ -51,7 +51,11 @@ type Server struct {
 	eirNoMatchResp int
 	eirIMSIIMEILog bool
 
-	nrf sbi.Registration
+	// The UDR is served here too, as an NF of its own.
+	udrInstanceID string
+	udrTokens     *sbi.TokenCheck
+
+	nrf, udrNRF sbi.Registration
 }
 
 // New creates a new UDM server.
@@ -71,20 +75,29 @@ func New(cfg config.UDMConfig, store repository.Repository, log *zap.Logger) *Se
 		log.Info("udm: loaded SUCI decryption keys", zap.Int("count", len(cfg.SUCIDecryptionKeys)))
 	}
 
-	// The UDR is served here too.
-	tokens, err := sbi.NewTokenCheck(cfg.OAuth2Enabled, cfg.OAuth2Bypass, cfg.NRFPublicKeyFile, cfg.NFInstanceID, log, "UDM", "UDR")
+	udrInstanceID := sbi.NewNFInstanceID()
+	log.Info("udr: generated NFInstanceID", zap.String("nf_instance_id", udrInstanceID))
+
+	// The audience of a token is the NF type or instance of the UDM or the UDR.
+	tokens, err := sbi.NewTokenCheck(cfg.OAuth2Enabled, cfg.OAuth2Bypass, cfg.NRFPublicKeyFile, cfg.NFInstanceID, log, "UDM")
 	if err != nil {
 		log.Fatal("udm: OAuth2 setup failed", zap.Error(err))
 	}
+	udrTokens, err := sbi.NewTokenCheck(cfg.OAuth2Enabled, cfg.OAuth2Bypass, cfg.NRFPublicKeyFile, udrInstanceID, log, "UDR")
+	if err != nil {
+		log.Fatal("udr: OAuth2 setup failed", zap.Error(err))
+	}
 	return &Server{
-		cfg:    cfg,
-		store:  store,
-		log:    log,
-		tokens: tokens,
-		hnet:   hnet,
-		pt:     peertracker.New(),
-		fpt:    peertracker.NewWithMaxAge(2 * time.Minute),
-		pub:    geored.NoopTypedPublisher{},
+		udrInstanceID: udrInstanceID,
+		udrTokens:     udrTokens,
+		cfg:           cfg,
+		store:         store,
+		log:           log,
+		tokens:        tokens,
+		hnet:          hnet,
+		pt:            peertracker.New(),
+		fpt:           peertracker.NewWithMaxAge(2 * time.Minute),
+		pub:           geored.NoopTypedPublisher{},
 	}
 }
 
@@ -263,6 +276,9 @@ func (s *Server) mountRoutes(r *chi.Mux) {
 
 // wrapOAuth wraps a handler with OAuth2 middleware for the given scope.
 func (s *Server) wrapOAuth(scope string, h http.HandlerFunc) http.HandlerFunc {
+	if scope == "nudr-dr" {
+		return s.udrTokens.Require(scope, s.log, h).ServeHTTP
+	}
 	return s.tokens.Require(scope, s.log, h).ServeHTTP
 }
 

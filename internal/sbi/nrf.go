@@ -59,7 +59,13 @@ type NFProfile struct {
 	PLMNList       []PLMN      `json:"plmnList,omitempty"`
 	IPv4Addresses  []string    `json:"ipv4Addresses"`
 	AllowedNFTypes []string    `json:"allowedNfTypes"`
+	UDRInfo        *UDRInfo    `json:"udrInfo,omitempty"`
 	NFServices     []NFService `json:"nfServices"`
+}
+
+// UDRInfo is TS 29.510 table 6.1.6.2.6-1.
+type UDRInfo struct {
+	SupportedDataSets []string `json:"supportedDataSets,omitempty"`
 }
 
 // PLMNListFromConfig returns a single-entry PLMN list if both mcc and mnc are
