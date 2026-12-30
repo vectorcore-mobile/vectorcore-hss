@@ -387,6 +387,14 @@ func TestN5SMPolicyUpdateKeepsCallRule(t *testing.T) {
 	}
 }
 
+// bodyType is the Content-Type of TS 29.514 for the method.
+func bodyType(method string) string {
+	if method == http.MethodPatch {
+		return "application/merge-patch+json"
+	}
+	return "application/json"
+}
+
 func TestN5RejectsBadRequests(t *testing.T) {
 	l := newN5Lab(t)
 	l.createSMPolicy(ueA, "ims", "/smf")
@@ -404,7 +412,7 @@ func TestN5RejectsBadRequests(t *testing.T) {
 		"PATCH unknown id":  {http.MethodPatch, appSessionsPath + "/999", call, 404},
 		"delete unknown id": {http.MethodPost, appSessionsPath + "/999/delete", "", 404},
 	} {
-		if code, _, raw := l.do(c.method, c.path, "application/json", c.body); code != c.want {
+		if code, _, raw := l.do(c.method, c.path, bodyType(c.method), c.body); code != c.want {
 			t.Errorf("%s: got %d %s, want %d", name, code, raw, c.want)
 		}
 	}
@@ -480,7 +488,7 @@ func TestN5FilterRestrictions(t *testing.T) {
 		"assigned":   strings.Replace(call, "to 10.46.0.26 50000", "to assigned 50000", 1),
 	} {
 		for method, path := range map[string]string{http.MethodPost: appSessionsPath, http.MethodPatch: appSessionsPath + "/" + id} {
-			code, _, raw := l.do(method, path, "application/json", body)
+			code, _, raw := l.do(method, path, bodyType(method), body)
 			if code != http.StatusBadRequest || !bytes.Contains(raw, []byte(`"FILTER_RESTRICTIONS"`)) {
 				t.Errorf("%s %s: got %d %s, want 400 FILTER_RESTRICTIONS", name, method, code, raw)
 			}

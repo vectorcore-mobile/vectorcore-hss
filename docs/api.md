@@ -239,6 +239,8 @@ The AUSF reports each result with `POST /nudm-ueau/v1/{supi}/auth-events`. The U
 
 ### Errors
 
+All 5GC services answer `415` to a body with a `Content-Type` other than `application/json` (`application/merge-patch+json` for PATCH) or that is compressed, `501` to a method that no resource of the API has, `405` with `Allow` to one that only another resource has, and `404` to an unknown path (TS 29.500 §5.2.7.2). A missing `Content-Type`, and any type on an empty body, is accepted. The PATCH of the AMF registration may also be `application/json`, as the Open5GS AMF sends it.
+
 The UDM and UDR answer with `application/problem+json` and the causes of TS 29.503 (UDM), TS 29.504 (UDR) and TS 29.500 table 5.2.7.2-1, e.g. `USER_NOT_FOUND`. `invalidParams` names a missing or wrong parameter. A SUCI that cannot be used gets `501 UNSUPPORTED_PROTECTION_SCHEME`, `403 INVALID_HN_PUBLIC_KEY_IDENTIFIER` or `403 INVALID_SCHEME_OUTPUT`.
 
 ### 5G-AKA key derivation

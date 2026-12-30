@@ -8,7 +8,6 @@ package ausf
 import (
 	"context"
 	"fmt"
-	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -163,68 +162,17 @@ func (s *Server) UsePeerTrackers(pt, _ *peertracker.Tracker) { s.pt = pt }
 // prose-authentications.
 func (s *Server) MountRoutes(r *chi.Mux) {
 	const confirmation = "/ue-authentications/{authCtxId}/5g-aka-confirmation"
-	api := chi.NewRouter()
-	api.Use(checkMethod)
-	api.NotFound(notFound)
-	api.Post("/ue-authentications", s.wrapOAuth(jsonBody(s.handleAuthenticate)))
-	api.Post("/ue-authentications/deregister", s.wrapOAuth(jsonBody(s.handleDeregister)))
-	api.Put(confirmation, s.wrapOAuth(jsonBody(s.handleConfirm)))
-	api.Delete(confirmation, s.wrapOAuth(s.handleRemove))
-	r.Mount(basePath, api)
-}
-
-// checkMethod: "A request using an HTTP method which is not supported by any
-// resource of a given 5GC SBI API shall be rejected with the HTTP status code
-// "501 Not Implemented"" (TS 29.500 §5.2.7.2). A method that only another
-// resource has gets 405 with Allow from the router.
-func checkMethod(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.Method {
-		case http.MethodPost, http.MethodPut, http.MethodDelete:
-			next.ServeHTTP(w, r)
-		default:
-			writeProblem(w, newProblem(http.StatusNotImplemented, "", "no resource of this API has the method"))
-		}
+	sbi.MountAPI(r, basePath, "ue-authentications/", []string{"POST", "PUT", "DELETE"}, func(r chi.Router) {
+		r.Post("/ue-authentications", s.wrapOAuth(s.handleAuthenticate))
+		r.Post("/ue-authentications/deregister", s.wrapOAuth(s.handleDeregister))
+		r.Put(confirmation, s.wrapOAuth(s.handleConfirm))
+		r.Delete(confirmation, s.wrapOAuth(s.handleRemove))
 	})
-}
-
-// jsonBody: "If the received HTTP request contains unsupported payload format,
-// the NF shall reject the HTTP request with the HTTP status code "415
-// Unsupported Media Type"" (TS 29.500 §5.2.7.2). Without a Content-Type the
-// body itself decides (NOTE 3).
-func jsonBody(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if enc := r.Header.Get("Content-Encoding"); enc != "" && !strings.EqualFold(enc, "identity") {
-			// §6.9.2.1: with "an "Accept-Encoding" header in the response
-			// indicating the supported encodings".
-			w.Header().Set("Accept-Encoding", "identity")
-			writeProblem(w, newProblem(http.StatusUnsupportedMediaType, "", "Content-Encoding is not supported"))
-			return
-		}
-		if ct := r.Header.Get("Content-Type"); ct != "" {
-			if mt, _, err := mime.ParseMediaType(ct); err != nil || mt != "application/json" {
-				writeProblem(w, newProblem(http.StatusUnsupportedMediaType, "", "Content-Type is not application/json"))
-				return
-			}
-		}
-		next(w, r)
-	}
-}
-
-// notFound is the 404 for a URI that is not in the API. TS 29.500 table
-// 5.2.7.2-1: RESOURCE_URI_STRUCTURE_NOT_FOUND if "a fixed part after the first
-// variable part" is unknown; before it (NOTE 5) there is no cause.
-func notFound(w http.ResponseWriter, r *http.Request) {
-	cause := ""
-	if rest, ok := strings.CutPrefix(r.URL.Path, basePath+"/ue-authentications/"); ok && strings.Contains(rest, "/") {
-		cause = "RESOURCE_URI_STRUCTURE_NOT_FOUND"
-	}
-	writeProblem(w, newProblem(http.StatusNotFound, cause, "no such resource"))
 }
 
 // wrapOAuth uses the only scope of the service (TS 29.509 §6.1.8).
 func (s *Server) wrapOAuth(h http.HandlerFunc) http.HandlerFunc {
-	return s.tokens.Require("nausf-auth", s.log, h).ServeHTTP
+	return s.tokens.Require("nausf-auth", s.log, sbi.CheckBody(h)).ServeHTTP
 }
 
 // detached keeps a request to the UDM going when the AMF closes its own: the

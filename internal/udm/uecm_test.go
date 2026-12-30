@@ -2,6 +2,7 @@ package udm
 
 import (
 	"encoding/json"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -96,4 +97,35 @@ func TestAMFPurge(t *testing.T) {
 	purged(true)
 	register()
 	purged(false)
+}
+
+// TS 29.500 §5.2.7.2, for each API of the UDM and UDR.
+func TestHTTPErrors(t *testing.T) {
+	h, _ := newAuthTest(t)
+	for _, c := range []struct {
+		method, path, contentType string
+		status                    int
+		cause                     string
+	}{
+		{"POST", "/nudm-ueau/v1/" + authSUPI + "/auth-events", "text/plain", 415, ""},
+		{"DELETE", "/nudm-ueau/v2/" + authSUPI + "/auth-events", "", 501, ""},
+		{"POST", "/nudm-sdm/v2/" + authSUPI + "/sdm-subscriptions", "text/plain", 415, ""},
+		{"GET", "/nudm-sdm/v1/" + authSUPI + "/none", "", 404, "RESOURCE_URI_STRUCTURE_NOT_FOUND"},
+		{"PUT", regURL + "/amf-3gpp-access", "application/merge-patch+json", 415, ""},
+		{"PATCH", regURL + "/amf-3gpp-access", "application/json-patch+json", 415, ""},
+		// DEV-026 and the type of the specification: both reach the handler.
+		{"PATCH", regURL + "/amf-3gpp-access", "application/json", 404, "CONTEXT_NOT_FOUND"},
+		{"PATCH", regURL + "/amf-3gpp-access", "application/merge-patch+json", 404, "CONTEXT_NOT_FOUND"},
+		{"GET", regURL + "/amf-3gpp-access", "", 405, ""},
+		{"GET", "/nudr-dr/v1/policy-data/ues/" + authSUPI + "/none", "", 404, "RESOURCE_URI_STRUCTURE_NOT_FOUND"},
+		{"GET", "/nudr-dr/v1/subscription-data", "", 404, ""},
+		{"OPTIONS", "/nudr-dr/v1/policy-data/ues/" + authSUPI + "/am-data", "", 501, ""},
+		{"GET", "/nudr-dr/v2/policy-data/ues/" + authSUPI + "/am-data", "", 200, ""},
+	} {
+		req := httptest.NewRequest(c.method, c.path, strings.NewReader(amfBody("020040", "")))
+		req.Header.Set("Content-Type", c.contentType)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		wantCause(t, c.method+" "+c.path+" "+c.contentType, rec, c.status, c.cause, "")
+	}
 }

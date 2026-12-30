@@ -207,65 +207,53 @@ func (s *Server) connState(transport string) func(net.Conn, http.ConnState) {
 // mountRoutes registers all Nudm endpoints on the chi router.
 // Both v1 and v2 URL prefixes are mounted to the same handlers.
 func (s *Server) mountRoutes(r *chi.Mux) {
-	for _, ver := range []string{"v1", "v2"} {
+	// The methods are those in the OpenAPI files of TS 29.503 and TS 29.504.
+	all := []string{"GET", "POST", "PUT", "PATCH", "DELETE"}
+	for _, ver := range []string{"/v1", "/v2"} {
 		// nudm-ueau — UE authentication (AUSF)
-		ueau := fmt.Sprintf("/nudm-ueau/%s/{supi}", ver)
-		r.Post(ueau+"/security-information/generate-auth-data",
-			s.wrapOAuth("nudm-ueau", s.handleGenerateAuthData))
-		r.Post(ueau+"/auth-events",
-			s.wrapOAuth("nudm-ueau", s.handleAuthEvent))
-		r.Put(ueau+"/auth-events/{authEventId}",
-			s.wrapOAuth("nudm-ueau", s.handleAuthEventRemoval))
+		sbi.MountAPI(r, "/nudm-ueau"+ver, "", []string{"GET", "POST", "PUT"}, func(r chi.Router) {
+			const scope = "nudm-ueau"
+			r.Post("/{supi}/security-information/generate-auth-data", s.wrapOAuth(scope, s.handleGenerateAuthData))
+			r.Post("/{supi}/auth-events", s.wrapOAuth(scope, s.handleAuthEvent))
+			r.Put("/{supi}/auth-events/{authEventId}", s.wrapOAuth(scope, s.handleAuthEventRemoval))
+		})
 
 		// nudm-sdm — Subscription data management (AMF, SMF)
-		sdm := fmt.Sprintf("/nudm-sdm/%s/{supi}", ver)
-		r.Get(sdm,
-			s.wrapOAuth("nudm-sdm", s.handleGetDataSets))
-		r.Get(sdm+"/am-data",
-			s.wrapOAuth("nudm-sdm", s.handleAMData))
-		r.Get(sdm+"/sm-data",
-			s.wrapOAuth("nudm-sdm", s.handleSMData))
-		r.Get(sdm+"/smf-select-data",
-			s.wrapOAuth("nudm-sdm", s.handleSMFSelectData))
-		r.Get(sdm+"/nssai",
-			s.wrapOAuth("nudm-sdm", s.handleNSSAI))
-		r.Get(sdm+"/ue-context-in-smf-data",
-			s.wrapOAuth("nudm-sdm", s.handleUEContextInSMFData))
-		r.Post(sdm+"/sdm-subscriptions",
-			s.wrapOAuth("nudm-sdm", s.handleSDMSubscribe))
-		r.Delete(sdm+"/sdm-subscriptions/{subscriptionId}",
-			s.wrapOAuth("nudm-sdm", s.handleSDMUnsubscribe))
+		sbi.MountAPI(r, "/nudm-sdm"+ver, "", all, func(r chi.Router) {
+			const scope = "nudm-sdm"
+			r.Get("/{supi}", s.wrapOAuth(scope, s.handleGetDataSets))
+			r.Get("/{supi}/am-data", s.wrapOAuth(scope, s.handleAMData))
+			r.Get("/{supi}/sm-data", s.wrapOAuth(scope, s.handleSMData))
+			r.Get("/{supi}/smf-select-data", s.wrapOAuth(scope, s.handleSMFSelectData))
+			r.Get("/{supi}/nssai", s.wrapOAuth(scope, s.handleNSSAI))
+			r.Get("/{supi}/ue-context-in-smf-data", s.wrapOAuth(scope, s.handleUEContextInSMFData))
+			r.Post("/{supi}/sdm-subscriptions", s.wrapOAuth(scope, s.handleSDMSubscribe))
+			r.Delete("/{supi}/sdm-subscriptions/{subscriptionId}", s.wrapOAuth(scope, s.handleSDMUnsubscribe))
+		})
+
+		// nudr-dr — UDR Data Management (N36: PCF → UDR, N37: NEF → UDR)
+		sbi.MountAPI(r, "/nudr-dr"+ver, "policy-data/ues/", all, func(r chi.Router) {
+			const scope = "nudr-dr"
+			r.Get("/policy-data/ues/{ueId}/am-data", s.wrapOAuth(scope, s.handleUDRAMPolicyData))
+			r.Get("/policy-data/ues/{ueId}/sm-data", s.wrapOAuth(scope, s.handleUDRSMPolicyData))
+			r.Get("/policy-data/ues/{ueId}/ue-policy-set", s.wrapOAuth(scope, s.handleUDRUEPolicySet))
+			r.Get("/policy-data/sms-management-data/{ueId}", s.wrapOAuth(scope, s.handleUDRSMSManagement))
+		})
 	}
 
 	// nudm-uecm — UE context management (AMF, SMF) — v1 only in Open5GS
-	for _, ver := range []string{"v1"} {
-		uecm := fmt.Sprintf("/nudm-uecm/%s/{supi}/registrations", ver)
-		r.Put(uecm+"/amf-3gpp-access",
-			s.wrapOAuth("nudm-uecm", s.handleAMFRegistrationPut))
-		r.Patch(uecm+"/amf-3gpp-access",
-			s.wrapOAuth("nudm-uecm", s.handleAMFRegistrationPatch))
-		r.Delete(uecm+"/amf-3gpp-access",
-			s.wrapOAuth("nudm-uecm", s.handleAMFRegistrationDelete))
-		r.Get(uecm,
-			s.wrapOAuth("nudm-uecm", s.handleGetRegistrations))
-		r.Put(uecm+"/smf-registrations/{pduSessionId}",
-			s.wrapOAuth("nudm-uecm", s.handleSMFRegistrationPut))
-		r.Delete(uecm+"/smf-registrations/{pduSessionId}",
-			s.wrapOAuth("nudm-uecm", s.handleSMFRegistrationDelete))
-	}
-
-	// nudr-dr — UDR Data Management (N36: PCF → UDR, N37: NEF → UDR)
-	for _, ver := range []string{"v1", "v2"} {
-		pd := fmt.Sprintf("/nudr-dr/%s/policy-data/ues/{ueId}", ver)
-		r.Get(pd+"/am-data",
-			s.wrapOAuth("nudr-dr", s.handleUDRAMPolicyData))
-		r.Get(pd+"/sm-data",
-			s.wrapOAuth("nudr-dr", s.handleUDRSMPolicyData))
-		r.Get(pd+"/ue-policy-set",
-			s.wrapOAuth("nudr-dr", s.handleUDRUEPolicySet))
-		r.Get(fmt.Sprintf("/nudr-dr/%s/policy-data/sms-management-data/{ueId}", ver),
-			s.wrapOAuth("nudr-dr", s.handleUDRSMSManagement))
-	}
+	sbi.MountAPI(r, "/nudm-uecm/v1", "", all, func(r chi.Router) {
+		const scope = "nudm-uecm"
+		const amf = "/{supi}/registrations/amf-3gpp-access"
+		const smf = "/{supi}/registrations/smf-registrations/{pduSessionId}"
+		r.Put(amf, s.wrapOAuth(scope, s.handleAMFRegistrationPut))
+		// DEVIATION(DEV-026): the PATCH may be application/json, as the Open5GS AMF sends it.
+		r.Patch(amf, s.tokens.Require(scope, s.log, sbi.CheckBody(s.handleAMFRegistrationPatch, "application/json")).ServeHTTP)
+		r.Delete(amf, s.wrapOAuth(scope, s.handleAMFRegistrationDelete))
+		r.Get("/{supi}/registrations", s.wrapOAuth(scope, s.handleGetRegistrations))
+		r.Put(smf, s.wrapOAuth(scope, s.handleSMFRegistrationPut))
+		r.Delete(smf, s.wrapOAuth(scope, s.handleSMFRegistrationDelete))
+	})
 
 	// Health check
 	r.Get("/health", func(w http.ResponseWriter, r *http.Request) {
@@ -274,12 +262,13 @@ func (s *Server) mountRoutes(r *chi.Mux) {
 	})
 }
 
-// wrapOAuth wraps a handler with OAuth2 middleware for the given scope.
+// wrapOAuth wraps a handler with OAuth2 middleware for the given scope, and the
+// check of the body format.
 func (s *Server) wrapOAuth(scope string, h http.HandlerFunc) http.HandlerFunc {
 	if scope == "nudr-dr" {
-		return s.udrTokens.Require(scope, s.log, h).ServeHTTP
+		return s.udrTokens.Require(scope, s.log, sbi.CheckBody(h)).ServeHTTP
 	}
-	return s.tokens.Require(scope, s.log, h).ServeHTTP
+	return s.tokens.Require(scope, s.log, sbi.CheckBody(h)).ServeHTTP
 }
 
 // ── JSON helpers ─────────────────────────────────────────────────────────────

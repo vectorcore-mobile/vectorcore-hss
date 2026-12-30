@@ -166,5 +166,5 @@ func (s *Server) mountRoutes(r *chi.Mux) {
 }
 
 func (s *Server) wrapOAuth(scope string, h http.HandlerFunc) http.HandlerFunc {
-	return s.tokens.Require(scope, s.log, h).ServeHTTP
+	return s.tokens.Require(scope, s.log, sbi.CheckBody(h)).ServeHTTP
 }

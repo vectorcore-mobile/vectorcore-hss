@@ -19,6 +19,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"go.uber.org/zap"
+
+	"github.com/svinson1121/vectorcore-hss/internal/sbi"
 )
 
 type amPolicyAssociation struct {
@@ -36,14 +38,13 @@ func newAMPolicyStore() *amPolicyStore {
 }
 
 func (s *Server) registerAMPolicyRoutes(r chi.Router) {
-	r.Post("/npcf-am-policy-control/v1/policies",
-		s.wrapOAuth("npcf-am-policy-control", s.handleAMPolicyCreate))
-	r.Get("/npcf-am-policy-control/v1/policies/{polAssoId}",
-		s.wrapOAuth("npcf-am-policy-control", s.handleAMPolicyGet))
-	r.Post("/npcf-am-policy-control/v1/policies/{polAssoId}/update",
-		s.wrapOAuth("npcf-am-policy-control", s.handleAMPolicyUpdate))
-	r.Delete("/npcf-am-policy-control/v1/policies/{polAssoId}",
-		s.wrapOAuth("npcf-am-policy-control", s.handleAMPolicyDelete))
+	const scope = "npcf-am-policy-control"
+	sbi.MountAPI(r, "/npcf-am-policy-control/v1", "policies/", []string{"GET", "POST", "DELETE"}, func(r chi.Router) {
+		r.Post("/policies", s.wrapOAuth(scope, s.handleAMPolicyCreate))
+		r.Get("/policies/{polAssoId}", s.wrapOAuth(scope, s.handleAMPolicyGet))
+		r.Post("/policies/{polAssoId}/update", s.wrapOAuth(scope, s.handleAMPolicyUpdate))
+		r.Delete("/policies/{polAssoId}", s.wrapOAuth(scope, s.handleAMPolicyDelete))
+	})
 }
 
 func (s *Server) handleAMPolicyCreate(w http.ResponseWriter, r *http.Request) {

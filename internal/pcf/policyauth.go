@@ -24,6 +24,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/svinson1121/vectorcore-hss/internal/policy"
+	"github.com/svinson1121/vectorcore-hss/internal/sbi"
 )
 
 const appSessionsPath = "/npcf-policyauthorization/v1/app-sessions"
@@ -117,10 +118,12 @@ type afTerminationInfo struct {
 
 func (s *Server) registerPolicyAuthRoutes(r chi.Router) {
 	const scope = "npcf-policyauthorization"
-	r.Post(appSessionsPath, s.wrapOAuth(scope, s.handleAppSessionCreate))
-	r.Get(appSessionsPath+"/{appSessionId}", s.wrapOAuth(scope, s.handleAppSessionGet))
-	r.Patch(appSessionsPath+"/{appSessionId}", s.wrapOAuth(scope, s.handleAppSessionPatch))
-	r.Post(appSessionsPath+"/{appSessionId}/delete", s.wrapOAuth(scope, s.handleAppSessionDelete))
+	sbi.MountAPI(r, "/npcf-policyauthorization/v1", "app-sessions/", []string{"GET", "POST", "PUT", "PATCH", "DELETE"}, func(r chi.Router) {
+		r.Post("/app-sessions", s.wrapOAuth(scope, s.handleAppSessionCreate))
+		r.Get("/app-sessions/{appSessionId}", s.wrapOAuth(scope, s.handleAppSessionGet))
+		r.Patch("/app-sessions/{appSessionId}", s.wrapOAuth(scope, s.handleAppSessionPatch))
+		r.Post("/app-sessions/{appSessionId}/delete", s.wrapOAuth(scope, s.handleAppSessionDelete))
+	})
 }
 
 func (s *Server) handleAppSessionCreate(w http.ResponseWriter, r *http.Request) {
