@@ -148,6 +148,9 @@ type SubscriptionID struct {
 // IP-CAN_SESSION_NOT_AVAILABLE, Rx Experimental-Result-Code (TS 29.214 §5.5).
 const DiameterIPCANSessionNotAvailable = uint32(5065)
 
+// FILTER_RESTRICTIONS, Rx Experimental-Result-Code (TS 29.214 §5.5.3).
+const DiameterFilterRestrictions = uint32(5062)
+
 type rxSession struct {
 	imsi        string
 	gxSessionID string // PCRFSessionID from serving_apn → used in Gx RAR

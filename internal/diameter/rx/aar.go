@@ -43,6 +43,18 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	h.log.Debug("rx: AAR", zap.String("session", sessionID), zap.String("subscriber", identity),
 		zap.Int("media_components", len(aar.MediaComponents)))
 
+	// TS 29.214 §5.3.8: "If any of these restrictions is not observed by the
+	// AF, the server shall send an error response to the AF containing the
+	// Experimental-Result-Code AVP with value FILTER_RESTRICTIONS." Nothing
+	// of the AAR is applied.
+	if fd, restriction := restrictedFilter(aar.MediaComponents); restriction != "" {
+		h.log.Warn("rx: AAR refused: Flow-Description restriction", zap.String("session", sessionID),
+			zap.String("flow_description", fd), zap.String("restriction", restriction))
+		ans := buildRxExperimentalAnswer(msg, aar.SessionID, h.originHost, h.originRealm, DiameterFilterRestrictions)
+		addNegotiatedFeatures(ans, offered)
+		return ans, nil
+	}
+
 	// An AAR on an existing Rx session modifies it (TS 29.214 §4.4.2) and
 	// keeps the binding made by the initial AAR. Session binding and its
 	// failure answer apply to the initial AAR (§4.4.1). An Rx session this

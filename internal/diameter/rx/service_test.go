@@ -345,3 +345,53 @@ func TestRTCPRate(t *testing.T) {
 		}
 	}
 }
+
+// TS 29.214 §5.3.8.
+func TestFilterRestriction(t *testing.T) {
+	for _, fd := range []string{
+		"permit out 17 from 192.0.2.10 4000 to 10.46.0.26 5000",
+		"permit in 17 from 10.46.0.26 to 192.0.2.0/24 4000",
+		"permit in 17 from any to 192.0.2.10 4000", "permit out ip from any to any",
+		"permit out 17 from 2001:db8::1 4000 to 2001:db8:1::/64 5000", "",
+	} {
+		if r := filterRestriction(fd); r != "" {
+			t.Errorf("%q refused: %s", fd, r)
+		}
+	}
+	for _, fd := range []string{
+		"deny out 17 from 192.0.2.10 4000 to 10.46.0.26 5000",
+		"permit out 17 from 192.0.2.10 4000 to assigned 5000", "permit in 17 from assigned to any",
+		"permit out 17 from !192.0.2.10 to 10.46.0.26",
+		"permit out 17 from 192.0.2.10 4000-4001 to 10.46.0.26 5000", "permit out 17 from 192.0.2.10 to 10.46.0.26 5000,5001",
+		"permit out 6 from 192.0.2.10 80 to 10.46.0.26 5000 established", "permit out 6 from 192.0.2.10 to 10.46.0.26 frag",
+	} {
+		if filterRestriction(fd) == "" {
+			t.Errorf("%q accepted", fd)
+		}
+	}
+}
+
+func TestAARFilterRestrictions(t *testing.T) {
+	rt := newResTest(t, true, raaWith(diam.Success))
+	bad := component(2, enumAVP(avpMediaType, MediaTypeVideo), flow(1, fdAVP("permit out 17 from any 4000-4002 to any")))
+	refuse := func() {
+		t.Helper()
+		ans, err := rt.h.AAR(nil, buildAAR(t, resSID, audio, bad))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rc, exp := answerCodes(t, ans); rc != 0 || exp != DiameterFilterRestrictions {
+			t.Fatalf("Result-Code %d Experimental-Result-Code %d, want 5062", rc, exp)
+		}
+	}
+	refuse()
+	if len(rt.h.sessions) != 0 || len(rt.pgw.sent) != 0 {
+		t.Fatal("a refused AAR made an Rx session or a Gx RAR")
+	}
+	// A refused modification leaves the session as it is.
+	rt.aar(t, nil, audio)
+	refuse()
+	if s := rt.h.sessions[resSID]; len(s.components) != 1 || len(s.service) != 1 || len(rt.pgw.sent) != 1 {
+		t.Errorf("after the refusal: rules %v, %d Gx RARs", s.components, len(rt.pgw.sent))
+	}
+}
