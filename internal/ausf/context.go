@@ -15,7 +15,7 @@ var errStoreFull = errors.New("ausf: too many authentication contexts")
 // ueKey identifies the one context a UE may have in a serving network.
 type ueKey struct{ supi, snn string }
 
-// authContext is one 5G-AKA authentication, from the challenge until its
+// authContext is one authentication, from the challenge until its
 // result is no longer needed.
 type authContext struct {
 	id  string
@@ -26,6 +26,7 @@ type authContext struct {
 	mu       sync.Mutex
 	xresStar []byte
 	kausf    []byte
+	eap      *eapSession // nil for 5G AKA
 	outcome  outcome
 	udm      string      // API root of the UDM that gave the vector
 	event    storedEvent // the reported result
@@ -36,18 +37,27 @@ type outcome int
 
 const (
 	outcomeNone    outcome = iota // no confirmation yet
-	outcomeFailed                 // wrong or null RES*
-	outcomeMatched                // RES* matched, the UDM does not know it (yet)
-	outcomeSuccess                // RES* matched and reported to the UDM
+	outcomeFailed                 // wrong or no answer of the UE
+	outcomeMatched                // the answer matched, the UDM does not know it (yet)
+	outcomeSuccess                // the answer matched and reported to the UDM
 )
 
+// authType is the method of the authentication.
+func (c *authContext) authType() string {
+	if c.eap != nil {
+		return authTypeEAPAKAPrime
+	}
+	return authType5GAKA
+}
+
 // authRecord is what stays of a successful authentication for the later
-// removal of its result (TS 29.509 §5.2.2.2.5). It has no keys.
+// removal of its result (TS 29.509 §5.2.2.2.5 and §5.2.2.2.6). It has no keys.
 type authRecord struct {
-	id    string
-	key   ueKey
-	event storedEvent
-	when  time.Time
+	id       string
+	key      ueKey
+	authType string
+	event    storedEvent
+	when     time.Time
 }
 
 // contextStore keeps the authentication contexts in memory. An expired
@@ -91,8 +101,8 @@ func (s *contextStore) full() bool {
 
 // add stores a new context and returns it with its random id. TS 29.509
 // §5.2.2.2.2 step 2a: "There shall be only one sub-resource
-// "5g-aka-confirmation" per UE per Serving Network", so it replaces an
-// earlier context or record of the same SUPI and serving network.
+// "5g-aka-confirmation" per UE per Serving Network", §5.2.2.2.3.2 the same for
+// "eap-session", so it replaces an earlier context or record of the same SUPI and serving network.
 func (s *contextStore) add(supi, snn string, xresStar, kausf []byte) (*authContext, error) {
 	id, err := newContextID()
 	if err != nil {
@@ -133,7 +143,7 @@ func (s *contextStore) confirmed(c *authContext) {
 	if _, ok := s.records[c.id]; !ok {
 		s.order = append(s.order, c.id)
 	}
-	s.records[c.id] = &authRecord{id: c.id, key: c.key, event: c.event, when: c.when}
+	s.records[c.id] = &authRecord{id: c.id, key: c.key, authType: c.authType(), event: c.event, when: c.when}
 	for len(s.records) > s.maxRecords {
 		s.removeLocked(s.order[0])
 		s.order = s.order[1:]

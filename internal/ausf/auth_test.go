@@ -23,6 +23,7 @@ import (
 
 type fakeUDM struct {
 	mu        sync.Mutex
+	eap       bool // gives vectors for EAP-AKA'
 	authErr   error
 	reportErr error
 	removeErr error
@@ -31,7 +32,7 @@ type fakeUDM struct {
 	removals  []string
 }
 
-func (f *fakeUDM) generateAuthData(_ context.Context, id string, req authInfoRequest) (*heAV, error) {
+func (f *fakeUDM) generateAuthData(_ context.Context, id string, req authInfoRequest) (*authVector, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.authErr != nil {
@@ -43,7 +44,10 @@ func (f *fakeUDM) generateAuthData(_ context.Context, id string, req authInfoReq
 		supi = testSUPI
 	}
 	h := func(s string) []byte { b, _ := hex.DecodeString(s); return b }
-	return &heAV{supi: supi, rand: h(testRAND), autn: h(testAUTN), xresStar: h(testXRES), kausf: h(testKAUSF)}, nil
+	if f.eap {
+		return &authVector{authType: authTypeEAPAKAPrime, supi: supi, rand: h(testRAND), autn: h(testAUTN), xres: h(testRES), ckPrime: h(testCKPrime), ikPrime: h(testIKPrime)}, nil
+	}
+	return &authVector{authType: authType5GAKA, supi: supi, rand: h(testRAND), autn: h(testAUTN), xresStar: h(testXRES), kausf: h(testKAUSF)}, nil
 }
 
 func (f *fakeUDM) reportResult(_ context.Context, _, _ string, ev authEvent) (storedEvent, error) {
@@ -535,7 +539,7 @@ func TestHTTPErrors(t *testing.T) {
 	for _, m := range []string{"GET", "PATCH", "HEAD", "OPTIONS"} {
 		wantHTTPProblem(t, do(h, m, url, ""), 501, "")
 	}
-	wantHTTPProblem(t, do(h, "POST", url+"/x/eap-session", good), 404, "RESOURCE_URI_STRUCTURE_NOT_FOUND")
+	wantHTTPProblem(t, do(h, "POST", url+"/x/prose-auth", good), 404, "RESOURCE_URI_STRUCTURE_NOT_FOUND")
 	wantHTTPProblem(t, do(h, "DELETE", "/nausf-auth/v1/rg-authentications", ""), 404, "")
 	for path, allow := range map[string]string{url: "POST", url + "/x/5g-aka-confirmation": "PUT DELETE"} {
 		m := "PUT"

@@ -157,7 +157,7 @@ func (l *udmLab) wantLog(what, want string) {
 
 const gen = " POST security-information/generate-auth-data"
 
-func (l *udmLab) vector(c *sbiUDMClient, ue string) *heAV {
+func (l *udmLab) vector(c *sbiUDMClient, ue string) *authVector {
 	l.t.Helper()
 	av, err := c.generateAuthData(context.Background(), ue, authInfoRequest{ServingNetworkName: testSNN})
 	if err != nil {

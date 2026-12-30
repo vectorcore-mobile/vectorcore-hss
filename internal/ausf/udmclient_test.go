@@ -119,7 +119,12 @@ func TestGenerateAuthDataErrors(t *testing.T) {
 		{"no XRES*", testSUPI, 200, strings.Replace(goodVector(testSUPI), "xresStar", "x", 1), 500, "UNSPECIFIED_NF_FAILURE"},
 		{"SUCI without SUPI", testSUCI, 200, goodVector(""), 500, "UNSPECIFIED_NF_FAILURE"},
 		{"another SUPI", testSUPI, 200, goodVector("imsi-001010000000009"), 500, "UNSPECIFIED_NF_FAILURE"},
-		{"EAP-AKA'", testSUPI, 200, `{"authType":"EAP_AKA_PRIME"}`, 403, "AUTHENTICATION_REJECTED"},
+		{"EAP-TLS", testSUPI, 200, `{"authType":"EAP_TLS"}`, 403, "AUTHENTICATION_REJECTED"},
+		{"EAP-AKA' without vector", testSUPI, 200, `{"authType":"EAP_AKA_PRIME"}`, 500, "UNSPECIFIED_NF_FAILURE"},
+		{"EAP-AKA' with a 5G HE AV", testSUPI, 200, strings.Replace(goodVector(testSUPI), `"5G_AKA"`, `"EAP_AKA_PRIME"`, 1), 500, "UNSPECIFIED_NF_FAILURE"},
+		{"short XRES", testSUPI, 200, strings.Replace(goodEAPVector(), testRES, "28d7b0", 1), 500, "UNSPECIFIED_NF_FAILURE"},
+		{"short CK'", testSUPI, 200, strings.Replace(goodEAPVector(), testCKPrime, "0093", 1), 500, "UNSPECIFIED_NF_FAILURE"},
+		{"no IK'", testSUPI, 200, strings.Replace(goodEAPVector(), "ikPrime", "x", 1), 500, "UNSPECIFIED_NF_FAILURE"},
 		{"too large", testSUPI, 200, strings.Repeat(" ", maxUDMBodySize+1), 500, "UNSPECIFIED_NF_FAILURE"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

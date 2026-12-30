@@ -82,6 +82,7 @@ type e2e struct {
 	t          *testing.T
 	ausf       *httptest.Server
 	db         *gorm.DB
+	store      *pgstore.Store
 
 	mu     sync.Mutex
 	events []string // auth-events bodies seen by the UDM
@@ -137,14 +138,14 @@ func newE2EWith(t *testing.T, change func(*config.UDMConfig, *config.AUSFConfig)
 		}
 	}
 
-	e := &e2e{t: t, db: db}
+	e := &e2e{t: t, db: db, store: pgstore.New(db, 2)}
 	cfg := testConfig()
 	udmCfg := config.UDMConfig{SUCIDecryptionKeys: []config.HNetKeyConfig{
 		{KeyID: 27, Scheme: 1, KeyFile: hnetKeyFile(t, ecdh.X25519(), profileAKey)},
 		{KeyID: 28, Scheme: 2, KeyFile: hnetKeyFile(t, ecdh.P256(), profileBKey)},
 	}}
 	change(&udmCfg, &cfg)
-	udmSrv := udm.New(udmCfg, pgstore.New(db, 2), zap.NewNop()).WithGeored(&e.sqns)
+	udmSrv := udm.New(udmCfg, e.store, zap.NewNop()).WithGeored(&e.sqns)
 	ur := chi.NewRouter()
 	ur.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -333,30 +334,36 @@ func TestEndToEndFailure(t *testing.T) {
 	}
 }
 
+// auts is what the USIM answers to a challenge if it is at sqnMS:
+// SQN_MS xor AK* || MAC-S (TS 33.102 §6.3.3).
+func (e *e2e) auts(rand []byte, sqnMS uint64) []byte {
+	e.t.Helper()
+	k, opc := unhex(e.t, e2eK), unhex(e.t, e2eOPc)
+	sqnB := binary.BigEndian.AppendUint64(nil, sqnMS)[2:]
+	akStar, err := milenage.F5Star(k, rand, opc)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	_, macS, err := milenage.F1(k, sqnB, rand, opc, []byte{0, 0})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	auts := make([]byte, 6, 14)
+	for i := range auts {
+		auts[i] = sqnB[i] ^ akStar[i]
+	}
+	return append(auts, macS...)
+}
+
 func TestEndToEndResync(t *testing.T) {
 	e := newE2E(t)
 	c := e.challenge(testSUCI, nil)
 	_, _, before := e.answer(c)
 	e.checkSQNs(1, before)
 
-	// The USIM is far ahead and answers with AUTS = SQN_MS xor AK* || MAC-S.
+	// The USIM is far ahead.
 	sqnMS := before + 1<<20
-	k, opc := unhex(t, e2eK), unhex(t, e2eOPc)
-	sqnB := binary.BigEndian.AppendUint64(nil, sqnMS)[2:]
-	akStar, err := milenage.F5Star(k, c.rand, opc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, macS, err := milenage.F1(k, sqnB, c.rand, opc, []byte{0, 0})
-	if err != nil {
-		t.Fatal(err)
-	}
-	auts := make([]byte, 6, 14)
-	for i := range auts {
-		auts[i] = sqnB[i] ^ akStar[i]
-	}
-	auts = append(auts, macS...)
-	resync := map[string]string{"rand": hex.EncodeToString(c.rand), "auts": hex.EncodeToString(auts)}
+	resync := map[string]string{"rand": hex.EncodeToString(c.rand), "auts": hex.EncodeToString(e.auts(c.rand, sqnMS))}
 
 	again := e.challenge(testSUCI, resync)
 	if bytes.Equal(again.rand, c.rand) || again.href == c.href {

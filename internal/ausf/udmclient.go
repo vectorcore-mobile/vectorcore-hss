@@ -24,15 +24,20 @@ import (
 const (
 	udmTimeout     = 5 * time.Second
 	maxUDMBodySize = 64 << 10
-	authType5GAKA  = "5G_AKA"
 	avType5GHEAKA  = "5G_HE_AKA"
+)
+
+// AuthType of TS 29.509 and TS 29.503.
+const (
+	authType5GAKA       = "5G_AKA"
+	authTypeEAPAKAPrime = "EAP_AKA_PRIME" // also the avType (table 6.3.6.2.4-1)
 )
 
 // udmClient is what the AUSF needs of the UDM. Errors are *problem, ready for
 // the AMF.
 type udmClient interface {
-	// generateAuthData gets a 5G HE AV (TS 29.503 §5.4.2.2.2).
-	generateAuthData(ctx context.Context, supiOrSuci string, req authInfoRequest) (*heAV, error)
+	// generateAuthData gets a vector (TS 29.503 §5.4.2.2.2).
+	generateAuthData(ctx context.Context, supiOrSuci string, req authInfoRequest) (*authVector, error)
 	// reportResult creates an AuthEvent (§5.4.2.3.2), if possible in udm, the
 	// UDM that gave the vector.
 	reportResult(ctx context.Context, supi, udm string, ev authEvent) (storedEvent, error)
@@ -62,7 +67,8 @@ type resyncInfo struct {
 	Auts string `json:"auts"`
 }
 
-// authInfoResult is TS 29.503 tables 6.3.6.2.3-1 and 6.3.6.2.5-1.
+// authInfoResult is TS 29.503 table 6.3.6.2.3-1, with the vectors of tables
+// 6.3.6.2.4-1 and 6.3.6.2.5-1.
 type authInfoResult struct {
 	AuthType             string `json:"authType"`
 	SUPI                 string `json:"supi"`
@@ -72,6 +78,9 @@ type authInfoResult struct {
 		XresStar string `json:"xresStar"`
 		Autn     string `json:"autn"`
 		Kausf    string `json:"kausf"`
+		Xres     string `json:"xres"`
+		CKPrime  string `json:"ckPrime"`
+		IKPrime  string `json:"ikPrime"`
 	} `json:"authenticationVector"`
 }
 
@@ -85,11 +94,15 @@ type authEvent struct {
 	AuthRemovalInd     bool   `json:"authRemovalInd,omitempty"`
 }
 
-// heAV is a checked 5G HE AV with the SUPI it is for.
-type heAV struct {
-	supi                        string
-	udm                         string // API root of the UDM it is from
-	rand, autn, xresStar, kausf []byte
+// authVector is a checked vector with the SUPI it is for.
+type authVector struct {
+	authType        string
+	supi            string
+	udm             string // API root of the UDM it is from
+	rand, autn      []byte
+	xresStar, kausf []byte // of a 5G HE AV
+	// of an AV' for EAP-AKA' (TS 33.501 §6.1.3.1 step 2)
+	xres, ckPrime, ikPrime []byte
 }
 
 type sbiUDMClient struct {
@@ -185,7 +198,7 @@ func badAnswer(detail string) *problem {
 	return newProblem(http.StatusInternalServerError, causeUnspecifiedNFFailure, detail)
 }
 
-func (c *sbiUDMClient) generateAuthData(ctx context.Context, supiOrSuci string, req authInfoRequest) (*heAV, error) {
+func (c *sbiUDMClient) generateAuthData(ctx context.Context, supiOrSuci string, req authInfoRequest) (*authVector, error) {
 	body, _ := json.Marshal(req) // strings only
 	a, err := c.send(ctx, udmRequest{method: http.MethodPost, ueID: supiOrSuci, path: "/security-information/generate-auth-data", body: body})
 	if err != nil {
@@ -204,7 +217,7 @@ func (c *sbiUDMClient) generateAuthData(ctx context.Context, supiOrSuci string, 
 
 func isSUCI(id string) bool { return strings.HasPrefix(id, "suci-") }
 
-func parseAuthInfoResult(raw []byte, supiOrSuci string) (*heAV, error) {
+func parseAuthInfoResult(raw []byte, supiOrSuci string) (*authVector, error) {
 	var res authInfoResult
 	if err := json.Unmarshal(raw, &res); err != nil {
 		return nil, badAnswer("answer of the UDM is not valid JSON")
@@ -212,28 +225,38 @@ func parseAuthInfoResult(raw []byte, supiOrSuci string) (*heAV, error) {
 	if res.AuthType == "" {
 		return nil, badAnswer("answer of the UDM has no authType")
 	}
-	if res.AuthType != authType5GAKA {
+	avType := map[string]string{authType5GAKA: avType5GHEAKA, authTypeEAPAKAPrime: authTypeEAPAKAPrime}[res.AuthType]
+	if avType == "" {
 		// TS 29.509 table 6.1.7.3-1: AUTHENTICATION_REJECTED, "The user cannot
-		// be authenticated with this authentication method". Only 5G AKA is
-		// implemented.
+		// be authenticated with this authentication method". EAP-TLS and
+		// EAP-TTLS are not implemented.
 		return nil, newProblem(http.StatusForbidden, causeAuthenticationRejected, "authentication method of the subscriber is not supported")
 	}
 	av := res.AuthenticationVector
-	if av == nil || av.AVType != avType5GHEAKA {
-		return nil, badAnswer("answer of the UDM has no 5G HE AV")
+	if av == nil || av.AVType != avType {
+		return nil, badAnswer("answer of the UDM has no vector for its authType")
 	}
-	out := &heAV{supi: res.SUPI}
-	for _, f := range []struct {
+	out := &authVector{authType: res.AuthType, supi: res.SUPI}
+	type field struct {
 		dst  *[]byte
 		hex  string
 		size int
 		name string
-	}{
+	}
+	fields := []field{
 		{&out.rand, av.Rand, 16, "rand"},
 		{&out.autn, av.Autn, 16, "autn"},
-		{&out.xresStar, av.XresStar, 16, "xresStar"},
-		{&out.kausf, av.Kausf, 32, "kausf"},
-	} {
+	}
+	if res.AuthType == authType5GAKA {
+		fields = append(fields, field{&out.xresStar, av.XresStar, 16, "xresStar"}, field{&out.kausf, av.Kausf, 32, "kausf"})
+	} else {
+		if !xresPattern.MatchString(av.Xres) {
+			return nil, badAnswer("xres in the answer of the UDM is missing or malformed")
+		}
+		fields = append(fields, field{&out.xres, av.Xres, len(av.Xres) / 2, "xres"},
+			field{&out.ckPrime, av.CKPrime, 16, "ckPrime"}, field{&out.ikPrime, av.IKPrime, 16, "ikPrime"})
+	}
+	for _, f := range fields {
 		b, err := hex.DecodeString(f.hex)
 		if err != nil || len(b) != f.size {
 			return nil, badAnswer(fmt.Sprintf("%s in the answer of the UDM is missing or malformed", f.name))
