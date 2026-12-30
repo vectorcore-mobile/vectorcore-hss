@@ -27,6 +27,7 @@ type Config struct {
 	Timeouts  TimeoutConfig   `yaml:"timeouts"`
 	S6c       S6cConfig       `yaml:"s6c"`
 	Sh        ShConfig        `yaml:"sh"`
+	PCRF      PCRFConfig      `yaml:"pcrf"`
 }
 
 // Sh MSISDN encodings accepted in a UDR User-Identity (ShConfig.MSISDNEncoding).
@@ -58,6 +59,30 @@ type ShConfig struct {
 type S6cConfig struct {
 	AlertRetryInterval    int `yaml:"alert_retry_interval"`
 	AlertRetryMaxInterval int `yaml:"alert_retry_max_interval"`
+}
+
+// PCRFConfig is the operator policy of the PCRF.
+type PCRFConfig struct {
+	// EmergencyAPNs: "The PCRF shall store a configurable list of Emergency
+	// APNs that are valid for the operator to which the PCRF belongs to" (TS
+	// 29.212 §4.5.15.1). Their rules, QoS and ARP are those of the APN record.
+	EmergencyAPNs []string `yaml:"emergency_apns"`
+}
+
+// IsEmergencyAPN reports whether apn is in the list. Only the first label is
+// compared, without case: Gx sessions are stored without the rest.
+func (c PCRFConfig) IsEmergencyAPN(apn string) bool {
+	label := func(s string) string {
+		s, _, _ = strings.Cut(strings.TrimSpace(s), ".")
+		return s
+	}
+	apn = label(apn)
+	for _, e := range c.EmergencyAPNs {
+		if apn != "" && strings.EqualFold(label(e), apn) {
+			return true
+		}
+	}
+	return false
 }
 
 // AdmissionConfig bounds how many Diameter handler executions may run

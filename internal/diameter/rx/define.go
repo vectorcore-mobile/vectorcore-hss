@@ -4,6 +4,8 @@ import (
 	"sort"
 
 	"github.com/fiorix/go-diameter/v4/diam/datatype"
+
+	"github.com/svinson1121/vectorcore-hss/internal/diameter/gx"
 )
 
 const (
@@ -103,6 +105,7 @@ type AAR struct {
 	RxRequestType   datatype.Enumerated       `avp:"Rx-Request-Type"`
 	SpecificActions []datatype.Enumerated     `avp:"Specific-Action"`
 	SIPForking      datatype.Enumerated       `avp:"SIP-Forking-Indication"`
+	ServiceURN      datatype.OctetString      `avp:"Service-URN"`
 }
 
 // STR is the parsed Session-Termination-Request from the P-CSCF.
@@ -175,6 +178,9 @@ type rxSession struct {
 	actions map[uint32]bool
 	afHost      string // AAR Origin-Host: Destination-Host of an ASR
 	afRealm     string // AAR Origin-Realm: Destination-Realm of an ASR
+	// arp is the ARP of all rules of a session on an emergency APN; nil: that
+	// of the media type.
+	arp         *gx.ARP
 	aborted     bool   // the Gx session ended and an ASR was sent (TS 29.214 §4.4.6.1)
 }
 

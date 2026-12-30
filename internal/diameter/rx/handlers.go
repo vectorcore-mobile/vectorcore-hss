@@ -25,6 +25,7 @@ type Handlers struct {
 	originHost  string
 	originRealm string
 	peers       PeerLookup
+	pcrf        config.PCRFConfig
 
 	mu       sync.Mutex
 	sessions map[string]*rxSession // Rx session-id → rxSession
@@ -113,6 +114,7 @@ func NewHandlers(cfg *config.Config, store repository.Repository, log *zap.Logge
 		originHost:  cfg.HSS.OriginHost,
 		originRealm: cfg.HSS.OriginRealm,
 		peers:       peers,
+		pcrf:        cfg.PCRF,
 		sessions:    make(map[string]*rxSession),
 		pending:     make(map[txKey]chan *diam.Message),
 		async:       func(f func()) { go f() },

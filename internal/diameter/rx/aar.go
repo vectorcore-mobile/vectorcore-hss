@@ -72,6 +72,7 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 
 	var gxSessionID, pgwPeer, pgwRealm string
 	var access models.AccessInfo
+	var arp *gx.ARP
 	if modification {
 		gxSessionID, pgwPeer, pgwRealm = prev.gxSessionID, prev.pgwPeer, prev.pgwRealm
 		if rec, err := h.store.GetServingAPNBySession(ctx, gxSessionID); err == nil {
@@ -107,6 +108,22 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		h.log.Debug("rx: AAR bound to Gx session", zap.String("subscriber", identity),
 			zap.String("binding", binding), zap.String("gx_session", gxSessionID),
 			zap.String("apn", gxRec.APNName))
+
+		if h.pcrf.IsEmergencyAPN(gxRec.APNName) {
+			// TS 29.214 §4.4.1: without an emergency service URN, "and the
+			// PCRF binds the IMS service session to an IP-CAN session
+			// established to an Emergency APN, the PCRF shall return an AAA
+			// command with Experimental-Result-Code AVP set to the value
+			// UNAUTHORIZED_NON_EMERGENCY_SESSION".
+			if !emergencyURN(string(aar.ServiceURN)) && !signallingOnly(aar.MediaComponents) {
+				h.log.Warn("rx: AAR refused: no emergency Service-URN on an emergency APN", zap.String("session", sessionID),
+					zap.String("apn", gxRec.APNName), zap.String("service_urn", string(aar.ServiceURN)))
+				ans := buildRxExperimentalAnswer(msg, aar.SessionID, h.originHost, h.originRealm, DiameterUnauthorizedNonEmergencySession)
+				addNegotiatedFeatures(ans, offered)
+				return ans, nil
+			}
+			arp = h.emergencyARP(ctx, gxRec.APNName)
+		}
 	}
 
 	var ruleNames []string
@@ -125,6 +142,7 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		components:  map[string]uint32{},
 		allocated:   map[string]bool{},
 		service:     map[uint32]*serviceComponent{},
+		arp:         arp,
 		actions:     subscribedActions(aar.SpecificActions),
 		afHost:      string(aar.OriginHost),
 		afRealm:     string(aar.OriginRealm),
@@ -135,6 +153,7 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		if cur, ok := h.sessions[sessionID]; ok {
 			sess.actions = cur.actions
 			sess.forked = cur.forked
+			sess.arp = cur.arp
 			sess.chargingIDs = maps.Clone(cur.chargingIDs)
 			sess.chargingIDSent = cur.chargingIDSent
 			for n, mc := range cur.components {
@@ -249,6 +268,7 @@ type bearerRule struct {
 	component  uint32 // Media-Component-Number
 	status     datatype.Enumerated
 	qos        policy.IMSMediaQoS
+	arp        gx.ARP
 	bwDL, bwUL uint32
 	flows      []string // Flow-Descriptions
 }
@@ -309,7 +329,13 @@ func (h *Handlers) updateService(sess *rxSession, sessionID string, components [
 		// All rules of a component have its QCI and ARP, RTCP too (TS 29.213
 		// table 6.3.1 NOTE 1), so they share its bearer.
 		for i, g := range c.groups() {
-			r := bearerRule{name: rxChargingRuleName(sessionID, n), component: n, status: g.status, qos: q}
+			r := bearerRule{name: rxChargingRuleName(sessionID, n), component: n, status: g.status, qos: q,
+				// Voice and video bearers must not pre-empt others and may
+				// be pre-empted.
+				arp: gx.ARP{Priority: q.ARPPriority, Capability: preemptionCapabilityDisabled, Vulnerability: preemptionVulnerabilityEnabled}}
+			if sess.arp != nil {
+				r.arp = *sess.arp
+			}
 			if i > 0 {
 				r.name = fmt.Sprintf("%s-%d", r.name, i+1)
 			}
@@ -344,14 +370,12 @@ func buildRxRuleDefinition(r bearerRule) *diam.AVP {
 	}
 
 	// QoS-Information for this bearer.
-	// ARP Pre-Emption-Capability = DISABLED (1): voice/video bearers must not preempt.
-	// ARP Pre-Emption-Vulnerability = ENABLED (0): these bearers may be preempted.
 	qosAVPs := []*diam.AVP{
 		diam.NewAVP(avpGxQoSClassIdentifier, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Enumerated(r.qos.QCI)),
 		diam.NewAVP(avpGxAllocationRetentionPri, avp.Mbit|avp.Vbit, Vendor3GPP, &diam.GroupedAVP{AVP: []*diam.AVP{
-			diam.NewAVP(avpGxPriorityLevel, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Unsigned32(r.qos.ARPPriority)),
-			diam.NewAVP(avpGxPreemptionCapability, avp.Vbit, Vendor3GPP, datatype.Enumerated(preemptionCapabilityDisabled)),
-			diam.NewAVP(avpGxPreemptionVulnerability, avp.Vbit, Vendor3GPP, datatype.Enumerated(preemptionVulnerabilityEnabled)),
+			diam.NewAVP(avpGxPriorityLevel, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Unsigned32(r.arp.Priority)),
+			diam.NewAVP(avpGxPreemptionCapability, avp.Vbit, Vendor3GPP, datatype.Enumerated(r.arp.Capability)),
+			diam.NewAVP(avpGxPreemptionVulnerability, avp.Vbit, Vendor3GPP, datatype.Enumerated(r.arp.Vulnerability)),
 		}}),
 		diam.NewAVP(avpMaxRequestedBWDL, avp.Vbit, Vendor3GPP, datatype.Unsigned32(r.bwDL)),
 		diam.NewAVP(avpMaxRequestedBWUL, avp.Vbit, Vendor3GPP, datatype.Unsigned32(r.bwUL)),

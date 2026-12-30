@@ -375,6 +375,12 @@ database:
   pool_idle: 10
   pool_recycle: 300
 
+pcrf:
+  # APNs for IMS emergency sessions (TS 29.212 4.5.15). The APN record gives
+  # their charging rules, and the ARP of the default bearer and the calls. An
+  # Rx session on such an APN without an emergency Service-URN is refused (5066).
+  emergency_apns: []        # e.g. ["sos"]
+
 logging:
   # Supported levels: debug, info, warn, error
   level: info

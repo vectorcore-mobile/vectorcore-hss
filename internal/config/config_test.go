@@ -319,3 +319,19 @@ func TestLoadShMSISDNEncodingRejectsUnknown(t *testing.T) {
 		t.Fatal("Load() accepted unknown sh.msisdn_encoding")
 	}
 }
+
+func TestEmergencyAPNs(t *testing.T) {
+	base := "hss:\n  OriginHost: hss01.example.org\n  OriginRealm: example.org\ndatabase:\n  db_type: sqlite\n  database: \":memory:\"\n"
+	cfg, err := Load(writeTestConfig(t, base+"pcrf:\n  emergency_apns: [\"sos\", \"e911.mnc001.mcc001.gprs\"]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for apn, want := range map[string]bool{"sos": true, "SOS": true, "sos.mnc001.mcc001.gprs": true, "e911": true, "ims": false, "so": false, "": false} {
+		if got := cfg.PCRF.IsEmergencyAPN(apn); got != want {
+			t.Errorf("IsEmergencyAPN(%q) = %v", apn, got)
+		}
+	}
+	if cfg, err = Load(writeTestConfig(t, base)); err != nil || cfg.PCRF.IsEmergencyAPN("sos") || cfg.PCRF.IsEmergencyAPN("") {
+		t.Errorf("no list: %v, %v", cfg, err)
+	}
+}

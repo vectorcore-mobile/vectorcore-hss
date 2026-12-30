@@ -961,7 +961,7 @@ Access Point Name configuration. Each APN defines QoS parameters and bearer char
 | `apn_ambr_dl` | int | yes | APN downlink AMBR (bps) |
 | `apn_ambr_ul` | int | yes | APN uplink AMBR (bps) |
 | `qci` | int | no | QoS Class Identifier (default 9) |
-| `arp_priority` | int | no | ARP Priority Level 1-15 (default 4) |
+| `arp_priority` | int | no | ARP Priority Level 1-15 (default 4). On an emergency APN (`pcrf.emergency_apns`) the ARP is used for the calls' media too |
 | `arp_preemption_capability` | bool | no | ARP preemption capability (default false) |
 | `arp_preemption_vulnerability` | bool | no | ARP preemption vulnerability (default false) |
 | `charging_rule_list` | string | no | Comma-separated charging rule names |

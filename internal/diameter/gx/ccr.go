@@ -202,6 +202,17 @@ func (h *Handlers) CCR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		h.log.Error("gx: CCR failed to resolve charging rules", zap.Error(err))
 	}
 
+	// TS 29.212 §4.5.15.2.2.1, a session of an emergency APN: the PCRF "shall
+	// provision PCC Rules restricting the access to Emergency Services ... as
+	// required by local operator policies", here the APN's charging rules.
+	// The default bearer's QoS and ARP are the APN's too, not a subscriber's.
+	if reqType == CCRequestTypeInitial && h.pcrf.IsEmergencyAPN(apnName) {
+		h.log.Info("gx: emergency session", zap.String("session", sessionID), zap.String("apn", apnName))
+		if len(rules) == 0 {
+			h.log.Warn("gx: the emergency APN has no charging rules: access is not restricted to emergency services", zap.String("apn", apnName))
+		}
+	}
+
 	// Supported-Features (TS 29.212 §5.4.1): negotiated on the initial
 	// CCR/CCA only; "Once the PCRF and PCEF have negotiated the set of
 	// supported features during session establishment, the set of common
@@ -341,32 +352,43 @@ func (h *Handlers) resolveChargingRules(ctx context.Context, apnRecord *models.A
 	return h.store.GetChargingRulesByIDs(ctx, ids)
 }
 
-// buildDefaultBearerQoS builds the Default-EPS-Bearer-QoS AVP from APN fields.
-func buildDefaultBearerQoS(a *models.APN) *diam.GroupedAVP {
-	cap_ := uint32(1) // PRE-EMPTION_CAPABILITY_DISABLED
-	vuln := uint32(0) // PRE-EMPTION_VULNERABILITY_ENABLED
+// ARP holds the values of an Allocation-Retention-Priority AVP (TS 29.212
+// §5.3.32).
+type ARP struct {
+	Priority      uint32
+	Capability    uint32 // Pre-emption-Capability: 0 enabled, 1 disabled
+	Vulnerability uint32 // Pre-emption-Vulnerability: 0 enabled, 1 disabled
+}
+
+// APNARP returns the ARP of an APN record.
+func APNARP(a *models.APN) ARP {
+	arp := ARP{Priority: 4, Capability: 1, Vulnerability: 0}
+	if a.ARPPriority != 0 {
+		arp.Priority = uint32(a.ARPPriority)
+	}
 	if a.ARPPreemptionCapability != nil && *a.ARPPreemptionCapability {
-		cap_ = 0
+		arp.Capability = 0
 	}
 	if a.ARPPreemptionVulnerability != nil && !*a.ARPPreemptionVulnerability {
-		vuln = 1
+		arp.Vulnerability = 1
 	}
+	return arp
+}
 
+// buildDefaultBearerQoS builds the Default-EPS-Bearer-QoS AVP from APN fields.
+func buildDefaultBearerQoS(a *models.APN) *diam.GroupedAVP {
+	arp := APNARP(a)
 	qci := uint32(9)
 	if a.QCI != 0 {
 		qci = uint32(a.QCI)
-	}
-	prio := uint32(4)
-	if a.ARPPriority != 0 {
-		prio = uint32(a.ARPPriority)
 	}
 
 	return &diam.GroupedAVP{AVP: []*diam.AVP{
 		diam.NewAVP(avpQoSClassIdentifier, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Enumerated(qci)),
 		diam.NewAVP(avpAllocationRetentionPri, avp.Vbit, Vendor3GPP, &diam.GroupedAVP{AVP: []*diam.AVP{
-			diam.NewAVP(avpPriorityLevel, avp.Vbit, Vendor3GPP, datatype.Unsigned32(prio)),
-			diam.NewAVP(avpPreemptionCapability, avp.Vbit, Vendor3GPP, datatype.Enumerated(cap_)),
-			diam.NewAVP(avpPreemptionVulnerability, avp.Vbit, Vendor3GPP, datatype.Enumerated(vuln)),
+			diam.NewAVP(avpPriorityLevel, avp.Vbit, Vendor3GPP, datatype.Unsigned32(arp.Priority)),
+			diam.NewAVP(avpPreemptionCapability, avp.Vbit, Vendor3GPP, datatype.Enumerated(arp.Capability)),
+			diam.NewAVP(avpPreemptionVulnerability, avp.Vbit, Vendor3GPP, datatype.Enumerated(arp.Vulnerability)),
 		}}),
 	}}
 }

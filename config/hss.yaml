@@ -73,6 +73,19 @@ s6c:
   alert_retry_interval: 300
   alert_retry_max_interval: 3600
 
+# PCRF (Gx, Rx).
+# emergency_apns: the APNs for IMS emergency sessions (TS 29.212 4.5.15). Give
+# each an APN record. Its charging rules must limit the access to emergency
+# services (P-CSCF, DNS, ...), and its ARP is used for the default bearer and
+# for the media of the calls. An Rx session on such an APN without an emergency
+# Service-URN ("sos") is refused with UNAUTHORIZED_NON_EMERGENCY_SESSION
+# (5066, TS 29.214 4.4.1): the P-CSCF must send the Service-URN. Kamailio
+# 6.1.1 (ims_qos) does not.
+# Empty: no APN is an emergency APN.
+pcrf:
+  emergency_apns: []
+  # emergency_apns: ["sos"]
+
 # Sh UDR User-Identity MSISDN encoding.
 #   tbcd            - TS 29.329 bare TBCD digits (default)
 #   legacy_prefixed - also accept length | NOA | TBCD, as sent by
