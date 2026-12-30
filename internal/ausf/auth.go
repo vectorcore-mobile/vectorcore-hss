@@ -263,19 +263,20 @@ func (s *Server) handleConfirm(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if c.outcome == outcomeMatched {
-		// TS 33.501 §6.1.3.2.0: step 11, the AUSF informs the UDM, comes before
-		// step 12, the answer to the SEAF. No clause says what to answer when
-		// that fails: an error and no KSEAF (operator decision 7, 2026-12-29).
-		// The AMF can repeat the PUT.
+		// TS 33.501 §6.1.3.2.0 step 11: "If the RES* and XRES* are equal, the
+		// AUSF shall consider the authentication as successful", and it "shall
+		// inform UDM". Step 12: "If the authentication was successful, the
+		// K_SEAF shall be sent", with no condition on the report. So a report
+		// that fails is logged, and tried again if the AMF repeats the PUT.
 		id, err := s.udm.reportResult(detached(r), c.key.supi, s.event(c.key.snn, true, c.when))
 		if err != nil {
-			s.fail(w, r, "successful authentication not reported to the UDM, no key given", err, supi, snn)
-			return
+			s.log.Warn("ausf: successful authentication not reported to the UDM", supi, snn, zap.Error(err))
+		} else {
+			if id == "" {
+				s.log.Warn("ausf: the UDM gave no authEventId, the result cannot be removed later", supi, snn)
+			}
+			c.outcome, c.eventID = outcomeSuccess, id
 		}
-		if id == "" {
-			s.log.Warn("ausf: the UDM gave no authEventId, the result cannot be removed later", supi, snn)
-		}
-		c.outcome, c.eventID = outcomeSuccess, id
 		s.store.confirmed(c)
 		s.log.Info("ausf: authentication successful", supi, snn)
 	}

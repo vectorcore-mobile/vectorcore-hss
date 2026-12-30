@@ -37,7 +37,7 @@ type outcome int
 const (
 	outcomeNone    outcome = iota // no confirmation yet
 	outcomeFailed                 // wrong or null RES*
-	outcomeMatched                // RES* matched, not yet reported to the UDM
+	outcomeMatched                // RES* matched, the UDM does not know it (yet)
 	outcomeSuccess                // RES* matched and reported to the UDM
 )
 

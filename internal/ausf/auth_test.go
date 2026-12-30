@@ -283,19 +283,38 @@ func TestConfirmBadRequests(t *testing.T) {
 	}
 }
 
-// Operator decision 7: no key while the result cannot be reported.
+// TS 33.501 §6.1.3.2.0 steps 11 and 12: the RES* alone decides, and a success
+// has the key, also when the result cannot be reported to the UDM.
 func TestConfirmReportFails(t *testing.T) {
-	_, f, h, _ := newTestServer(t, testConfig())
+	_, f, h, logs := newTestServer(t, testConfig())
 	path := start(t, h, testSUCI)
 	f.reportErr = noAnswer()
-	rec := do(h, "PUT", path, `{"resStar":"`+testXRES+`"}`)
-	wantHTTPProblem(t, rec, 504, "UPSTREAM_SERVER_ERROR")
-	if strings.Contains(rec.Body.String(), testKSEAF) || strings.Contains(rec.Body.String(), testSUPI) {
-		t.Error("SUPI or KSEAF in the error")
+	if code, body := confirm(h, path, testXRES); code != 200 || body != success {
+		t.Fatalf("%d %s", code, body)
 	}
+	if n := logs.FilterMessage("ausf: successful authentication not reported to the UDM").Len(); n != 1 {
+		t.Errorf("%d log lines about the report", n)
+	}
+	if _, body := confirm(h, path, wrong); body != failure {
+		t.Errorf("another RES*: %s", body)
+	}
+	// A repeated PUT gets the same answer and tries the report again, once.
 	f.reportErr = nil
-	if _, body := confirm(h, path, testXRES); body != success || len(f.reports) != 1 {
-		t.Errorf("repeated PUT: %s, %d reports", body, len(f.reports))
+	for i := 0; i < 2; i++ {
+		if _, body := confirm(h, path, testXRES); body != success || len(f.reports) != 1 {
+			t.Errorf("repeated PUT: %s, %d reports", body, len(f.reports))
+		}
+	}
+	if rec := do(h, "DELETE", path, ""); rec.Code != 204 || len(f.removals) != 1 {
+		t.Errorf("DELETE after a late report: %d, removals %q", rec.Code, f.removals)
+	}
+
+	// Never reported: nothing to remove in the UDM.
+	path = start(t, h, testSUCI)
+	f.reportErr = noAnswer()
+	confirm(h, path, testXRES)
+	if rec := do(h, "DELETE", path, ""); rec.Code != 204 || len(f.removals) != 1 {
+		t.Errorf("DELETE without a report: %d, removals %q", rec.Code, f.removals)
 	}
 }
 
