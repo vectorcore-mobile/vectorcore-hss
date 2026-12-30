@@ -1904,7 +1904,7 @@ Returns an array of peer status objects. Returns `503` if GeoRed is not enabled.
 [
   {
     "node_id": "node-b",
-    "address": "192.168.1.2:9869",
+    "address": "http://192.168.1.2:9869",
     "connected": true,
     "queue_depth": 0,
     "last_event_sent": "2026-03-18T12:00:00Z",
