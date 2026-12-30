@@ -402,6 +402,13 @@ func (s *Server) handlePUR(p *peer, msg *Msg) {
 	}
 
 	resp := NewMsg(MsgPurgeMSRes).Add(IEIMSITag, encodeIMSI(imsi))
+	if purged {
+		// TS 29.002 §8.1.6.3, Freeze TMSI: "shall be present if the received
+		// VLR number matches the stored VLR number". GSUP has one element for
+		// the TMSI and the P-TMSI, Freeze P-TMSI, an empty field: "if and only
+		// if this IE is present, the flag is set".
+		resp.Add(IEFreezePTMSI, nil)
+	}
 	if err := p.writeGSUP(resp.Bytes()); err != nil {
 		s.log.Error("gsup: PUR write failed", zap.String("imsi", imsi), zap.Error(err))
 		return

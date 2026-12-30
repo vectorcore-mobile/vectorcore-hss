@@ -740,6 +740,12 @@ func TestGSUP_PurgeMS(t *testing.T) {
 				}
 			}
 
+			// Freeze P-TMSI, an empty field (07 00), only when purged.
+			fz := resp.Get(IEFreezePTMSI)
+			if (fz != nil) != tc.purged || (fz != nil && len(fz.Data) != 0) {
+				t.Fatalf("Freeze P-TMSI = %+v, purged %v", fz, tc.purged)
+			}
+
 			// Published before the answer.
 			want := 0
 			if tc.purged {
