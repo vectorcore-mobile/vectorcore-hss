@@ -1501,6 +1501,11 @@ removal Sh-Notif (RepositoryData without ServiceData) for each Service-Indicatio
 to the subscribed Application Servers. A restore does the same for repository
 data it removes.
 
+An update of the IMS subscriber (MSISDN, IMSI, iFC profile) or of its iFC profile
+that removes a Public Identity sends an Sh-Notif with DeletedIdentities to each
+Application Server subscribed with that identity, and deletes those subscriptions
+(TS 29.328 §6.1.4.1). The repository data stays.
+
 ```bash
 curl -X PUT http://localhost:8080/api/v1/ims_subscriber/1/repository_data \
   -H "Content-Type: application/json" \

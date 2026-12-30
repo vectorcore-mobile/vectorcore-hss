@@ -192,6 +192,7 @@ func (s *Server) updateIMSSubscriber(ctx context.Context, input *IMSSubscriberUp
 		s.geored.PublishOAMPut(geored.EventIMSSubPut, input.Body)
 	}
 	s.pushIMSProfileIfChanged(&existing, input.Body)
+	s.notifyIMSSubscriberIdentities(ctx, &existing, input.Body)
 	return s.getIMSSubscriber(ctx, &IMSSubscriberIDInput{ID: input.ID})
 }
 

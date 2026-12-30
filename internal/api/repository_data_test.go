@@ -32,6 +32,9 @@ type fakeShRepo struct {
 	removed  []string // "id/si/seq", in call order
 	restored []string // "id/si/seq/data", in call order
 	deleted  []bool   // identitiesDeleted of each removal, in call order
+	// identities: "msisdn ifc -> msisdn ifc replicate" of each
+	// NotifyPublicIdentitiesRemoved.
+	identities []string
 	// onRemoved, when set, runs at each removal Sh-Notif.
 	onRemoved func(id int, si string)
 }
@@ -46,6 +49,16 @@ func (f *fakeShRepo) NotifyRepositoryDataRemoved(_ context.Context, id int, si s
 	if f.onRemoved != nil {
 		f.onRemoved(id, si)
 	}
+}
+
+func (f *fakeShRepo) NotifyPublicIdentitiesRemoved(_ context.Context, before, after *models.IMSSubscriber, beforeIFC, afterIFC *models.IFCProfile, replicate bool) {
+	xml := func(p *models.IFCProfile) string {
+		if p == nil {
+			return "none"
+		}
+		return p.XMLData
+	}
+	f.identities = append(f.identities, fmt.Sprintf("%s %s -> %s %s %t", before.MSISDN, xml(beforeIFC), after.MSISDN, xml(afterIFC), replicate))
 }
 
 func (f *fakeShRepo) ChangeRepositoryData(_ context.Context, id int, _ string, si string, expected int, data *string) (*models.ShRepositoryData, error) {

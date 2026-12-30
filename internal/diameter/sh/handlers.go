@@ -73,6 +73,9 @@ type RepositoryDataStore interface {
 	UpsertShSubscriptions(ctx context.Context, subs []*models.ShSubscription) error
 	DeleteShSubscriptions(ctx context.Context, imsSubscriberID, dataReference int, serviceIndications []string, originHost, userIdentity string) error
 	ListShSubscriptions(ctx context.Context, imsSubscriberID, dataReference int, serviceIndication string) ([]models.ShSubscription, error)
+	// ListShSubscriptionsOfSubscriber returns every subscription to one
+	// subscriber's data.
+	ListShSubscriptionsOfSubscriber(ctx context.Context, imsSubscriberID int) ([]models.ShSubscription, error)
 	DeleteShSubscriptionsForData(ctx context.Context, imsSubscriberID, dataReference int, serviceIndication string) error
 	DeleteShSubscriptionsOfAS(ctx context.Context, originHost, userIdentity string) (int64, error)
 	DeleteShSubscriptionsByID(ctx context.Context, ids []int) error

@@ -130,12 +130,16 @@ an Sh-Notif to the subscribed Application Servers. Deleting an IMS subscriber
 first sends the subscribed Application Servers a removal Sh-Notif for each
 Service-Indication (RepositoryData without ServiceData), which also names the
 identity the AS subscribed with in `Extension/Extension/DeletedIdentities`
-(TS 29.328 §6.1.4.1). The OAM backup includes
+(TS 29.328 §6.1.4.1). A change of an IMS subscriber (MSISDN, IMSI, iFC profile)
+or of an iFC profile that removes a Public Identity sends each Application Server
+subscribed with that identity an Sh-Notif with only DeletedIdentities, then
+deletes those subscriptions; the repository data stays. The OAM backup includes
 repository data; subscriptions are not backed up. Data a restore removes gets
 the same removal Sh-Notif before the subscriptions to it are deleted (with
 DeletedIdentities when the restore drops the subscriber's MSISDN); data a
 restore keeps but changes gets an Sh-Notif with the restored content and
-sequence number.
+sequence number; an identity it removes from a subscriber it keeps gets the one
+with DeletedIdentities.
 
 Sh features (TS 29.329 table 7.1.1): Notif-Eff (bit 0) is supported, so every
 UDA, PUA and SNA carries Supported-Features Feature-List-ID 1, Feature-List 1.

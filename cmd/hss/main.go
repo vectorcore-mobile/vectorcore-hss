@@ -95,6 +95,10 @@ func (a shRepositoryAdapter) NotifyRepositoryDataRestored(ctx context.Context, i
 	a.h.NotifyRepositoryDataRestored(ctx, id, si, seq, data)
 }
 
+func (a shRepositoryAdapter) NotifyPublicIdentitiesRemoved(ctx context.Context, before, after *models.IMSSubscriber, beforeIFC, afterIFC *models.IFCProfile, replicate bool) {
+	a.h.NotifyPublicIdentitiesRemoved(ctx, before, after, beforeIFC, afterIFC, replicate)
+}
+
 type cxNotifierAdapter struct{ h *cx.Handlers }
 
 func (a cxNotifierAdapter) IMSSubscriberDeleted(sub models.IMSSubscriber) { a.h.SubscriberDeleted(sub) }
