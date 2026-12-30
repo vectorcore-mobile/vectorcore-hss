@@ -57,6 +57,7 @@ type Discovery struct {
 	mu      sync.Mutex
 	targets []Target
 	expires time.Time
+	recheck bool                 // an instance failed: ask the NRF before expires
 	failed  map[string]time.Time // API root: tried last until then
 }
 
@@ -83,13 +84,26 @@ func (d *Discovery) All(ctx context.Context) ([]Target, error) {
 	}
 	defer d.turn.unlock()
 	d.mu.Lock()
-	targets, valid := d.targets, d.now().Before(d.expires)
+	old, valid, recheck := d.targets, d.now().Before(d.expires), d.recheck
 	d.mu.Unlock()
-	if valid {
-		return targets, nil
+	if valid && !recheck {
+		return old, nil
 	}
-	asked := d.now()
-	targets, validity, err := d.request(ctx, nil)
+	asked, reqCtx := d.now(), ctx
+	if deadline, ok := ctx.Deadline(); ok && valid {
+		// Leave time to use the old result.
+		var cancel context.CancelFunc
+		reqCtx, cancel = context.WithTimeout(ctx, time.Until(deadline)/2)
+		defer cancel()
+	}
+	targets, validity, err := d.request(reqCtx, nil)
+	if err != nil && valid && ctx.Err() == nil {
+		// The old result is still valid, and not asked for again.
+		d.mu.Lock()
+		d.recheck = false
+		d.mu.Unlock()
+		return old, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +111,7 @@ func (d *Discovery) All(ctx context.Context) ([]Target, error) {
 		validity = 0 // do not wait for it when the first one comes
 	}
 	d.mu.Lock()
-	d.targets, d.expires = targets, asked.Add(validity)
+	d.targets, d.expires, d.recheck = targets, asked.Add(validity), false
 	d.mu.Unlock()
 	return targets, nil
 }
@@ -110,14 +124,15 @@ func (d *Discovery) ForSUPI(ctx context.Context, supi string) ([]Target, error) 
 }
 
 // Failed is called for an instance that does not answer. The NRF is asked
-// again the next time, and until it knows, the instance is tried last.
+// again the next time, and until it knows, the instance is tried last. If the
+// NRF does not answer, the result is used until it expires.
 func (d *Discovery) Failed(apiRoot string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	now := d.now()
 	maps.DeleteFunc(d.failed, func(_ string, until time.Time) bool { return !now.Before(until) })
 	d.failed[apiRoot] = now.Add(failedFor)
-	d.expires = time.Time{}
+	d.recheck = true
 }
 
 // Order returns the API roots in the order to try them in. TS 29.510 table

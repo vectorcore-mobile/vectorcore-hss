@@ -32,6 +32,8 @@ type udmLab struct {
 	log      []string          // requests
 	status   map[string]int    // answers other than normal ones
 	hang     map[string]bool
+	nrfDown  bool
+	nrfHangs bool
 	roots    map[string]string
 }
 
@@ -39,7 +41,18 @@ func newUDMLab(t *testing.T) *udmLab {
 	l := &udmLab{t: t, profiles: map[string]string{}, status: map[string]int{}, hang: map[string]bool{}, roots: map[string]string{}}
 	l.nrf = newH2CServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		l.mu.Lock()
+		hangs := l.nrfHangs
+		l.mu.Unlock()
+		if hangs {
+			<-r.Context().Done()
+			return
+		}
+		l.mu.Lock()
 		defer l.mu.Unlock()
+		if l.nrfDown {
+			w.WriteHeader(504)
+			return
+		}
 		supi := r.URL.Query().Get("supi")
 		l.log = append(l.log, strings.TrimSpace("nrf "+supi))
 		var list []string

@@ -257,3 +257,32 @@ func TestSCPRequestWithPrefix(t *testing.T) {
 		t.Error("another host than the API root")
 	}
 }
+
+// After a failed instance the result is used without the NRF until it expires,
+// and no longer.
+func TestDiscoveryWithoutNRFUntilItExpires(t *testing.T) {
+	down := false
+	srv := h2cServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		if down {
+			w.WriteHeader(http.StatusGatewayTimeout)
+			return
+		}
+		io.WriteString(w, `{"validityPeriod":60,"nfInstances":[`+udmProfile("u", "", `,"ipEndPoints":[{"ipv4Address":"192.0.2.1"}]`)+`]}`)
+	})
+	d := newTestDiscovery(srv.URL, config.SBIClientConfig{})
+	now := time.Now()
+	d.now = func() time.Time { return now }
+	if ts, err := d.All(context.Background()); err != nil || len(ts) != 1 {
+		t.Fatalf("%v %v", ts, err)
+	}
+	down = true
+	d.Failed("http://192.0.2.1")
+	now = now.Add(59 * time.Second)
+	if ts, err := d.All(context.Background()); err != nil || len(ts) != 1 {
+		t.Errorf("still valid: %v %v", ts, err)
+	}
+	now = now.Add(2 * time.Second)
+	if _, err := d.All(context.Background()); !errors.Is(err, ErrNoAnswer) {
+		t.Errorf("expired: %v", err)
+	}
+}
