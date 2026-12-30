@@ -180,7 +180,7 @@ func TestReportAndRemoveResult(t *testing.T) {
 	}
 
 	ev.Success, ev.AuthRemovalInd = false, true
-	for _, st := range []int{204, 404, 405} {
+	for _, st := range []int{204, 404} {
 		status = st
 		if err := c.removeResult(context.Background(), testSUPI, id, ev); err != nil {
 			t.Errorf("removal answered %d: %v", st, err)
@@ -189,6 +189,8 @@ func TestReportAndRemoveResult(t *testing.T) {
 	if last["authRemovalInd"] != true || last["success"] != false {
 		t.Errorf("removal body %v", last)
 	}
+	status = 405
+	wantProblem(t, c.removeResult(context.Background(), testSUPI, id, ev), 500, "UNSPECIFIED_NF_FAILURE")
 	status = 503
 	wantProblem(t, c.removeResult(context.Background(), testSUPI, id, ev), 504, "UPSTREAM_SERVER_ERROR")
 	if got[0] != "POST /nudm-ueau/v1/"+testSUPI+"/auth-events" || got[1] != "PUT /nudm-ueau/v1/"+testSUPI+"/auth-events/42" {

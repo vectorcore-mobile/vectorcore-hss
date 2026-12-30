@@ -201,6 +201,8 @@ func (s *Server) mountRoutes(r *chi.Mux) {
 			s.wrapOAuth("nudm-ueau", s.handleGenerateAuthData))
 		r.Post(ueau+"/auth-events",
 			s.wrapOAuth("nudm-ueau", s.handleAuthEvent))
+		r.Put(ueau+"/auth-events/{authEventId}",
+			s.wrapOAuth("nudm-ueau", s.handleAuthEventRemoval))
 
 		// nudm-sdm — Subscription data management (AMF, SMF)
 		sdm := fmt.Sprintf("/nudm-sdm/%s/{supi}", ver)

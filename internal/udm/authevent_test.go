@@ -108,3 +108,37 @@ func TestAuthEventRefused(t *testing.T) {
 		t.Errorf("%d results stored", n)
 	}
 }
+
+// TS 29.503 §5.4.2.3.3.
+func TestAuthEventRemoval(t *testing.T) {
+	h, db := newAuthTest(t)
+	const removal = `{"authRemovalInd":true,` // before the members of an AuthEvent
+	path := func() string {
+		rec := call(h, "POST", authEvURL, authEvOK)
+		return strings.TrimPrefix(rec.Header().Get("Location"), "http://udm.example.org")
+	}
+	success := func() bool {
+		var row models.AuthEvent
+		db.Take(&row)
+		return row.Success
+	}
+	body := strings.Replace(authEvOK, "{", removal, 1)
+	old := path()
+	current := path()
+
+	wantCause(t, "older result", call(h, "PUT", old, body), 404, "DATA_NOT_FOUND", "")
+	wantCause(t, "other network", call(h, "PUT", current, strings.Replace(body, "mnc001", "mnc002", 1)), 404, "DATA_NOT_FOUND", "")
+	wantCause(t, "other user", call(h, "PUT", strings.Replace(current, "0001/", "0002/", 1), body), 404, "DATA_NOT_FOUND", "")
+	wantCause(t, "no indication", call(h, "PUT", current, authEvOK), 400, "MANDATORY_IE_MISSING", "/authRemovalInd")
+	wantCause(t, "false", call(h, "PUT", current, strings.Replace(body, "true", "false", 1)), 400, "MANDATORY_IE_INCORRECT", "/authRemovalInd")
+	wantCause(t, "no event", call(h, "PUT", current, `{"authRemovalInd":true}`), 400, "MANDATORY_IE_MISSING", "/nfInstanceId")
+	if !success() {
+		t.Fatal("removed by a refused request")
+	}
+	if rec := call(h, "PUT", current, body); rec.Code != 204 || rec.Body.Len() != 0 {
+		t.Errorf("removal: %d %s", rec.Code, rec.Body)
+	}
+	if success() {
+		t.Error("the result is still there")
+	}
+}

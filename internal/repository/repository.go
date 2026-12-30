@@ -57,6 +57,10 @@ type Repository interface {
 	// PutAuthEvent stores the authentication status of a UE in a serving
 	// network, and replaces the one before it (Nudm_UEAuthentication).
 	PutAuthEvent(ctx context.Context, rec *models.AuthEvent) error
+	// RemoveAuthEvent replaces the stored status with one that is not a
+	// success. rec names it by IMSI, serving network and AuthEventID;
+	// ErrNotFound if there is none.
+	RemoveAuthEvent(ctx context.Context, rec *models.AuthEvent) error
 
 	// 5G PDU session tracking (Nudm_UECM SMF registrations)
 	UpsertServingPDUSession(ctx context.Context, rec *models.ServingPDUSession) error

@@ -157,6 +157,7 @@ type authEvent struct {
 	TimeStamp          string `json:"timeStamp"`
 	AuthType           string `json:"authType"`
 	ServingNetworkName string `json:"servingNetworkName"`
+	AuthRemovalInd     *bool  `json:"authRemovalInd,omitempty"`
 }
 
 // snnPattern is ServingNetworkName of TS 29.503 Nudm_UEAU.
@@ -264,4 +265,55 @@ func (s *Server) handleAuthEvent(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	json.NewEncoder(w).Encode(ev)
+}
+
+// handleAuthEventRemoval removes the result of an authentication.
+// PUT /nudm-ueau/v{1,2}/{supi}/auth-events/{authEventId}
+//
+// TS 29.503 §5.4.2.3.3: "The payload of the body shall contain the indication
+// to remove authentication result", and the UDM "shall remove the
+// Authentication result of the UE by completely replacing the individual
+// AuthEvent resource". What is left says that there is no success.
+func (s *Server) handleAuthEventRemoval(w http.ResponseWriter, r *http.Request) {
+	metaFields := sbi.RequestMetaFromContext(r.Context()).LogFields()
+	imsi, err := resolveIMSI(r)
+	if err != nil {
+		identityError(w, "{supi}", err)
+		return
+	}
+	ev, when, ok := readAuthEvent(w, r)
+	if !ok {
+		return
+	}
+	if ev.AuthRemovalInd == nil {
+		badParam(w, causeMandatoryIEMissing, "/authRemovalInd", "missing")
+		return
+	}
+	if !*ev.AuthRemovalInd {
+		badParam(w, causeMandatoryIEIncorrect, "/authRemovalInd", "only a removal is possible")
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	err = s.store.RemoveAuthEvent(ctx, &models.AuthEvent{
+		IMSI:               imsi,
+		ServingNetworkName: ev.ServingNetworkName,
+		AuthEventID:        chi.URLParam(r, "authEventId"),
+		NFInstanceID:       ev.NFInstanceID,
+		AuthType:           ev.AuthType,
+		Timestamp:          when.UTC(),
+	})
+	if err == repository.ErrNotFound {
+		// Table 6.3.7.3-1: "Resource corresponding to the authEventId does not exist".
+		problemJSON(w, http.StatusNotFound, "DATA_NOT_FOUND", "")
+		return
+	}
+	if err != nil {
+		s.log.Error("udm: auth event db error", append(metaFields, zap.String("imsi", imsi), zap.Error(err))...)
+		systemFailure(w)
+		return
+	}
+	s.log.Info("udm: authentication result removed", append(metaFields, zap.String("imsi", imsi), zap.String("snn", ev.ServingNetworkName))...)
+	w.WriteHeader(http.StatusNoContent)
 }

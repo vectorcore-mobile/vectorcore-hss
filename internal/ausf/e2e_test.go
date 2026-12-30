@@ -285,12 +285,14 @@ func TestEndToEndSuccess(t *testing.T) {
 			if !stored.Success || stored.ServingNetworkName != testSNN || stored.AuthType != "5G_AKA" || time.Since(stored.Timestamp).Abs() > time.Minute {
 				t.Errorf("stored %+v", stored)
 			}
-			// Our UDM has no route for the removal (DEV-004); the AMF gets a 204.
 			if code, _, _ := e.call("DELETE", ch.href, nil); code != http.StatusNoContent {
 				t.Errorf("DELETE: %d", code)
 			}
 			if len(e.events) != 2 || !strings.HasPrefix(e.events[1], "PUT /nudm-ueau/v1/"+c.supi+"/auth-events/"+stored.AuthEventID+" {") || !strings.Contains(e.events[1], `"authRemovalInd":true`) {
 				t.Errorf("events at the UDM: %q", e.events)
+			}
+			if e.db.Where("imsi = ?", stored.IMSI).Take(&stored); stored.Success {
+				t.Error("the UDM still has the successful result")
 			}
 		})
 	}

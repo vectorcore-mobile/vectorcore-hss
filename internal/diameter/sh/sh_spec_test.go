@@ -336,7 +336,8 @@ func (s *shStore) UpdateServingMSC(_ context.Context, _ string, _ *repository.Se
 func (s *shStore) UpdateServingAMF(_ context.Context, _ string, _ *repository.ServingAMFUpdate) error {
 	return nil
 }
-func (s *shStore) PutAuthEvent(context.Context, *models.AuthEvent) error { return nil }
+func (s *shStore) PutAuthEvent(context.Context, *models.AuthEvent) error    { return nil }
+func (s *shStore) RemoveAuthEvent(context.Context, *models.AuthEvent) error { return nil }
 func (s *shStore) UpsertServingPDUSession(_ context.Context, _ *models.ServingPDUSession) error {
 	return nil
 }

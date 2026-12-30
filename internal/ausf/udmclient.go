@@ -292,11 +292,10 @@ func (c *sbiUDMClient) removeResult(ctx context.Context, supi, eventID string, e
 		return err
 	}
 	switch status {
-	case http.StatusNoContent, http.StatusOK:
+	case http.StatusNoContent:
 		return nil
-	case http.StatusNotFound, http.StatusMethodNotAllowed:
+	case http.StatusNotFound:
 		// 404 DATA_NOT_FOUND: there is nothing left to remove.
-		// DEVIATION(DEV-004): our UDM does not have this route at all.
 		return nil
 	}
 	return translateEventError(status)

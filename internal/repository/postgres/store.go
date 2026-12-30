@@ -364,6 +364,16 @@ func (s *Store) PutAuthEvent(ctx context.Context, rec *models.AuthEvent) error {
 	}).Create(rec).Error
 }
 
+func (s *Store) RemoveAuthEvent(ctx context.Context, rec *models.AuthEvent) error {
+	res := s.db.WithContext(ctx).Model(&models.AuthEvent{}).
+		Where("imsi = ? AND serving_network_name = ? AND auth_event_id = ?", rec.IMSI, rec.ServingNetworkName, rec.AuthEventID).
+		Updates(map[string]any{"nf_instance_id": rec.NFInstanceID, "auth_type": rec.AuthType, "success": false, "timestamp": rec.Timestamp})
+	if res.Error == nil && res.RowsAffected == 0 {
+		return repository.ErrNotFound
+	}
+	return res.Error
+}
+
 func (s *Store) UpsertServingPDUSession(ctx context.Context, rec *models.ServingPDUSession) error {
 	return s.db.WithContext(ctx).
 		Where(models.ServingPDUSession{IMSI: rec.IMSI, PDUSessionID: rec.PDUSessionID}).

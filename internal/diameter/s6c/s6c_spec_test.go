@@ -272,7 +272,8 @@ func (s *s6cStore) UpdateServingMSC(_ context.Context, _ string, _ *repository.S
 func (s *s6cStore) UpdateServingAMF(_ context.Context, _ string, _ *repository.ServingAMFUpdate) error {
 	return nil
 }
-func (s *s6cStore) PutAuthEvent(context.Context, *models.AuthEvent) error { return nil }
+func (s *s6cStore) PutAuthEvent(context.Context, *models.AuthEvent) error    { return nil }
+func (s *s6cStore) RemoveAuthEvent(context.Context, *models.AuthEvent) error { return nil }
 func (s *s6cStore) UpsertServingPDUSession(_ context.Context, _ *models.ServingPDUSession) error {
 	return nil
 }

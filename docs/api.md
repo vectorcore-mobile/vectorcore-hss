@@ -235,7 +235,7 @@ VectorCore HSS includes 5G **UDM, UDR, PCF, and AUSF** services on the SBI (Serv
 
 ### Authentication results
 
-The AUSF reports each result with `POST /nudm-ueau/v1/{supi}/auth-events`. The UDM checks the report and stores the last one per UE and serving network in the table `auth_event` (TS 29.503 §5.4.2.3.2). It is not replicated by GeoRed and does not affect the registration of an AMF.
+The AUSF reports each result with `POST /nudm-ueau/v1/{supi}/auth-events`. The UDM checks the report and stores the last one per UE and serving network in the table `auth_event` (TS 29.503 §5.4.2.3.2). `PUT .../auth-events/{authEventId}` with `authRemovalInd` removes it. It is not replicated by GeoRed and does not affect the registration of an AMF.
 
 ### Errors
 
