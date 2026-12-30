@@ -41,6 +41,9 @@ const (
 	// ruleFailureResourceAllocationFailure, Rule-Failure-Code
 	// RESOURCE_ALLOCATION_FAILURE (TS 29.212 §5.3.38).
 	ruleFailureResourceAllocationFailure = 10
+	// ruleFailurePSToCSHandover: "the PCC rule could not be maintained
+	// because of PS to CS handover" (§5.3.38).
+	ruleFailurePSToCSHandover = 13
 )
 
 // ruleEvent is what happened to one rule of an Rx session.
@@ -64,6 +67,7 @@ func (h *Handlers) applyRuleReports(gxSessionID string, reports []gx.RuleReport)
 		sid, host, realm string
 		events           []ruleEvent
 		abort            bool
+		cause            uint32 // Abort-Cause
 	}
 	var out []outcome
 
@@ -73,6 +77,7 @@ func (h *Handlers) applyRuleReports(gxSessionID string, reports []gx.RuleReport)
 			continue
 		}
 		var events []ruleEvent
+		cause := uint32(AbortCauseBearerReleased)
 		for _, r := range reports {
 			for _, name := range r.Names {
 				mc, ok := s.components[name]
@@ -93,6 +98,13 @@ func (h *Handlers) applyRuleReports(gxSessionID string, reports []gx.RuleReport)
 					if s.allocated[name] {
 						action = SpecificActionReleaseOfBearer
 					}
+					// TS 29.212 §A.3.6, §B.3.11: the bearer ended because of
+					// the PS to CS handover (SRVCC). TS 29.214 §5.3.1: "used
+					// when the PCRF needs to initiate the AF session
+					// termination due to PS to CS handover".
+					if r.FailureCode == ruleFailurePSToCSHandover {
+						cause = AbortCausePSToCSHandover
+					}
 					delete(s.components, name)
 					delete(s.allocated, name)
 					events = append(events, ruleEvent{action, mc})
@@ -112,7 +124,7 @@ func (h *Handlers) applyRuleReports(gxSessionID string, reports []gx.RuleReport)
 		if len(events) == 0 {
 			continue
 		}
-		o := outcome{sid: sid, host: s.afHost, realm: s.afRealm}
+		o := outcome{sid: sid, host: s.afHost, realm: s.afRealm, cause: cause}
 		for _, e := range events {
 			if s.actions[e.action] {
 				o.events = append(o.events, e)
@@ -137,7 +149,7 @@ func (h *Handlers) applyRuleReports(gxSessionID string, reports []gx.RuleReport)
 	for _, o := range out {
 		o := o
 		if o.abort {
-			h.async(func() { h.sendASR(o.sid, o.host, o.realm) })
+			h.async(func() { h.sendASR(o.sid, o.host, o.realm, o.cause) })
 			h.afterFunc(h.abortGrace, func() { h.dropAborted(o.sid) })
 			continue
 		}

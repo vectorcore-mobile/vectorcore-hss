@@ -401,3 +401,39 @@ func ccrU(reports ...*diam.AVP) *diam.Message {
 	}
 	return m
 }
+
+// SRVCC (TS 29.212 §A.3.6, §B.3.11): the rules end with PS_TO_CS_HANDOVER,
+// and so does the AF session (Abort-Cause, TS 29.214 §5.3.1).
+func TestPSToCSHandoverAbortCause(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		reports [][]gx.RuleReport // one CCR-U each
+		want    int
+	}{
+		{"handover", [][]gx.RuleReport{{{Names: []string{rule1, rule2}, Status: gx.PCCRuleStatusInactive, FailureCode: 13}}}, AbortCausePSToCSHandover},
+		{"voice handed over, video released", [][]gx.RuleReport{{
+			{Names: []string{rule1}, Status: gx.PCCRuleStatusInactive, FailureCode: 13},
+			{Names: []string{rule2}, Status: gx.PCCRuleStatusInactive, FailureCode: -1}}}, AbortCausePSToCSHandover},
+		{"video lost later", [][]gx.RuleReport{
+			{{Names: []string{rule1}, Status: gx.PCCRuleStatusInactive, FailureCode: 13}},
+			{{Names: []string{rule2}, Status: gx.PCCRuleStatusInactive, FailureCode: -1}}}, AbortCauseBearerReleased},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rt := newResTest(t, true, raaWith(diam.Success))
+			rt.aar(t, nil, append(subscribe(SpecificActionReleaseOfBearer, SpecificActionFailedResourcesAllocation), audio, video)...)
+			gxSID := rt.h.sessions[resSID].gxSessionID
+			rt.h.GxRuleReport(gxSID, []gx.RuleReport{{Names: []string{rule1, rule2}, Status: gx.PCCRuleStatusActive, FailureCode: -1}})
+			for _, r := range c.reports {
+				rt.h.GxRuleReport(gxSID, r)
+			}
+			sent := rt.toAF()
+			if len(sent) != len(c.reports) {
+				t.Fatalf("%d requests to the AF, want %d", len(sent), len(c.reports))
+			}
+			asr := sent[len(sent)-1]
+			if a, _ := asr.FindAVP(avpAbortCause, Vendor3GPP); asr.Header.CommandCode != cmdASR || a == nil || int(a.Data.(datatype.Enumerated)) != c.want {
+				t.Fatalf("command %d Abort-Cause %v, want an ASR with %d", asr.Header.CommandCode, a, c.want)
+			}
+		})
+	}
+}
