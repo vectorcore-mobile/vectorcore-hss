@@ -60,7 +60,7 @@ Form fields:
 | `LPA (eSIM activation code)` | eSIM activation/bootstrap code used for eSIM workflows. |
 | `Ki` | 128-bit authentication key, entered as 32 hex characters. Required on create. On edit, leaving it blank keeps the existing value. |
 | `OPc` | Operator variant key, entered as 32 hex characters. Required on create. On edit, leaving it blank keeps the existing value. |
-| `AMF` | Authentication Management Field. Usually `8000`. |
+| `AMF` | Authentication Management Field. Usually `8000`; 5G needs its first bit set (`8000` or higher), else the phone refuses the authentication. |
 | `KID` | Optional key identifier metadata. |
 | `PSK` | Optional pre-shared-key field for SIM-related workflows or vendor metadata. |
 | `DES` | Optional DES-related metadata field. |
@@ -475,7 +475,7 @@ Purpose: guided multi-step subscriber creation flow opened from the sidebar butt
 | `eSIM` | Marks the SIM as eSIM-capable. |
 | `Ki` | 32-hex-character authentication key. Required. |
 | `OPc` | 32-hex-character operator key. Required. |
-| `AMF` | Authentication Management Field. |
+| `AMF` | Authentication Management Field. Usually `8000`; needed for 5G. |
 | `PIN1` | Optional SIM PIN1. |
 | `PIN2` | Optional SIM PIN2. |
 | `PUK1` | Optional PUK1. |

@@ -133,7 +133,7 @@ pcrf:
   tft_handling: standard
 
 5gc:
-  # Shared 5G SBI listener for both UDM/UDR and PCF routes.
+  # Shared 5G SBI listener for the UDM/UDR, PCF and AUSF routes.
   sbi:
     bind_address: "::"
     bind_port: 7777
@@ -193,6 +193,26 @@ pcrf:
     # mnc: "435"
     nrf_address: ""
     nf_instance_id: ""
+
+  # AUSF: 5G AKA for the AMF (N12). It gets its vectors from the UDM over N13.
+  ausf:
+    enabled: false
+
+    # mcc / mnc inherit from hss.MCC / hss.MNC if not set.
+    # mcc: "001"
+    # mnc: "01"
+    nrf_address: ""
+    nf_instance_id: ""
+
+    # API root of the UDM, e.g. http://10.0.0.5:7777. Empty: the UDM in this
+    # process (5gc.udm). Required with TLS; the UDM's certificate must match it.
+    udm_address: ""
+    # How long an unconfirmed authentication is kept, and how many at a time.
+    auth_context_ttl: 30s
+    max_auth_contexts: 10000
+    # Serving networks (MCC then MNC) that may be used. Empty: the home PLMN only.
+    allowed_serving_plmns: []
+    # allowed_serving_plmns: ["00101", "00102"]
 
 api:
   enabled: true
