@@ -21,6 +21,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/svinson1121/vectorcore-hss/internal/api"
+	"github.com/svinson1121/vectorcore-hss/internal/ausf"
 	"github.com/svinson1121/vectorcore-hss/internal/config"
 	"github.com/svinson1121/vectorcore-hss/internal/diameter"
 	"github.com/svinson1121/vectorcore-hss/internal/diameter/cx"
@@ -284,6 +285,12 @@ func main() {
 	if cfg.PCF.MNC == "" {
 		cfg.PCF.MNC = cfg.HSS.MNC
 	}
+	if cfg.AUSF.MCC == "" {
+		cfg.AUSF.MCC = cfg.HSS.MCC
+	}
+	if cfg.AUSF.MNC == "" {
+		cfg.AUSF.MNC = cfg.HSS.MNC
+	}
 
 	store := pgstore.New(db, cfg.EIR.NoMatchResponse)
 
@@ -367,6 +374,14 @@ func main() {
 		fiveGCNFs = append(fiveGCNFs, pcfSrv)
 	}
 
+	if cfg.AUSF.Enabled {
+		ausfSrv, err := ausf.New(cfg.AUSF, log)
+		if err != nil {
+			log.Fatal("AUSF setup failed", zap.Error(err))
+		}
+		fiveGCNFs = append(fiveGCNFs, ausfSrv)
+	}
+
 	var fivegcSrv *fivegc.Server
 	if fivegc.UseShared(cfg.UDM, cfg.PCF, cfg.AUSF) {
 		fivegcSrv = fivegc.New(sharedSBIListener(cfg), log, fiveGCNFs...)
@@ -433,6 +448,9 @@ func main() {
 		}
 		if cfg.PCF.Enabled {
 			readyFields = append(readyFields, zap.String("pcf", "enabled"))
+		}
+		if cfg.AUSF.Enabled {
+			readyFields = append(readyFields, zap.String("ausf", "enabled"))
 		}
 	} else {
 		if cfg.UDM.Enabled {
