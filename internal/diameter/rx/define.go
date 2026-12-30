@@ -20,6 +20,16 @@ const (
 	FlowUsageRTCP         = 1
 	FlowUsageAFSignalling = 2
 
+	// Flow-Status values (TS 29.214 §5.3.11)
+	flowStatusEnabledUplink   = 0
+	flowStatusEnabledDownlink = 1
+	flowStatusEnabled         = 2
+	flowStatusDisabled        = 3
+	flowStatusRemoved         = 4
+
+	// SIP-Forking-Indication SEVERAL_DIALOGUES (TS 29.214 §5.3.22)
+	sipForkingSeveralDialogues = 1
+
 	// Subscription-Id-Type values
 	SubscriptionIDTypeIMSI   = 1
 	SubscriptionIDTypeMSISDN = 0
@@ -92,6 +102,7 @@ type AAR struct {
 	MediaComponents []MediaComponentDescription `avp:"Media-Component-Description"`
 	RxRequestType   datatype.Enumerated       `avp:"Rx-Request-Type"`
 	SpecificActions []datatype.Enumerated     `avp:"Specific-Action"`
+	SIPForking      datatype.Enumerated       `avp:"SIP-Forking-Indication"`
 }
 
 // STR is the parsed Session-Termination-Request from the P-CSCF.
@@ -110,6 +121,7 @@ type MediaSubComponent struct {
 	FlowUsage        *datatype.Enumerated     `avp:"Flow-Usage"`
 	MaxRequestedBWDL *datatype.Unsigned32     `avp:"Max-Requested-Bandwidth-DL"`
 	MaxRequestedBWUL *datatype.Unsigned32     `avp:"Max-Requested-Bandwidth-UL"`
+	FlowStatus       *datatype.Enumerated     `avp:"Flow-Status"`
 }
 
 // MediaComponentDescription carries SDP-derived media stream info from the P-CSCF.
@@ -121,8 +133,9 @@ type MediaComponentDescription struct {
 	MaxRequestedBWUL     *datatype.Unsigned32   `avp:"Max-Requested-Bandwidth-UL"`
 	MinRequestedBWDL     datatype.Unsigned32    `avp:"Min-Requested-Bandwidth-DL"`
 	MinRequestedBWUL     datatype.Unsigned32    `avp:"Min-Requested-Bandwidth-UL"`
-	RRBandwidth          datatype.Unsigned32    `avp:"RR-Bandwidth"`
-	RSBandwidth          datatype.Unsigned32    `avp:"RS-Bandwidth"`
+	RRBandwidth          *datatype.Unsigned32   `avp:"RR-Bandwidth"`
+	RSBandwidth          *datatype.Unsigned32   `avp:"RS-Bandwidth"`
+	FlowStatus           *datatype.Enumerated   `avp:"Flow-Status"`
 }
 
 type SubscriptionID struct {
@@ -141,11 +154,13 @@ type rxSession struct {
 	pgwPeer     string // ServingPGWPeer → connTracker key
 	pgwRealm    string // ServingPGWRealm
 	// components maps each installed PCC rule to its Media-Component-Number
-	// (one rule per media component); allocated marks the rules whose
+	// (one rule per media component and Flow-Status); allocated marks the rules whose
 	// resource allocation the PCEF confirmed (TS 29.212 §4.5.2).
 	components map[string]uint32
 	// service is the Service Information by Media-Component-Number.
 	service    map[uint32]*serviceComponent
+	// forked: it covers several SIP dialogues (TS 29.214 §A.3.1).
+	forked     bool
 	allocated  map[string]bool
 	// actions are the Specific-Actions of the initial AAR: "if the AF
 	// requested a notification of the corresponding event at the initial

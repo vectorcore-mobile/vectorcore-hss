@@ -185,7 +185,7 @@ Service-Indications or Identity-Sets gets `DIAMETER_AVP_OCCURS_TOO_MANY_TIMES`
 
 | Command | Direction | Description |
 |---------|-----------|-------------|
-| AAR / AAA | P-CSCF -> HSS | AA-Request - provisions QoS resources for a VoLTE media session; triggers a Gx RAR to the PGW to install a dedicated bearer. |
+| AAR / AAA | P-CSCF -> HSS | AA-Request - provisions QoS resources for a VoLTE media session; triggers a Gx RAR to the PGW to install a dedicated bearer. A later AAR changes it: Flow-Status opens, closes or removes the media flows. |
 | STR / STA | P-CSCF -> HSS | Session-Termination - tears down the Rx session and triggers a Gx RAR to the PGW to remove the dedicated bearer. |
 
 ### SWx - AAA Server <-> HSS for non-3GPP WiFi (3GPP TS 29.273)

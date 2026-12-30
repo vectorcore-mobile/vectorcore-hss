@@ -3,6 +3,7 @@ package rx
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 
 	"github.com/fiorix/go-diameter/v4/diam"
@@ -16,7 +17,8 @@ import (
 // Telling the AF about its service data flows (PCRF-4): TS 29.214 §4.4.1,
 // §4.4.2 and §4.4.6.2.
 //
-// Each Rx media component with a bearer gets one PCC rule. The PCRF asks the
+// Each Rx media component with a bearer gets one PCC rule, or one for each
+// Flow-Status of its flows. The PCRF asks the
 // PCEF to confirm the resource allocation of every rule it installs (TS
 // 29.212 §4.5.2: Event-Trigger SUCCESSFUL_RESOURCE_ALLOCATION and
 // Resource-Allocation-Notification ENABLE_NOTIFICATION). The PCEF reports a
@@ -141,7 +143,10 @@ func (h *Handlers) applyRuleReports(gxSessionID string, reports []gx.RuleReport)
 		}
 		byAction := map[uint32][]uint32{}
 		for _, e := range o.events {
-			byAction[e.action] = append(byAction[e.action], e.component)
+			// A component can have more than one rule.
+			if !slices.Contains(byAction[e.action], e.component) {
+				byAction[e.action] = append(byAction[e.action], e.component)
+			}
 		}
 		for action, mcs := range byAction {
 			action, mcs := action, mcs

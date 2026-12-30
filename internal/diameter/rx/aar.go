@@ -116,6 +116,7 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	if modification {
 		if cur, ok := h.sessions[sessionID]; ok {
 			sess.actions = cur.actions
+			sess.forked = cur.forked
 			for n, mc := range cur.components {
 				sess.components[n] = mc
 			}
@@ -127,11 +128,17 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 			}
 		}
 	}
-	// One rule per media component of the AAR that gets a bearer, all in a
+	// The rules of the AAR's media components that get a bearer, all in a
 	// single Gx RAR. Sending one RAR per rule would result in multiple
 	// simultaneous requests on the same session, which many DRAs and PGWs
 	// reject with DIAMETER_UNABLE_TO_DELIVER (3002).
-	for _, r := range h.updateService(sess, sessionID, aar.MediaComponents) {
+	rules, removed := h.updateService(sess, sessionID, aar.MediaComponents, aar.SIPForking == sipForkingSeveralDialogues)
+	for _, n := range removed {
+		// Gone at the AF's own request: not reported to it later.
+		delete(sess.components, n)
+		delete(sess.allocated, n)
+	}
+	for _, r := range rules {
 		ruleDefs = append(ruleDefs, h.buildRxRuleDefinition(r))
 		ruleNames = append(ruleNames, r.name)
 		ruleComponents[r.name] = r.component
@@ -151,12 +158,19 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	// the PCEF sends right away finds them.
 	if len(ruleDefs) > 0 {
 		var err error
-		wait, err = h.sendGxRAR(pgwPeer, pgwRealm, gxSessionID, ruleDefs)
+		wait, err = h.sendGxRAR(pgwPeer, pgwRealm, gxSessionID, ruleDefs, removed)
 		if err != nil {
 			h.log.Error("rx: AAR Gx RAR failed", zap.String("subscriber", identity), zap.Error(err))
 		} else {
 			h.log.Debug("rx: AAR dedicated bearers requested",
-				zap.String("subscriber", identity), zap.Strings("rules", ruleNames))
+				zap.String("subscriber", identity), zap.Strings("rules", ruleNames), zap.Strings("removed", removed))
+		}
+	} else if len(removed) > 0 {
+		if err := h.sendGxRARRemove(pgwPeer, pgwRealm, gxSessionID, removed); err != nil {
+			h.log.Error("rx: AAR Gx RAR remove failed", zap.String("subscriber", identity), zap.Error(err))
+		} else {
+			h.log.Debug("rx: AAR dedicated bearers removed",
+				zap.String("subscriber", identity), zap.Strings("rules", removed))
 		}
 	}
 
@@ -196,44 +210,89 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 type bearerRule struct {
 	name       string
 	component  uint32 // Media-Component-Number
+	status     datatype.Enumerated
 	qos        policy.IMSMediaQoS
 	bwDL, bwUL uint32
 	flows      []string // Flow-Descriptions
 }
 
 // updateService updates the session's service information with the media
-// components of an AAR and returns the rules of these components.
-func (h *Handlers) updateService(sess *rxSession, sessionID string, components []MediaComponentDescription) []bearerRule {
+// components of an AAR. It returns the rules of these components and the
+// installed rules they no longer have.
+func (h *Handlers) updateService(sess *rxSession, sessionID string, components []MediaComponentDescription, several bool) (rules []bearerRule, removed []string) {
 	var numbers []uint32
-	for _, mc := range components {
-		n := uint32(mc.MediaComponentNumber)
+	add := func(n uint32) {
 		if !slices.Contains(numbers, n) {
 			numbers = append(numbers, n)
 		}
-		sess.service[n] = mergeComponent(sess.service[n], mc)
 	}
-	var rules []bearerRule
+	for _, mc := range components {
+		add(uint32(mc.MediaComponentNumber))
+	}
+	if several {
+		sess.forked = true
+	} else if sess.forked && len(components) > 0 {
+		// TS 29.214 §A.3.2, the first AAR for a single dialogue again: "the
+		// PCRF shall update installed PCC Rules information and
+		// Authorized-QoS information to match only the requirements of the
+		// service information within this AA request", which is "the full
+		// service information".
+		sess.forked = false
+		for n := range sess.service {
+			add(n)
+		}
+		sess.service = map[uint32]*serviceComponent{}
+	}
+	merge := mergeComponent
+	if several {
+		merge = mergeForked
+	}
+	for _, mc := range components {
+		n := uint32(mc.MediaComponentNumber)
+		if c := merge(sess.service[n], mc); c != nil {
+			sess.service[n] = c
+		} else {
+			delete(sess.service, n)
+		}
+	}
+	wanted := map[string]bool{}
 	for _, n := range numbers {
 		c := sess.service[n]
 		// AF signalling (the P-CSCF's SIP path) stays on the IMS APN's
 		// default bearer with the APN's QCI/ARP. A rule with its own QoS
 		// would not bind to that bearer and the P-GW would create a
 		// dedicated bearer at IMS registration.
-		if c.signalling() {
+		if c == nil || c.signalling() {
 			continue
 		}
 		q, ok := policy.IMSMediaQoSFor(c.imsMediaType())
 		if !ok {
 			continue
 		}
-		r := bearerRule{name: rxChargingRuleName(sessionID, n), component: n, qos: q}
-		r.bwDL, r.bwUL = c.mediaBandwidth(q.DefaultBW)
-		for _, f := range c.flows {
-			r.flows = append(r.flows, f.descriptions...)
+		// All rules of a component have its QCI and ARP, RTCP too (TS 29.213
+		// table 6.3.1 NOTE 1), so they share its bearer.
+		for i, g := range c.groups() {
+			r := bearerRule{name: rxChargingRuleName(sessionID, n), component: n, status: g.status, qos: q}
+			if i > 0 {
+				r.name = fmt.Sprintf("%s-%d", r.name, i+1)
+			}
+			r.bwDL, r.bwUL = c.bandwidth(g.flows, q.DefaultBW)
+			for _, f := range g.flows {
+				r.flows = append(r.flows, f.descriptions...)
+			}
+			rules = append(rules, r)
+			wanted[r.name] = true
 		}
-		rules = append(rules, r)
 	}
-	return rules
+	// "This value shall be used to remove all associated IP flow(s)" (TS
+	// 29.214 §5.3.11, REMOVED).
+	for name, n := range sess.components {
+		if slices.Contains(numbers, n) && !wanted[name] {
+			removed = append(removed, name)
+		}
+	}
+	slices.Sort(removed)
+	return rules, removed
 }
 
 // buildRxRuleDefinition builds the Charging-Rule-Definition of a rule. AVP
@@ -273,7 +332,7 @@ func (h *Handlers) buildRxRuleDefinition(r bearerRule) *diam.AVP {
 	}
 	ruleAVPs = append(ruleAVPs, flowAVPs...)
 	ruleAVPs = append(ruleAVPs,
-		diam.NewAVP(avpGxFlowStatus, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Enumerated(2)), // ENABLED
+		diam.NewAVP(avpGxFlowStatus, avp.Mbit|avp.Vbit, Vendor3GPP, r.status), // "the PCRF shall set the appropriate gate status" (TS 29.214 §4.4.3)
 		diam.NewAVP(avpGxQoSInformation, avp.Vbit, Vendor3GPP, &diam.GroupedAVP{AVP: qosAVPs}),
 		diam.NewAVP(avpGxPrecedence, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Unsigned32(r.qos.Precedence)),
 	)
@@ -391,8 +450,9 @@ func (h *Handlers) STR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 // no other event trigger, and "the PCRF shall provide the new complete list
 // of applicable event triggers" (§4.5.3), so the list is this one value.
 //
-// It returns a function that waits for the RAA.
-func (h *Handlers) sendGxRAR(pgwPeer, pgwRealm, gxSessionID string, ruleDefs []*diam.AVP) (func() (*diam.Message, error), error) {
+// The rules in removed are removed by the same RAR. It returns a function that
+// waits for the RAA.
+func (h *Handlers) sendGxRAR(pgwPeer, pgwRealm, gxSessionID string, ruleDefs []*diam.AVP, removed []string) (func() (*diam.Message, error), error) {
 	conn, ok := h.peers.GetConn(pgwPeer)
 	if !ok {
 		return nil, fmt.Errorf("PGW peer %q not connected", pgwPeer)
@@ -410,6 +470,9 @@ func (h *Handlers) sendGxRAR(pgwPeer, pgwRealm, gxSessionID string, ruleDefs []*
 		msg.NewAVP(avp.DestinationRealm, avp.Mbit, 0, datatype.DiameterIdentity(pgwRealm))
 	}
 	msg.NewAVP(gx.AVPEventTrigger, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Enumerated(gx.EventTriggerSuccessfulResourceAllocation))
+	if len(removed) > 0 {
+		msg.AddAVP(chargingRuleRemove(removed))
+	}
 	install := append(append([]*diam.AVP{}, ruleDefs...),
 		diam.NewAVP(gx.AVPResourceAllocationNotification, avp.Vbit, Vendor3GPP, datatype.Enumerated(gx.ResourceAllocationNotificationEnable)))
 	msg.NewAVP(avpGxChargingRuleInstall, avp.Mbit|avp.Vbit, Vendor3GPP, &diam.GroupedAVP{AVP: install})
@@ -436,16 +499,19 @@ func (h *Handlers) sendGxRARRemove(pgwPeer, pgwRealm, gxSessionID string, ruleNa
 		msg.NewAVP(avp.DestinationRealm, avp.Mbit, 0, datatype.DiameterIdentity(pgwRealm))
 	}
 
-	removeAVPs := make([]*diam.AVP, 0, len(ruleNames))
-	for _, name := range ruleNames {
-		removeAVPs = append(removeAVPs,
-			diam.NewAVP(avpGxChargingRuleName, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.OctetString(name)),
-		)
-	}
-	msg.NewAVP(avpGxChargingRuleRemove, avp.Mbit|avp.Vbit, Vendor3GPP, &diam.GroupedAVP{AVP: removeAVPs})
+	msg.AddAVP(chargingRuleRemove(ruleNames))
 
 	_, err := msg.WriteTo(conn)
 	return err
+}
+
+// chargingRuleRemove is the Charging-Rule-Remove AVP (TS 29.212 §5.3.3).
+func chargingRuleRemove(names []string) *diam.AVP {
+	avps := make([]*diam.AVP, 0, len(names))
+	for _, name := range names {
+		avps = append(avps, diam.NewAVP(avpGxChargingRuleName, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.OctetString(name)))
+	}
+	return diam.NewAVP(avpGxChargingRuleRemove, avp.Mbit|avp.Vbit, Vendor3GPP, &diam.GroupedAVP{AVP: avps})
 }
 
 // extractSubscriberID returns the best subscriber identity string from the
