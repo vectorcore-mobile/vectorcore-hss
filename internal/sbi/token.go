@@ -45,7 +45,7 @@ type TokenClient struct {
 type tokenKey struct{ targetNFType, scope string }
 
 type tokenEntry struct {
-	turn    chan struct{} // held by the one that uses the fields or asks the NRF
+	turn    ctxMutex // held by the one that uses the fields or asks the NRF
 	token   string
 	expires time.Time
 }
@@ -111,18 +111,16 @@ func (t *TokenClient) get(ctx context.Context, key tokenKey, refused string) (st
 	t.mu.Lock()
 	e := t.tokens[key]
 	if e == nil {
-		e = &tokenEntry{turn: make(chan struct{}, 1)}
+		e = &tokenEntry{turn: newCtxMutex()}
 		t.tokens[key] = e
 	}
 	t.mu.Unlock()
 
 	// Requests that come at the same time ask the NRF once.
-	select {
-	case e.turn <- struct{}{}:
-		defer func() { <-e.turn }()
-	case <-ctx.Done():
-		return "", fmt.Errorf("access token: %w: %w", ErrNoAnswer, ctx.Err())
+	if err := e.turn.lock(ctx); err != nil {
+		return "", fmt.Errorf("access token: %w", err)
 	}
+	defer e.turn.unlock()
 	if e.token != "" && e.token != refused && t.now().Before(e.expires) {
 		return e.token, nil
 	}

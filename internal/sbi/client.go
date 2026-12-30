@@ -33,6 +33,9 @@ type RequestOptions struct {
 	RequesterNFInstanceID string
 	TargetNFType          string
 	TargetServiceName     string
+	// TargetAPIRoot is the start of the target URL, if it has a path: scheme,
+	// authority and "optional deployment-specific string".
+	TargetAPIRoot string
 }
 
 func NewClient(cfg config.SBIClientConfig) *Client {
@@ -123,8 +126,20 @@ func (c *Client) newSCPRequest(ctx context.Context, method, targetURL string, bo
 		return nil, fmt.Errorf("sbi: scp_address must be absolute")
 	}
 
+	// TS 29.500 §5.2.3.2.4: scheme "://" authority [ prefix ]. The SCP puts it
+	// in the place of its own apiRoot (§6.10.2.4), so the prefix is not in the
+	// path too.
+	targetRoot, targetPath := target.Scheme+"://"+target.Host, target.Path
+	if root := strings.TrimRight(opts.TargetAPIRoot, "/"); root != "" {
+		u, err := url.Parse(root)
+		if err != nil || u.Scheme != target.Scheme || u.Host != target.Host || !strings.HasPrefix(target.Path, u.Path+"/") {
+			return nil, fmt.Errorf("sbi: target URL is not below its API root")
+		}
+		targetRoot, targetPath = root, strings.TrimPrefix(target.Path, u.Path)
+	}
+
 	routed := *scp
-	routed.Path = joinURLPath(scp.Path, target.Path)
+	routed.Path = joinURLPath(scp.Path, targetPath)
 	routed.RawPath = ""
 	routed.RawQuery = target.RawQuery
 	routed.Fragment = ""
@@ -133,7 +148,7 @@ func (c *Client) newSCPRequest(ctx context.Context, method, targetURL string, bo
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("3gpp-Sbi-Target-apiRoot", target.Scheme+"://"+target.Host)
+	req.Header.Set("3gpp-Sbi-Target-apiRoot", targetRoot)
 	if opts.TargetNFType != "" {
 		req.Header.Set("3gpp-Sbi-Discovery-target-nf-type", opts.TargetNFType)
 	}
