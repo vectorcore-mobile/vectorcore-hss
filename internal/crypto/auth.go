@@ -39,6 +39,12 @@ type EUTRANVector struct {
 }
 
 func GenerateEUTRANVectors(auc *models.AUC, profile *models.AlgorithmProfile, plmn []byte, n uint32, store repository.Repository, ctx context.Context) ([]EUTRANVector, error) {
+	// TS 33.401 §6.1.2: for E-UTRAN "the "separation bit" in the AMF field of
+	// AUTN shall be set to 1", whatever the AUC has.
+	auc, err := WithSeparationBit(auc, true)
+	if err != nil {
+		return nil, err
+	}
 	ki, err := hex.DecodeString(auc.Ki)
 	if err != nil {
 		return nil, fmt.Errorf("decode Ki: %w", err)
