@@ -140,7 +140,16 @@ func (h *Handlers) MAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		}
 	}
 
-	vec, err := crypto.GenerateEAPAKAVector(auc, profile, h.store, ctx)
+	// The separation bit of the AMF goes by the method, whatever the AUC has.
+	// TS 33.402 §6.1: the HSS sends "an authentication vector with AMF
+	// separation bit = 1 [...] for the EAP-AKA' procedures"; §8.2.2 step 4
+	// (tunnel to an ePDG, EAP-AKA): "with AMF separation bit = 0".
+	vecAUC, err := crypto.WithSeparationBit(auc, scheme == schemeEAPAKAPrime)
+	if err != nil {
+		h.log.Error("swx: MAR bad AMF", zap.String("imsi", imsi), zap.Error(err))
+		return h.unableToComply(msg, mar.SessionID), err
+	}
+	vec, err := crypto.GenerateEAPAKAVector(vecAUC, profile, h.store, ctx)
 	if err != nil {
 		h.log.Error("swx: MAR vector generation failed", zap.String("imsi", imsi), zap.Error(err))
 		return h.unableToComply(msg, mar.SessionID), err
