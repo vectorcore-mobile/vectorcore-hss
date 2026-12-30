@@ -11,15 +11,17 @@ import (
 // character; TS 29.500 §6.6.2: the common set.
 func TestNegotiateFeatures(t *testing.T) {
 	for offered, want := range map[string]string{
-		"":      "0",
-		"0":     "0",
-		"2":     "0",  // SponsoredConnectivity only (the Kamailio fixtures)
-		"10":    "10", // IMS_SBI
-		"50":    "10", // IMS_SBI + ProvAFsignalFlow (vectorcore-IMS, signalling)
-		"1F0":   "10",
-		"ef":    "0",
-		"x10":   "10",
-		"40000": "0",
+		"":        "0",
+		"0":       "0",
+		"2":       "0",  // SponsoredConnectivity only (the Kamailio fixtures)
+		"10":      "10", // IMS_SBI
+		"50":      "10", // IMS_SBI + ProvAFsignalFlow (vectorcore-IMS, signalling)
+		"1F0":     "10",
+		"ef":      "0",
+		"x10":     "10",
+		"40000":   "0",
+		"8000000": "8000000", // PatchCorrection
+		"FFFFFFF": "8000010",
 	} {
 		if got := negotiateFeatures(offered); got != want {
 			t.Errorf("negotiateFeatures(%q) = %q, want %q", offered, got, want)

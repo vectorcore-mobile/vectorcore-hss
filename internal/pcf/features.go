@@ -10,8 +10,14 @@ import "strings"
 // Service Based Interfaces".
 const featIMSSBI = 5
 
+// featPatchCorrection is feature 28, PatchCorrection: "Indicates support of
+// the correction to the PATCH method". §4.2.3.2 describes the modification of
+// an app session "when the feature "PatchCorrection" is supported". A PATCH is
+// also accepted from an AF that does not offer it (Kamailio, vectorcore-IMS).
+const featPatchCorrection = 28
+
 // paFeatures are the Npcf_PolicyAuthorization features this PCF supports.
-var paFeatures = []int{featIMSSBI}
+var paFeatures = []int{featIMSSBI, featPatchCorrection}
 
 // featureSupported reports whether feature n (numbered from 1) is set in a
 // SupportedFeatures string: TS 29.571 §5.2.2, a hexadecimal bitmask where

@@ -144,8 +144,11 @@ func TestN5Gates(t *testing.T) {
 	// The subcomponent's status goes before the component's (§5.6.2.7).
 	l.patch(id, l.vcCall(bw+`,"fStatus":"DISABLED"`, `,"fStatus":"ENABLED-UPLINK"`, ""))
 	l.expectGates(id, map[string]string{"1": "ENABLED-UPLINK 2"})
+	// It stays until it is set to null (RFC 7396): only RTCP is removed.
 	l.patch(id, l.vcCall(bw+`,"fStatus":"REMOVED"`, "", ""))
-	l.expectGates(id, map[string]string{"1": "removed", "1-2": "removed"})
+	l.expectGates(id, map[string]string{"1-2": "removed"})
+	l.patch(id, l.vcCall(bw+`,"fStatus":"REMOVED"`, `,"fStatus":null`, ""))
+	l.expectGates(id, map[string]string{"1": "removed"})
 }
 
 // RTCP removed on its own (§5.6.3.12), as for multiplexed RTP and RTCP.

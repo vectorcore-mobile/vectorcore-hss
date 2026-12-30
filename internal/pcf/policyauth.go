@@ -14,7 +14,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/netip"
 	"reflect"
@@ -72,21 +71,6 @@ type mediaSubComponent struct {
 	MarBwDl   string   `json:"marBwDl,omitempty"`
 	MarBwUl   string   `json:"marBwUl,omitempty"`
 	FlowUsage string   `json:"flowUsage,omitempty"`
-}
-
-// appSessionContextUpdateDataPatch is the PATCH body (merge-patch). A
-// medComponents entry set to null removes that component.
-type appSessionContextUpdateDataPatch struct {
-	AscReqData *struct {
-		MedComponents map[string]json.RawMessage `json:"medComponents,omitempty"`
-		EvSubsc       json.RawMessage            `json:"evSubsc,omitempty"`
-		NotifURI      *string                    `json:"notifUri,omitempty"`
-		AfAppID       *string                    `json:"afAppId,omitempty"`
-		SponStatus    *string                    `json:"sponStatus,omitempty"`
-		// SipForkInd is SipForkingIndication (TS 29.514 §5.6.3.17); null
-		// ends forking (Annex B.3.2).
-		SipForkInd json.RawMessage `json:"sipForkInd,omitempty"`
-	} `json:"ascReqData,omitempty"`
 }
 
 type appSession struct {
@@ -173,6 +157,7 @@ func (s *Server) handleAppSessionCreate(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	rules := buildAppRules(id, services)
+	dropRemoved(req.MedComponents)
 
 	assoc := s.findSMPolicyForUE(req.UeIpv4, req.UeIpv6, req.Dnn)
 	logFields := []zap.Field{zap.String("app_session", id), zap.String("ue_ipv4", req.UeIpv4),
@@ -227,53 +212,18 @@ func (s *Server) handleAppSessionPatch(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, http.StatusNotFound, "APPLICATION_SESSION_CONTEXT_NOT_FOUND", "")
 		return
 	}
-	var patch appSessionContextUpdateDataPatch
-	if err := json.NewDecoder(r.Body).Decode(&patch); err != nil && err != io.EOF {
+	next := *cur
+	req, forking, several, err := patchReqData(cur.Req, r.Body)
+	if err != nil {
 		writeProblem(w, http.StatusBadRequest, "INVALID_MSG_FORMAT", err.Error())
 		return
 	}
-
-	next := *cur
-	next.Req.MedComponents = make(map[string]*mediaComponent, len(cur.Req.MedComponents))
-	for k, v := range cur.Req.MedComponents {
-		next.Req.MedComponents[k] = v
-	}
-	if u := patch.AscReqData; u != nil {
-		for k, raw := range u.MedComponents {
-			if string(raw) == "null" {
-				delete(next.Req.MedComponents, k)
-				continue
-			}
-			var mc mediaComponent
-			if err := json.Unmarshal(raw, &mc); err != nil {
-				writeProblem(w, http.StatusBadRequest, "INVALID_MSG_FORMAT", "medComponents."+k+": "+err.Error())
-				return
-			}
-			next.Req.MedComponents[k] = &mc
-		}
-		if len(u.EvSubsc) > 0 {
-			next.Req.EvSubsc = u.EvSubsc
-		}
-		if u.NotifURI != nil {
-			next.Req.NotifURI = *u.NotifURI
-		}
-		if u.AfAppID != nil {
-			next.Req.AfAppID = *u.AfAppID
-		}
-		if u.SponStatus != nil {
-			next.Req.SponStatus = *u.SponStatus
-		}
-		// TS 29.514 §4.2.3.16, only "When the "IMS_SBI" feature is
-		// supported" (TS 29.500 §6.6.2: such procedures "shall only be
-		// applied if the corresponding feature is supported").
-		if len(u.SipForkInd) > 0 && featureSupported(next.SuppFeat, featIMSSBI) {
-			var ind *string
-			if err := json.Unmarshal(u.SipForkInd, &ind); err != nil {
-				writeProblem(w, http.StatusBadRequest, "INVALID_MSG_FORMAT", "sipForkInd: "+err.Error())
-				return
-			}
-			next.SeveralDialogues = ind != nil && *ind == "SEVERAL_DIALOGUES"
-		}
+	next.Req = req
+	// TS 29.514 §4.2.3.16, only "When the "IMS_SBI" feature is supported" (TS
+	// 29.500 §6.6.2: such procedures "shall only be applied if the
+	// corresponding feature is supported").
+	if forking && featureSupported(next.SuppFeat, featIMSSBI) {
+		next.SeveralDialogues = several
 	}
 	if refusedFilter(w, next.Req.MedComponents) {
 		return
@@ -291,9 +241,11 @@ func (s *Server) handleAppSessionPatch(w http.ResponseWriter, r *http.Request) {
 	// answer): "update installed PCC Rules information and Authorized-QoS
 	// information to match only the requirements of the service information
 	// within this Npcf_PolicyAuthorization_Update", removing the rest at
-	// once (notifyAppRules sends them as null).
+	// once (notifyAppRules sends them as null). A component the merge patch
+	// leaves out is unchanged, so it is part of that information.
 	rules := buildAppRules(id, services)
 	next.Services, next.Rules = services, rules
+	dropRemoved(next.Req.MedComponents)
 
 	assoc, bound := s.getAssociation(next.SMPolicyID)
 	if !bound {
