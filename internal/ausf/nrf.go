@@ -42,6 +42,8 @@ func (s *Server) nfProfile() sbi.NFProfile {
 		NFType:         "AUSF",
 		NFStatus:       "REGISTERED",
 		HeartBeatTimer: sbi.HeartbeatTimer,
+		Priority:       s.cfg.Priority,
+		Capacity:       s.cfg.Capacity,
 		PLMNList:       sbi.PLMNListFromConfig(s.cfg.MCC, s.cfg.MNC),
 		IPv4Addresses:  []string{ip},
 		AllowedNFTypes: []string{"AMF"},

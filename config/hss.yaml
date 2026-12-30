@@ -162,6 +162,11 @@ pcrf:
     # mnc: "435"
     nrf_address: ""
     nf_instance_id: ""
+    # Optional, 0-65535, sent to the NRF only if set: which of several UDMs
+    # the other NFs use. The lowest priority first; capacity is the share of
+    # the load between those of the same priority.
+    # priority: 0
+    # capacity: 100
 
     # Home Network private keys for encrypted SUCI decryption.
     suci_decryption_keys: []
@@ -193,6 +198,11 @@ pcrf:
     # mnc: "435"
     nrf_address: ""
     nf_instance_id: ""
+    # Optional, 0-65535, sent to the NRF only if set: which of several PCFs
+    # the other NFs use. The lowest priority first; capacity is the share of
+    # the load between those of the same priority.
+    # priority: 0
+    # capacity: 100
 
   # AUSF: 5G AKA for the AMF (N12). It gets its vectors from the UDM over N13.
   ausf:
@@ -203,6 +213,11 @@ pcrf:
     # mnc: "01"
     nrf_address: ""
     nf_instance_id: ""
+    # Optional, 0-65535, sent to the NRF only if set: which of several AUSFs
+    # the other NFs use. The lowest priority first; capacity is the share of
+    # the load between those of the same priority.
+    # priority: 0
+    # capacity: 100
 
     # API root of the UDM, e.g. http://10.0.0.5:7777. Empty: the UDM in this
     # process (5gc.udm). Required with TLS; the UDM's certificate must match it.

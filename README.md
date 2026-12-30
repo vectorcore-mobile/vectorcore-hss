@@ -434,6 +434,8 @@ gsup:
     mnc: "01"
     nrf_address: ""
     nf_instance_id: ""
+    # priority: 0                 # optional, 0-65535, lower is preferred
+    # capacity: 100               # optional, 0-65535, share of the load at equal priority
     suci_decryption_keys: []
 
   pcf:
@@ -442,11 +444,15 @@ gsup:
     mnc: "01"
     nrf_address: ""
     nf_instance_id: ""
+    # priority: 0                 # optional, 0-65535, lower is preferred
+    # capacity: 100               # optional, 0-65535, share of the load at equal priority
 
   ausf:
     enabled: false
     nrf_address: ""
     nf_instance_id: ""
+    # priority: 0                 # optional, 0-65535, lower is preferred
+    # capacity: 100               # optional, 0-65535, share of the load at equal priority
     udm_address: ""               # empty = the UDM in this process
     auth_context_ttl: 30s
     max_auth_contexts: 10000

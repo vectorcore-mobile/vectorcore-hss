@@ -1,11 +1,15 @@
 package ausf
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 
 	"go.uber.org/zap"
+
+	"github.com/svinson1121/vectorcore-hss/internal/config"
 )
 
 func TestNRFRegistration(t *testing.T) {
@@ -33,5 +37,29 @@ func TestNRFRegistration(t *testing.T) {
 	}
 	if peers := s.pt.List(); len(peers) != 1 || peers[0].Name != "NRF" {
 		t.Errorf("peers %+v", peers)
+	}
+}
+
+// priority and capacity are sent only if set; 0 is a value (the most preferred).
+func TestNRFPriorityAndCapacity(t *testing.T) {
+	zero, max := 0, 65535
+	for _, c := range []struct {
+		sel  config.NFSelection
+		want string
+	}{
+		{config.NFSelection{}, `"heartBeatTimer":60,"plmnList"`},
+		{config.NFSelection{Priority: &zero}, `"heartBeatTimer":60,"priority":0,"plmnList"`},
+		{config.NFSelection{Priority: &max, Capacity: &zero}, `"heartBeatTimer":60,"priority":65535,"capacity":0,"plmnList"`},
+	} {
+		cfg := testConfig()
+		cfg.NFSelection = c.sel
+		s, err := New(cfg, zap.NewNop())
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := json.Marshal(s.nfProfile())
+		if err != nil || !strings.Contains(string(b), c.want) {
+			t.Errorf("%s does not have %s (%v)", b, c.want, err)
+		}
 	}
 }

@@ -51,6 +51,8 @@ type NFProfile struct {
 	NFType         string      `json:"nfType"`
 	NFStatus       string      `json:"nfStatus"`
 	HeartBeatTimer int         `json:"heartBeatTimer"`
+	Priority       *int        `json:"priority,omitempty"`
+	Capacity       *int        `json:"capacity,omitempty"`
 	PLMNList       []PLMN      `json:"plmnList,omitempty"`
 	IPv4Addresses  []string    `json:"ipv4Addresses"`
 	AllowedNFTypes []string    `json:"allowedNfTypes"`

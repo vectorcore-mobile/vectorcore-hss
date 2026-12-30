@@ -102,7 +102,29 @@ type FiveGCSBIConfig struct {
 	AdvertiseAddress string `yaml:"advertise_address"`
 }
 
+// NFSelection is what the NRF tells other NFs for the choice between instances
+// of the same type. TS 29.510 table 6.1.6.2.2-1: both are optional, 0 to 65535;
+// a lower priority is preferred, the capacity is a weight between instances of
+// the same priority. nil: not sent.
+type NFSelection struct {
+	Priority *int `yaml:"priority"`
+	Capacity *int `yaml:"capacity"`
+}
+
+func (n NFSelection) validate(block string) error {
+	for _, v := range []struct {
+		key string
+		val *int
+	}{{"priority", n.Priority}, {"capacity", n.Capacity}} {
+		if v.val != nil && (*v.val < 0 || *v.val > 65535) {
+			return fmt.Errorf("config: %s.%s is %d, it must be 0 to 65535", block, v.key, *v.val)
+		}
+	}
+	return nil
+}
+
 type FiveGCNFConfig struct {
+	NFSelection  `yaml:",inline"`
 	Enabled      bool   `yaml:"enabled"`
 	MCC          string `yaml:"mcc"`
 	MNC          string `yaml:"mnc"`
@@ -159,6 +181,7 @@ type AUSFConfig struct {
 // VectorCore acts as both UDM and UDR — it implements the Nudm REST APIs
 // that Open5GS AUSF/AMF/SMF call, backed directly by the same PostgreSQL DB.
 type UDMConfig struct {
+	NFSelection `yaml:",inline"`
 	Enabled     bool   `yaml:"enabled"`
 	BindAddress string `yaml:"bind_address"`
 	BindPort    int    `yaml:"bind_port"`
@@ -203,6 +226,7 @@ type HNetKeyConfig struct {
 
 // PCFConfig controls the 5G PCF listener (Npcf SBI interfaces).
 type PCFConfig struct {
+	NFSelection `yaml:",inline"`
 	Enabled     bool   `yaml:"enabled"`
 	BindAddress string `yaml:"bind_address"`
 	BindPort    int    `yaml:"bind_port"`
@@ -414,6 +438,14 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	normalizeFiveGC(cfg)
+	for _, nf := range []struct {
+		block string
+		sel   NFSelection
+	}{{"udm", cfg.UDM.NFSelection}, {"pcf", cfg.PCF.NFSelection}, {"ausf", cfg.AUSF.NFSelection}} {
+		if err := nf.sel.validate(nf.block); err != nil {
+			return nil, err
+		}
+	}
 	if err := validateAUSF(&cfg.AUSF, cfg.UDM.Enabled); err != nil {
 		return nil, err
 	}
@@ -493,6 +525,7 @@ func normalizeFiveGC(cfg *Config) {
 	cfg.UDM.MNC = cfg.FiveGC.UDM.MNC
 	cfg.UDM.NRFAddress = cfg.FiveGC.UDM.NRFAddress
 	cfg.UDM.NFInstanceID = cfg.FiveGC.UDM.NFInstanceID
+	cfg.UDM.NFSelection = cfg.FiveGC.UDM.NFSelection
 	cfg.UDM.SUCIDecryptionKeys = cfg.FiveGC.UDM.SUCIDecryptionKeys
 
 	cfg.PCF.Enabled = cfg.FiveGC.PCF.Enabled
@@ -500,6 +533,7 @@ func normalizeFiveGC(cfg *Config) {
 	cfg.PCF.MNC = cfg.FiveGC.PCF.MNC
 	cfg.PCF.NRFAddress = cfg.FiveGC.PCF.NRFAddress
 	cfg.PCF.NFInstanceID = cfg.FiveGC.PCF.NFInstanceID
+	cfg.PCF.NFSelection = cfg.FiveGC.PCF.NFSelection
 
 	if cfg.FiveGC.SBI.BindAddress != "" {
 		cfg.UDM.BindAddress = cfg.FiveGC.SBI.BindAddress

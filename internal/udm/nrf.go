@@ -36,6 +36,8 @@ func (s *Server) startNRFRegistration() {
 		NFType:         "UDM",
 		NFStatus:       "REGISTERED",
 		HeartBeatTimer: sbi.HeartbeatTimer,
+		Priority:       s.cfg.Priority,
+		Capacity:       s.cfg.Capacity,
 		PLMNList:       sbi.PLMNListFromConfig(s.cfg.MCC, s.cfg.MNC),
 		IPv4Addresses:  []string{ourIP},
 		AllowedNFTypes: []string{"AUSF", "AMF", "SMF", "PCF", "NEF"},
