@@ -221,7 +221,8 @@ gsup:
     # priority: 0
     # capacity: 100
 
-  # AUSF: 5G AKA for the AMF (N12). It gets its vectors from the UDM over N13.
+  # AUSF: 5G AKA and EAP-AKA' for the AMF (N12). The method is set per
+  # subscriber, in the AUC record. It gets its vectors from the UDM over N13.
   ausf:
     enabled: false
 

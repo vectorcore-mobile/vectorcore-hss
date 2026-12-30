@@ -56,6 +56,7 @@ Form fields:
 | `SIM Vendor` | Vendor/manufacturer label for stock tracking. |
 | `Batch Name` | Batch or lot label for grouped SIM imports. |
 | `Algorithm Profile` | Optional custom Milenage profile. Leave blank to use standard Milenage constants. |
+| `5G Authentication Method` | `5G AKA` (default) or `EAP-AKA'`, for 5G access only. The AMF must support EAP-AKA'; the one of Open5GS 2.8.0 does not, and the UE is then refused. |
 | `eSIM` | Marks the SIM as eSIM-capable. Enables the `LPA` field. |
 | `LPA (eSIM activation code)` | eSIM activation/bootstrap code used for eSIM workflows. |
 | `Ki` | 128-bit authentication key, entered as 32 hex characters. Required on create. On edit, leaving it blank keeps the existing value. |

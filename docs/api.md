@@ -224,8 +224,8 @@ VectorCore HSS includes 5G **UDM, UDR, PCF, and AUSF** services on the SBI (Serv
 
 | 3GPP ref | SBI name | URL Prefix | Caller | Description |
 |----------|---------|-----------|--------|-------------|
-| N12 | nausf-auth | `/nausf-auth/v1/ue-authentications` | AMF | 5G AKA: challenge, RES* confirmation, removal of the result |
-| N13 | nudm-ueau | `/nudm-ueau/v{1,2}/{supi}` | AUSF | Generate 5G-AKA auth vectors (RAND/AUTN/XRES*/KAUSF) |
+| N12 | nausf-auth | `/nausf-auth/v1/ue-authentications` | AMF | 5G AKA and EAP-AKA': challenge, confirmation, removal of the result |
+| N13 | nudm-ueau | `/nudm-ueau/v{1,2}/{supi}` | AUSF | Generate auth vectors for 5G AKA (RAND/AUTN/XRES*/KAUSF) or EAP-AKA' (RAND/AUTN/XRES/CK'/IK') |
 | N8  | nudm-sdm  | `/nudm-sdm/v{1,2}/{supi}`  | AMF | AM-data, NSSAI, SDM subscriptions |
 | N10 | nudm-sdm  | `/nudm-sdm/v{1,2}/{supi}`  | SMF | SM-data, SMF-select-data |
 | N8/N10 | nudm-uecm | `/nudm-uecm/v1/{supi}` | AMF, SMF | Register/deregister serving AMF and PDU sessions |
@@ -243,7 +243,9 @@ All 5GC services answer `415` to a body with a `Content-Type` other than `applic
 
 The UDM and UDR answer with `application/problem+json` and the causes of TS 29.503 (UDM), TS 29.504 (UDR) and TS 29.500 table 5.2.7.2-1, e.g. `USER_NOT_FOUND`. `invalidParams` names a missing or wrong parameter. A SUCI that cannot be used gets `501 UNSUPPORTED_PROTECTION_SCHEME`, `403 INVALID_HN_PUBLIC_KEY_IDENTIFIER` or `403 INVALID_SCHEME_OUTPUT`.
 
-### 5G-AKA key derivation
+### 5G authentication vectors
+
+The UDM chooses the method by `authentication_method` of the subscriber's AUC record: `5G_AKA`, also if it is not set, or `EAP_AKA_PRIME`. It is only for 5G access. **The AMF must support EAP-AKA'; the one of Open5GS 2.8.0 does not, and the UE is then refused.** With GeoRed, update all nodes before using it.
 
 Auth vectors are computed on top of the subscriber's existing Milenage `Ki` and `OPc` (from the `auc` table):
 
@@ -252,6 +254,7 @@ Auth vectors are computed on top of the subscriber's existing Milenage `Ki` and 
 | `RAND`, `AUTN`, `CK`, `IK` | Standard Milenage | TS 35.206 |
 | `KAUSF` | `HMAC-SHA-256(CK\|\|IK, 0x6A \|\| SNN \|\| len(SNN) \|\| SQN⊕AK \|\| 0x0006)` | TS 33.501 Annex A.2 |
 | `XRES*` | `HMAC-SHA-256(CK\|\|IK, 0x6B \|\| SNN \|\| RAND \|\| XRES)[16:32]` | TS 33.501 Annex A.4 |
+| `CK'`, `IK'` | `HMAC-SHA-256(CK\|\|IK, 0x20 \|\| SNN \|\| len(SNN) \|\| SQN⊕AK \|\| 0x0006)`, for EAP-AKA' | TS 33.501 Annex A.3 |
 
 SQN increment is atomic in the database — the same `auc.sqn` column used by the 4G HSS is reused. With GeoRed the new value is sent to the other nodes.
 
@@ -279,7 +282,7 @@ curl -X PUT http://localhost:8080/api/v1/subscriber/1 \
   -d '{"imsi":"001010000000001","auc_id":1,"default_apn":1,"apn_list":"1","nssai":"[{\"sst\":1},{\"sst\":2,\"sd\":\"000001\"}]"}'
 ```
 
-### N12 — AUSF (5G AKA)
+### N12 — AUSF (5G AKA and EAP-AKA')
 
 With `5gc.ausf.enabled: true` the AMF can authenticate UEs through VectorCore itself. The AUSF is served by the shared SBI listener and gets its vectors from the UDM over N13 (`nudm-ueau`).
 
@@ -301,18 +304,20 @@ With discovery the AUSF:
 
 | Method | Path | Answer |
 |--------|------|--------|
-| POST | `/nausf-auth/v1/ue-authentications` | `201`, `application/3gppHal+json`: RAND, AUTN, HXRES* and the link for the confirmation. With `resynchronizationInfo` (RAND, AUTS): a new challenge after a synchronisation failure |
+| POST | `/nausf-auth/v1/ue-authentications` | `201`, `application/3gppHal+json`: `authType` `5G_AKA` with RAND, AUTN, HXRES* and the link `5g-aka`, or `EAP_AKA_PRIME` with an EAP packet and the link `eap-session`. With `resynchronizationInfo` (RAND, AUTS), for 5G AKA: a new challenge after a synchronisation failure |
 | PUT | `/nausf-auth/v1/ue-authentications/{authCtxId}/5g-aka-confirmation` | `200` with `AUTHENTICATION_SUCCESS`, SUPI and KSEAF, or `AUTHENTICATION_FAILURE`. `"resStar": null` reports a failure at the AMF |
+| POST | `/nausf-auth/v1/ue-authentications/{authCtxId}/eap-session` | EAP-AKA': `200` with the next EAP packet in `eapPayload` and `authResult`: `AUTHENTICATION_ONGOING` with the link for the response, `AUTHENTICATION_SUCCESS` with KSEAF, and the SUPI if the AMF gave a SUCI, or `AUTHENTICATION_FAILURE`. `"eapPayload": null`, no packet from the UE, is a failure |
 | POST | `/nausf-auth/v1/ue-authentications/deregister` | `204`: the keys of the UE's finished authentications are cleared, e.g. for a UDM after an authentication through another AUSF. `404` if there is none |
-| DELETE | `/nausf-auth/v1/ue-authentications/{authCtxId}/5g-aka-confirmation` | `204`: the authentication result is removed |
+| DELETE | `/nausf-auth/v1/ue-authentications/{authCtxId}/5g-aka-confirmation` or `.../eap-session` | `204`: the authentication result is removed |
 
 - Errors are `application/problem+json` with the causes of TS 29.509 table 6.1.7.3-1. A body that is not JSON by its `Content-Type`, or is compressed, gets `415`; a method no resource has (e.g. GET) `501`.
 - Only the home PLMN may be the serving network, unless `allowed_serving_plmns` lists others; else `403 SERVING_NETWORK_NOT_AUTHORIZED`. When the request has `3gpp-Sbi-Originating-Network-Id`, it must match the serving network name.
 - The result is reported to the UDM before the AMF gets its answer. If that fails, it is logged and the AMF still gets the result, with the key for a successful authentication (TS 33.501 §6.1.3.2.0).
 - A vector can be tried once. A UE has one authentication per serving network; a new one replaces it.
 - Authentications in progress are in memory for `auth_context_ttl`, at most `max_auth_contexts`. A restart loses them and the UE tries again. They are not replicated by GeoRed: `Location` and the link have this node's address (`5gc.sbi.advertise_address`), so that the confirmation reaches the same node.
+- EAP-AKA' (RFC 5448, RFC 4187): after a wrong response the UE first gets the notification "General failure", and EAP-Failure when it has answered that. A synchronisation failure is handled within the EAP session, once per authentication. A packet with a wrong identifier or type gets `400` and changes nothing. A UE that puts AT_KDF in its answer to the challenge is refused (RFC 5448 §3.2); the UE of UERANSIM 3.4.0 does that.
 - Disaster Roaming is refused (`403`). The CAG identifiers of a CAG cell go to the UDM; ours has no allowed CAG list in the subscription and refuses them (`403 AUTHENTICATION_REJECTED`).
-- Not supported: EAP-AKA' and the other EAP methods, `rg-authentications`, `prose-authentications`, SoR and UPU protection.
+- Not supported: EAP-TLS and EAP-TTLS, protected success indications and fast re-authentication of EAP-AKA', `rg-authentications`, `prose-authentications`, SoR and UPU protection.
 - VectorCore does not start with the AUSF and: no UDM and no `nrf_address`; `oauth2_enabled: true` without `oauth2_bypass` and no `nrf_address`, as the tokens for the UDM come from the NRF; TLS with the UDM in this process and no `udm_address`; or a UDM or PCF configured in the older top-level `udm:` / `pcf:` blocks.
 
 ### N36 — PCF policy data endpoints
@@ -1285,6 +1290,7 @@ Authentication Center  -- stores SIM credentials (Ki, OPc, AMF) used by Milenage
 | `esim` | bool | no | eSIM flag (default false) |
 | `algo` | string | no | Algorithm: `3`=Milenage (default), `1`/`2`/`4`=Comp128 variants |
 | `algorithm_profile_id` | int | no | FK -> Algorithm Profile (custom Milenage c/r constants). Omit or set null to use standard 3GPP Milenage. |
+| `authentication_method` | string | no | For 5G access: `5G_AKA` (default) or `EAP_AKA_PRIME`, which the AMF must support |
 | `last_modified` | string | auto | RFC 3339 timestamp (auto-set) |
 
 #### Endpoints
@@ -2062,11 +2068,12 @@ curl -s -X POST $BASE/subscriber \
 | GET | `/api/v1/oam/diameter/peers` | List connected Diameter peers |
 | GET | `/api/v1/oam/gsup/peers` | List connected GSUP peers |
 | GET | `/api/v1/oam/sbi/peers` | List connected and forwarded SBI peers |
-| POST | `/nausf-auth/v1/ue-authentications` | **5G N12** — AMF: start 5G AKA |
+| POST | `/nausf-auth/v1/ue-authentications` | **5G N12** — AMF: start an authentication |
 | PUT | `/nausf-auth/v1/ue-authentications/{authCtxId}/5g-aka-confirmation` | **5G N12** — AMF: confirm RES* |
+| POST | `/nausf-auth/v1/ue-authentications/{authCtxId}/eap-session` | **5G N12** — AMF: EAP response of the UE (EAP-AKA') |
 | POST | `/nausf-auth/v1/ue-authentications/deregister` | **5G N12/N13** — UDM: clear the keys of a UE |
-| DELETE | `/nausf-auth/v1/ue-authentications/{authCtxId}/5g-aka-confirmation` | **5G N12** — AMF: remove the authentication result |
-| POST | `/nudm-ueau/v{1,2}/{supi}/security-information/generate-auth-data` | **5G N13** — AUSF: generate 5G-AKA vectors |
+| DELETE | `/nausf-auth/v1/ue-authentications/{authCtxId}/5g-aka-confirmation` or `.../eap-session` | **5G N12** — AMF: remove the authentication result |
+| POST | `/nudm-ueau/v{1,2}/{supi}/security-information/generate-auth-data` | **5G N13** — AUSF: generate vectors for 5G AKA or EAP-AKA' |
 | POST | `/nudm-ueau/v{1,2}/{supi}/auth-events` | **5G N13** — AUSF: auth event notification |
 | GET | `/nudm-sdm/v{1,2}/{supi}/am-data` | **5G N8** — AMF: AM subscription data |
 | GET | `/nudm-sdm/v{1,2}/{supi}/sm-data` | **5G N10** — SMF: SM subscription data |
