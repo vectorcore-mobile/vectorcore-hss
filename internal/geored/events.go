@@ -82,6 +82,9 @@ type PayloadServingMME struct {
 	CellID            *string    `json:"cell_id,omitempty"`
 	ECI               *string    `json:"eci,omitempty"`
 	LocationTimestamp *time.Time `json:"location_timestamp,omitempty"`
+	// LocationCleared: this node has no last seen location, the peer deletes
+	// its own. Older nodes ignore it.
+	LocationCleared bool `json:"location_cleared,omitempty"`
 	// MMEPCSCFRestoration, see models.Subscriber.
 	MMEPCSCFRestoration *bool `json:"mme_pcscf_restoration,omitempty"`
 	// The MME's registration for SMS (TS 29.272 §5.2.1.1.3: the HSS "shall

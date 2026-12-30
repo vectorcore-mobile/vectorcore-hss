@@ -402,7 +402,7 @@ func (s *Store) UpdateServingMME(ctx context.Context, imsi string, update *repos
 		"sms_register_request":       update.SMSRegisterRequest,
 		"sms_registration_timestamp": update.SMSRegistrationTimestamp,
 	}
-	if update.MCC != nil {
+	if update.MCC != nil || update.ClearLocation {
 		updates["last_seen_mcc"] = update.MCC
 		updates["last_seen_mnc"] = update.MNC
 		updates["last_seen_tac"] = update.TAC

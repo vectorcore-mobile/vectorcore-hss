@@ -194,7 +194,10 @@ type ServingMMEUpdate struct {
 	MMEPCSCFRestoration      *bool // TS 29.272 table 7.3.10/2 bit 16
 	SMSRegisterRequest       *int
 	SMSRegistrationTimestamp *time.Time
-	// Location fields decoded from User-Location-Info AVP (optional).
+	// Location fields decoded from User-Location-Info AVP or, for a purge,
+	// from MME-Location-Information (optional). Without MCC the stored
+	// location is kept, or deleted with ClearLocation.
+	ClearLocation     bool
 	MCC               *string
 	MNC               *string
 	TAC               *string

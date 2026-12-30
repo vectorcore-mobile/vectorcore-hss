@@ -1075,6 +1075,32 @@
             <data type="Time" />
         </avp>
 
+        <avp name="EPS-Location-Information" code="1496" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+            <data type="Grouped">
+                <rule avp="MME-Location-Information" required="false" max="1"/>
+            </data>
+        </avp>
+
+        <avp name="MME-Location-Information" code="1600" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+            <data type="Grouped">
+                <rule avp="E-UTRAN-Cell-Global-Identity" required="false" max="1"/>
+                <rule avp="Tracking-Area-Identity" required="false" max="1"/>
+                <rule avp="Age-Of-Location-Information" required="false" max="1"/>
+            </data>
+        </avp>
+
+        <avp name="E-UTRAN-Cell-Global-Identity" code="1602" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+            <data type="OctetString" />
+        </avp>
+
+        <avp name="Tracking-Area-Identity" code="1603" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+            <data type="OctetString" />
+        </avp>
+
+        <avp name="Age-Of-Location-Information" code="1611" must="V" must-not="M" may-encrypt="N" vendor-id="10415">
+            <data type="Unsigned32" />
+        </avp>
+
         <avp name="PUA-Flags" code="1442" must="M,V" may-encrypt="N" vendor-id="10415">
             <data type="Unsigned32" />
         </avp>

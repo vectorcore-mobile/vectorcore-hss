@@ -108,6 +108,7 @@ func BuildSnapshot(ctx context.Context, store repository.Repository) (*Snapshot,
 					CellID:            s.LastSeenCellID,
 					ECI:               s.LastSeenECI,
 					LocationTimestamp:   s.LastLocationUpdateTimestamp,
+					LocationCleared:     s.LastSeenMCC == nil,
 					MMEPCSCFRestoration: s.MMEPCSCFRestoration,
 
 					MMENumberForMTSMS:        s.MMENumberForMTSMS,
@@ -221,8 +222,13 @@ func BuildSnapshot(ctx context.Context, store repository.Repository) (*Snapshot,
 // set has no timestamp. Nothing clears a serving SGSN or a P-CSCF.
 func addCleared(c *SnapshotCleared, s *models.Subscriber) {
 	if s.ServingMME == nil && s.ServingMMETimestamp != nil {
+		// The last known location is kept after a purge (TS 29.272
+		// §5.2.1.3.3).
 		c.ServingMMEs = append(c.ServingMMEs, PayloadServingMME{IMSI: s.IMSI, Timestamp: s.ServingMMETimestamp,
-			MMERegisteredForSMS: s.MMERegisteredForSMS})
+			MMERegisteredForSMS: s.MMERegisteredForSMS,
+			MCC:                 s.LastSeenMCC, MNC: s.LastSeenMNC, TAC: s.LastSeenTAC,
+			ENodeBID: s.LastSeenENodeBID, CellID: s.LastSeenCellID, ECI: s.LastSeenECI,
+			LocationTimestamp: s.LastLocationUpdateTimestamp, LocationCleared: s.LastSeenMCC == nil})
 	}
 	if s.ServingVLR == nil && s.ServingVLRTimestamp != nil {
 		c.ServingVLRs = append(c.ServingVLRs, PayloadServingVLR{IMSI: s.IMSI, Timestamp: s.ServingVLRTimestamp})
@@ -275,6 +281,7 @@ func applyServingMME(ctx context.Context, store repository.Repository, p Payload
 		CellID:            p.CellID,
 		ECI:               p.ECI,
 		LocationTimestamp: p.LocationTimestamp,
+		ClearLocation:     p.LocationCleared,
 		MMEPCSCFRestoration: p.MMEPCSCFRestoration,
 
 		MMENumberForMTSMS:        p.MMENumberForMTSMS,

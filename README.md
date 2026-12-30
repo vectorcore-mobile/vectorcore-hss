@@ -36,7 +36,7 @@ networks, written in Go.
 |---------|-----------|-------------|
 | AIR / AIA | MME -> HSS | Authentication-Information - generates Milenage EUTRAN vectors (RAND, XRES, AUTN, KASME). Supports 1-5 vectors per request and SQN re-synchronisation via AUTS. |
 | ULR / ULA | MME -> HSS | Update-Location - registers the serving MME; returns full Subscription-Data (UE-AMBR, NAM, MSISDN, APN-Configuration-Profile with per-APN QoS). |
-| PUR / PUA | MME -> HSS | Purge-UE - clears the serving MME on UE detach. |
+| PUR / PUA | MME -> HSS | Purge-UE - clears the serving MME on UE detach; stores the last known location if the MME sends it, until the UE registers again. |
 | NOR / NOA | MME -> HSS | Notify - handles flags-only UE state changes (e.g. UE reachability, MPS registration). |
 | CLR / CLA | HSS -> MME | Cancel-Location - sent to the old MME when a subscriber re-attaches to a new one. |
 | IDR / IDA | HSS -> MME | Insert-Subscriber-Data - pushes updated subscription data to the serving MME. |
