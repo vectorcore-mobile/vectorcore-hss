@@ -46,7 +46,6 @@ func TestN5BindsNewestSMPolicy(t *testing.T) {
 	if code, _, raw := l.do(http.MethodPost, strings.TrimPrefix(old, l.pcfURL)+"/update", "application/json", `{}`); code != http.StatusOK {
 		t.Fatalf("update: %d %s", code, raw)
 	}
-	l.expectSMF() // the answer repeated as a notification
 	l.createAppSession("mo_invite.json")
 	if n := l.expectSMF(); n.path != "/new/update" {
 		t.Fatalf("bound to %s, want /new/update", n.path)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -115,16 +116,6 @@ type smPolicyAssociation struct {
 // defaultSessRuleID names the session rule every decision has.
 const defaultSessRuleID = "sess-default"
 
-type smPolicyNotification struct {
-	ResourceURI      string            `json:"resourceUri"`
-	SmPolicyDecision *smPolicyDecision `json:"smPolicyDecision,omitempty"`
-}
-
-type smPolicyTerminationNotification struct {
-	ResourceURI string `json:"resourceUri"`
-	Cause       string `json:"cause"`
-}
-
 type smPolicyUpdateData struct {
 	Supi                    *string          `json:"supi,omitempty"`
 	Gpsi                    *string          `json:"gpsi,omitempty"`
@@ -163,11 +154,7 @@ func (s *Server) handleSMPolicyCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	assoc, err := s.buildAssociation(r.Context(), in)
 	if err != nil {
-		if err == repository.ErrNotFound {
-			http.Error(w, `{"cause":"USER_UNKNOWN"}`, http.StatusNotFound)
-			return
-		}
-		http.Error(w, `{"cause":"SYSTEM_FAILURE"}`, http.StatusInternalServerError)
+		writePolicyError(w, err)
 		return
 	}
 	location := absoluteAssociationURL(r, assoc.ID)
@@ -214,7 +201,7 @@ func (s *Server) handleSMPolicyUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	refreshed, err := s.buildAssociation(r.Context(), nextContext)
 	if err != nil {
-		http.Error(w, `{"cause":"SYSTEM_FAILURE"}`, http.StatusInternalServerError)
+		writePolicyError(w, err)
 		return
 	}
 	refreshed.ID, refreshed.seq = id, assoc.seq
@@ -224,11 +211,9 @@ func (s *Server) handleSMPolicyUpdate(w http.ResponseWriter, r *http.Request) {
 	s.assocMu.Unlock()
 	// The decision rebuilt from the DB carries no N5 rules; keep them so the
 	// SMF's view of the session matches ours.
+	// TS 29.512 §4.2.4.2: the updated policies go "in the "200 OK"
+	// response"; there is no notification beside it.
 	decision := s.decisionWithAppRules(refreshed)
-	s.notifySMPolicyUpdate(r.Context(), refreshed.Context.NotificationURI, smPolicyNotification{
-		ResourceURI:      absoluteAssociationURL(r, id),
-		SmPolicyDecision: &decision,
-	})
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(decision)
@@ -237,20 +222,35 @@ func (s *Server) handleSMPolicyUpdate(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSMPolicyDelete(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "smPolicyId")
 	s.assocMu.Lock()
-	defer s.assocMu.Unlock()
-	if _, ok := s.associations[id]; !ok {
+	_, ok := s.associations[id]
+	delete(s.associations, id)
+	s.assocMu.Unlock()
+	if !ok {
 		http.Error(w, `{"cause":"CONTEXT_NOT_FOUND"}`, http.StatusNotFound)
 		return
 	}
-	assoc := s.associations[id]
-	delete(s.associations, id)
-	s.notifySMPolicyTerminate(r.Context(), assoc.Context.NotificationURI, smPolicyTerminationNotification{
-		ResourceURI: absoluteAssociationURL(r, id),
-		Cause:       "UNSPECIFIED",
-	})
+	// TS 29.512 §4.2.5.2: the SMF gets the "204 No Content" and nothing else.
+	// {notificationUri}/terminate is for a termination that the PCF asks for,
+	// and this Delete is what the SMF would answer it with (§4.2.3.3).
+	//
 	// The PDU session is gone, so are its N5 app sessions.
 	s.terminateAppSessionsFor(id)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// writePolicyError answers a request no policy can be made for. TS 29.512
+// §4.2.2.2, §5.7.3: 400 USER_UNKNOWN for an unknown supi, 400
+// ERROR_INITIAL_PARAMETERS when "subscriber information needed by the PCF for
+// rule selection is ... not available", here the DNN's APN record.
+func writePolicyError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, policy.ErrUserUnknown):
+		writeProblem(w, http.StatusBadRequest, "USER_UNKNOWN", "")
+	case errors.Is(err, repository.ErrNotFound):
+		writeProblem(w, http.StatusBadRequest, "ERROR_INITIAL_PARAMETERS", "no APN record for the DNN")
+	default:
+		writeProblem(w, http.StatusInternalServerError, "SYSTEM_FAILURE", "")
+	}
 }
 
 func (s *Server) buildAssociation(ctx context.Context, in smPolicyContextData) (*smPolicyAssociation, error) {
@@ -429,14 +429,6 @@ func chargingDecision(chgID string, ratingGroup *int, chargingCharacteristics st
 		decision.RatingGroup = &rg
 	}
 	return decision
-}
-
-func (s *Server) notifySMPolicyUpdate(ctx context.Context, target string, payload smPolicyNotification) {
-	s.notifySMPolicy(ctx, notificationTarget(target, "update"), payload)
-}
-
-func (s *Server) notifySMPolicyTerminate(ctx context.Context, target string, payload smPolicyTerminationNotification) {
-	s.notifySMPolicy(ctx, notificationTarget(target, "terminate"), payload)
 }
 
 func (s *Server) notifySMPolicy(ctx context.Context, target string, payload any) {

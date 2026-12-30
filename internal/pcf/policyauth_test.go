@@ -162,6 +162,9 @@ func (l *n5Lab) expectSMF() smfNotify {
 		l.t.Fatalf("decode SMF notify: %v %s", err, cb.Body)
 	}
 	n.path, n.raw = cb.Path, cb.Body
+	if !strings.HasPrefix(cb.UserAgent, "PCF-") {
+		l.t.Errorf("User-Agent %q, want PCF-<instance>", cb.UserAgent)
+	}
 	return n
 }
 

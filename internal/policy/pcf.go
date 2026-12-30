@@ -2,6 +2,7 @@ package policy
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 
@@ -9,6 +10,9 @@ import (
 	"github.com/svinson1121/vectorcore-hss/internal/repository"
 	"github.com/svinson1121/vectorcore-hss/internal/sbi"
 )
+
+// ErrUserUnknown: there is no subscriber with the SUPI.
+var ErrUserUnknown = errors.New("unknown SUPI")
 
 type SessionPolicy struct {
 	Supi                    string
@@ -47,6 +51,9 @@ type PolicyFlow struct {
 
 func ResolveSessionPolicy(ctx context.Context, store repository.Repository, supi, dnn string) (*SessionPolicy, error) {
 	sub, err := store.GetSubscriberByIMSI(ctx, normalizeSUPI(supi))
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil, ErrUserUnknown
+	}
 	if err != nil {
 		return nil, err
 	}

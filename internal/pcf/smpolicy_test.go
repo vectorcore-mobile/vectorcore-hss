@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -14,8 +13,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"go.uber.org/zap"
-	"golang.org/x/net/http2"
-	"golang.org/x/net/http2/h2c"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
@@ -177,91 +174,35 @@ func TestSMPolicyLifecycle(t *testing.T) {
 	}
 }
 
-func TestSMPolicyUpdateAndDeleteNotifyCallback(t *testing.T) {
-	s, db := newTestPCFServer(t)
-	seedPCFPolicyData(t, db)
+// TS 29.512 §4.2.4.2, §4.2.5.2: the SMF's own Update and Delete are answered
+// and nothing is sent to its notificationUri.
+func TestSMPolicyUpdateAndDeleteSendNoNotification(t *testing.T) {
+	l := newN5Lab(t)
+	loc := strings.TrimPrefix(l.createSMPolicy(ueA, "ims", "/smf"), l.pcfURL)
+	code, _, raw := l.do(http.MethodPost, loc+"/update", "application/json", `{"suppFeat":"abc"}`)
+	if code != http.StatusOK || !bytes.Contains(raw, []byte(`"suppFeat":"abc"`)) {
+		t.Fatalf("update: %d %s, want the decision", code, raw)
+	}
+	if code, _, raw := l.do(http.MethodPost, loc+"/delete", "application/json", `{}`); code != http.StatusNoContent {
+		t.Fatalf("delete: %d %s", code, raw)
+	}
+	expectNone(t, l.smf, "SMF")
+	if code, _, _ := l.do(http.MethodPost, loc+"/delete", "application/json", `{}`); code != http.StatusNotFound {
+		t.Fatalf("second delete: %d, want 404", code)
+	}
+}
 
-	callbacks := make(chan callbackCapture, 2)
-	cbHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		defer r.Body.Close()
-		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			t.Errorf("read callback: %v", err)
-			w.WriteHeader(http.StatusBadRequest)
-			return
+// TS 29.512 §4.2.2.2, §5.7.3.
+func TestSMPolicyCreateErrors(t *testing.T) {
+	l := newN5Lab(t)
+	for cause, body := range map[string]string{
+		"USER_UNKNOWN":             `{"supi":"imsi-001010000000099","dnn":"ims","pduSessionId":5}`,
+		"ERROR_INITIAL_PARAMETERS": `{"supi":"imsi-001010000000001","dnn":"nowhere","pduSessionId":5}`,
+	} {
+		code, _, raw := l.do(http.MethodPost, "/npcf-smpolicycontrol/v1/sm-policies", "application/json", body)
+		if code != http.StatusBadRequest || !bytes.Contains(raw, []byte(cause)) {
+			t.Errorf("got %d %s, want 400 %s", code, raw, cause)
 		}
-		callbacks <- callbackCapture{Path: r.URL.Path, UserAgent: r.Header.Get("User-Agent"), Body: append(json.RawMessage(nil), body...)}
-		w.WriteHeader(http.StatusNoContent)
-	})
-	cbServer := httptest.NewUnstartedServer(h2c.NewHandler(cbHandler, &http2.Server{}))
-	cbServer.EnableHTTP2 = true
-	cbServer.Start()
-	defer cbServer.Close()
-
-	r := chi.NewRouter()
-	s.mountRoutes(r)
-
-	createBody := smPolicyContextData{
-		Supi:            "imsi-001010000000001",
-		Dnn:             "internet",
-		PduSessionID:    10,
-		NotificationURI: cbServer.URL + "/sm-policy-notify",
-	}
-	raw, _ := json.Marshal(createBody)
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/npcf-smpolicycontrol/v1/sm-policies", bytes.NewReader(raw))
-	r.ServeHTTP(rec, req)
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("create status: got %d body=%s", rec.Code, rec.Body.String())
-	}
-	loc := rec.Header().Get("Location")
-
-	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, loc+"/update", bytes.NewReader([]byte(`{"suppFeat":"abc"}`)))
-	r.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("update status: got %d body=%s", rec.Code, rec.Body.String())
-	}
-	updateCB := mustReceiveCallback(t, callbacks)
-	if updateCB.Path != "/sm-policy-notify/update" {
-		t.Fatalf("unexpected callback path: %q", updateCB.Path)
-	}
-	if !strings.HasPrefix(updateCB.UserAgent, "PCF-") {
-		t.Fatalf("unexpected callback user-agent: %q", updateCB.UserAgent)
-	}
-	var updateBody smPolicyNotification
-	if err := json.Unmarshal(updateCB.Body, &updateBody); err != nil {
-		t.Fatalf("decode update callback body: %v body=%s", err, string(updateCB.Body))
-	}
-	if updateBody.SmPolicyDecision == nil {
-		t.Fatalf("expected update callback decision: %#v", updateBody)
-	}
-	if updateBody.SmPolicyDecision.SuppFeat != "abc" {
-		t.Fatalf("unexpected callback suppFeat: %q", updateBody.SmPolicyDecision.SuppFeat)
-	}
-	if !strings.Contains(updateBody.ResourceURI, "/npcf-smpolicycontrol/v1/sm-policies/") {
-		t.Fatalf("unexpected callback resource URI: %q", updateBody.ResourceURI)
-	}
-
-	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, loc+"/delete", nil)
-	r.ServeHTTP(rec, req)
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("delete status: got %d body=%s", rec.Code, rec.Body.String())
-	}
-	deleteCB := mustReceiveCallback(t, callbacks)
-	if deleteCB.Path != "/sm-policy-notify/terminate" {
-		t.Fatalf("unexpected delete callback path: %q", deleteCB.Path)
-	}
-	var deleteBody smPolicyTerminationNotification
-	if err := json.Unmarshal(deleteCB.Body, &deleteBody); err != nil {
-		t.Fatalf("decode delete callback body: %v body=%s", err, string(deleteCB.Body))
-	}
-	if deleteBody.Cause != "UNSPECIFIED" {
-		t.Fatalf("unexpected termination cause: %q", deleteBody.Cause)
-	}
-	if !strings.Contains(deleteBody.ResourceURI, "/npcf-smpolicycontrol/v1/sm-policies/") {
-		t.Fatalf("unexpected delete resource URI: %q", deleteBody.ResourceURI)
 	}
 }
 
