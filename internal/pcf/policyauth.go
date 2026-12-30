@@ -156,6 +156,10 @@ func (s *Server) handleAppSessionCreate(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	if refusedFilter(w, req.MedComponents) {
+		return
+	}
+
 	id := newContextID()
 	rules, err := buildAppRules(id, req.MedComponents)
 	if err != nil {
@@ -262,6 +266,9 @@ func (s *Server) handleAppSessionPatch(w http.ResponseWriter, r *http.Request) {
 			}
 			next.SeveralDialogues = ind != nil && *ind == "SEVERAL_DIALOGUES"
 		}
+	}
+	if refusedFilter(w, next.Req.MedComponents) {
+		return
 	}
 	rules, err := buildAppRules(id, next.Req.MedComponents)
 	if err != nil {
@@ -545,6 +552,31 @@ func buildAppRules(appID string, comps map[string]*mediaComponent) (map[string]a
 		}
 	}
 	return rules, nil
+}
+
+// refusedFilter answers a request whose flow descriptions break a
+// restriction. TS 29.514 §5.7.3: 400 FILTER_RESTRICTIONS, "the IP flow
+// descriptions cannot be handled by the PCF because the restrictions defined
+// in clause 5.3.8 of 3GPP TS 29.214 are not observed", for POST and PATCH.
+func refusedFilter(w http.ResponseWriter, comps map[string]*mediaComponent) bool {
+	for key, mc := range comps {
+		if mc == nil {
+			continue
+		}
+		for k, sc := range mc.MedSubComps {
+			if sc == nil {
+				continue
+			}
+			for _, fd := range sc.FDescs {
+				if r := policy.FilterRestriction(fd); r != "" {
+					writeProblem(w, http.StatusBadRequest, "FILTER_RESTRICTIONS",
+						fmt.Sprintf("medComponents.%s.medSubComps.%s: %q: %s", key, k, fd, r))
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // mediaBandwidth picks the component's bandwidth (else the largest

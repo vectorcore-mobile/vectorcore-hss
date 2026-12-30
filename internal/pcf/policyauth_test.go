@@ -455,3 +455,25 @@ func TestNRFProfileAllowsPCSCF(t *testing.T) {
 	}
 	t.Fatalf("allowedNfTypes %v without PCSCF", allowedNFTypes)
 }
+
+// TS 29.514 §5.7.3 with TS 29.214 §5.3.8; a refused PATCH changes nothing.
+func TestN5FilterRestrictions(t *testing.T) {
+	l := newN5Lab(t)
+	l.createSMPolicy(ueA, "ims", "/smf")
+	call := l.fixture("mo_invite.json")
+	id := l.createAppSession("mo_invite.json")
+	l.expectSMF()
+	for name, body := range map[string]string{
+		"deny":       strings.Replace(call, "permit in 17", "deny in 17", 1),
+		"port range": strings.Replace(call, "10.46.0.27 40000", "10.46.0.27 40000-40001", 1),
+		"assigned":   strings.Replace(call, "to 10.46.0.26 50000", "to assigned 50000", 1),
+	} {
+		for method, path := range map[string]string{http.MethodPost: appSessionsPath, http.MethodPatch: appSessionsPath + "/" + id} {
+			code, _, raw := l.do(method, path, "application/json", body)
+			if code != http.StatusBadRequest || !bytes.Contains(raw, []byte(`"FILTER_RESTRICTIONS"`)) {
+				t.Errorf("%s %s: got %d %s, want 400 FILTER_RESTRICTIONS", name, method, code, raw)
+			}
+		}
+	}
+	expectNone(t, l.smf, "SMF")
+}
