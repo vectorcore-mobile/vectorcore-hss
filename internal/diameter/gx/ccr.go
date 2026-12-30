@@ -40,13 +40,17 @@ func (h *Handlers) CCR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	// Framed-IPv6-Prefix (RFC 3162) gives the PDN's IPv6 /64, the Rx binding
 	// key for IPv6 (TS 29.213 §4).
 	ueIPv6Prefix, _ := avputil.IPv6BindingKey(avputil.FramedIPv6PrefixRaw(msg))
-	if ueIP == "" || ueIPv6Prefix == "" {
+	var storedAccess models.AccessInfo
+	if ueIP == "" || ueIPv6Prefix == "" || reqType == CCRequestTypeUpdate {
 		if stored, err := h.store.GetServingAPNBySession(ctx, sessionID); err == nil {
 			if ueIP == "" && stored.UEIP != nil {
 				ueIP = *stored.UEIP
 			}
 			if ueIPv6Prefix == "" && stored.UEIPv6Prefix != nil {
 				ueIPv6Prefix = *stored.UEIPv6Prefix
+			}
+			if reqType == CCRequestTypeUpdate {
+				storedAccess = stored.AccessInfo
 			}
 		}
 	}
@@ -91,6 +95,13 @@ func (h *Handlers) CCR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		}
 	}
 
+	access := accessReport(msg, storedAccess)
+	if reqType == CCRequestTypeInitial {
+		for _, a := range EventTriggers() {
+			ans.AddAVP(a)
+		}
+	}
+
 	// CCR-I or CCR-U: look up subscriber and APN, install policy.
 	imsi := extractIMSI(ccr.SubscriptionIDs)
 	apnName := stripAPNFQDN(string(ccr.CalledStationID))
@@ -117,7 +128,11 @@ func (h *Handlers) CCR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		nowStr := now.Format(time.RFC3339)
 		pgwHost := string(ccr.OriginHost)
 		pgwRealm := string(ccr.OriginRealm)
-		ratStr := ratTypeName(int(ccr.RATType))
+		rat := 0
+		if access.Info.RATType != nil {
+			rat = *access.Info.RATType
+		}
+		ratStr := ratTypeName(rat)
 		rec := &models.EmergencySubscriber{
 			IMSI:                &imsi,
 			ServingPGW:          &pgwHost,
@@ -244,10 +259,11 @@ func (h *Handlers) CCR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 			ServingPGWPeer:      &pgwHost,
 			LastModified:        now.Format(time.RFC3339),
 			PCEFRestoration:     pcefRestoration,
+			AccessInfo:          access.Info,
 		}
 		if err := h.store.UpsertServingAPN(ctx, record); err != nil {
 			h.log.Error("gx: CCR failed to upsert serving_apn", zap.Error(err))
-		} else if reqType == CCRequestTypeInitial {
+		} else if reqType == CCRequestTypeInitial || access.AccessChanged || access.ChargingIDChanged {
 			apnIDPtr := &apnID
 			apnNamePtr := &apnName
 			h.pub.PublishGxSessionAdd(geored.PayloadGxSessionAdd{
@@ -264,8 +280,14 @@ func (h *Handlers) CCR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 				UEIPv6Prefix:    ueIPv6PrefixPtr,
 				IPVersion:       ipVersion,
 				Timestamp:       &now,
+				AccessInfo:      access.Info,
 			})
 		}
+	}
+
+	if reqType == CCRequestTypeUpdate && h.onAccessReport != nil &&
+		(access.AccessChanged || access.ChargingIDChanged || len(access.ChargingIDs) > 0) {
+		h.onAccessReport(sessionID, access)
 	}
 
 	// Result-Code goes last, matching PyHSS behaviour.

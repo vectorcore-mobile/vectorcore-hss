@@ -2,6 +2,7 @@ package geored
 
 import (
 	"context"
+	"reflect"
 	"testing"
 	"time"
 
@@ -18,7 +19,12 @@ func gxPayload(sid, peer string, ts *time.Time) PayloadGxSessionAdd {
 	return PayloadGxSessionAdd{PCRFSessionID: sid, IMSI: geoIMSI, APNID: &apn, APNName: sp("ims"),
 		PGWIP: sp("192.0.2.1:3868"), UEIP: sp("10.46.0.26"), PCEFRestoration: &restoration,
 		PGWPeer: sp(peer), PGWRealm: sp("epc.mnc001.mcc001.3gppnetwork.org"), UEIPv6Prefix: sp("2001:db8:1:2::/64"),
-		IPVersion: 3, Timestamp: ts}
+		IPVersion: 3, Timestamp: ts, AccessInfo: gxAccess()}
+}
+
+func gxAccess() models.AccessInfo {
+	ipcan, rat := 5, 1004
+	return models.AccessInfo{IPCANType: &ipcan, RATType: &rat, ChargingID: sp("00000001"), ChargingAddress: sp("192.0.2.1")}
 }
 
 // requireGx checks what an Rx session binding and the Gx RAR need (TS 29.213
@@ -40,6 +46,10 @@ func requireGx(t *testing.T, name string, st *postgres.Store, sid, peer string, 
 			r.ServingPGW == nil || r.PCEFRestoration == nil || !*r.PCEFRestoration ||
 			r.ServingPGWTimestamp == nil || !r.ServingPGWTimestamp.Equal(ts) {
 			t.Fatalf("%s: got %+v", name, r)
+		}
+		// What Rx tells the AF about the access (TS 29.214 §4.4.1).
+		if !reflect.DeepEqual(r.AccessInfo, gxAccess()) {
+			t.Fatalf("%s: access %+v", name, r.AccessInfo)
 		}
 	}
 }

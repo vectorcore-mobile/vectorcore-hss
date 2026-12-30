@@ -146,6 +146,29 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
       </data>
     </avp>
 
+    <!-- TS 29.214 §5.3.2 to §5.3.4; the access types are those of TS 29.212 -->
+    <avp name="Access-Network-Charging-Address" code="501" must="M,V" may="-" must-not="-" may-encrypt="Y" vendor-id="10415">
+      <data type="Address"/>
+    </avp>
+    <avp name="Access-Network-Charging-Identifier" code="502" must="M,V" may="-" must-not="-" may-encrypt="Y" vendor-id="10415">
+      <data type="Grouped">
+        <rule avp="Access-Network-Charging-Identifier-Value" required="true" max="1"/>
+        <rule avp="Flows" required="false"/>
+      </data>
+    </avp>
+    <avp name="Access-Network-Charging-Identifier-Value" code="503" must="M,V" may="-" must-not="-" may-encrypt="Y" vendor-id="10415">
+      <data type="OctetString"/>
+    </avp>
+    <avp name="IP-CAN-Type" code="1027" must="M,V" may="-" must-not="-" may-encrypt="Y" vendor-id="10415">
+      <data type="Enumerated"/>
+    </avp>
+    <avp name="RAT-Type" code="1032" must="V" may="-" must-not="M" may-encrypt="Y" vendor-id="10415">
+      <data type="Enumerated"/>
+    </avp>
+    <avp name="AN-GW-Address" code="1050" must="V" may="-" must-not="M" may-encrypt="Y" vendor-id="10415">
+      <data type="Address"/>
+    </avp>
+
     <avp name="AF-Application-Identifier" code="504" must="V" may="M" must-not="-" may-encrypt="Y" vendor-id="10415">
       <data type="OctetString"/>
     </avp>

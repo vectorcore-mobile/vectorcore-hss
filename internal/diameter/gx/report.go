@@ -18,8 +18,11 @@ const (
 	PCCRuleStatusInactive            = 1
 	PCCRuleStatusTemporarilyInactive = 2
 
-	// Event-Trigger SUCCESSFUL_RESOURCE_ALLOCATION (§5.3.7).
+	// Event-Trigger values (§5.3.7).
 	EventTriggerSuccessfulResourceAllocation = 22
+	eventTriggerRATChange                    = 2
+	eventTriggerIPCANChange                  = 7
+	eventTriggerChargingCorrelationExchange  = 28
 	// Resource-Allocation-Notification ENABLE_NOTIFICATION (§5.3.50).
 	ResourceAllocationNotificationEnable = 0
 )

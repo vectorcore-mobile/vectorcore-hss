@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"hash/fnv"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/svinson1121/vectorcore-hss/internal/diameter/avputil"
 	"github.com/svinson1121/vectorcore-hss/internal/diameter/gx"
+	"github.com/svinson1121/vectorcore-hss/internal/models"
 	"github.com/svinson1121/vectorcore-hss/internal/policy"
 	"github.com/svinson1121/vectorcore-hss/internal/repository"
 )
@@ -69,8 +71,12 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 	h.mu.Unlock()
 
 	var gxSessionID, pgwPeer, pgwRealm string
+	var access models.AccessInfo
 	if modification {
 		gxSessionID, pgwPeer, pgwRealm = prev.gxSessionID, prev.pgwPeer, prev.pgwRealm
+		if rec, err := h.store.GetServingAPNBySession(ctx, gxSessionID); err == nil {
+			access = rec.AccessInfo
+		}
 		h.log.Debug("rx: AAR modifies Rx session", zap.String("subscriber", identity),
 			zap.String("gx_session", gxSessionID))
 	} else {
@@ -94,7 +100,7 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 			addNegotiatedFeatures(ans, offered)
 			return ans, nil
 		}
-		gxSessionID, pgwPeer = *gxRec.PCRFSessionID, *gxRec.ServingPGWPeer
+		gxSessionID, pgwPeer, access = *gxRec.PCRFSessionID, *gxRec.ServingPGWPeer, gxRec.AccessInfo
 		if gxRec.ServingPGWRealm != nil {
 			pgwRealm = *gxRec.ServingPGWRealm
 		}
@@ -129,6 +135,8 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		if cur, ok := h.sessions[sessionID]; ok {
 			sess.actions = cur.actions
 			sess.forked = cur.forked
+			sess.chargingIDs = maps.Clone(cur.chargingIDs)
+			sess.chargingIDSent = cur.chargingIDSent
 			for n, mc := range cur.components {
 				sess.components[n] = mc
 			}
@@ -149,6 +157,7 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		// Gone at the AF's own request: not reported to it later.
 		delete(sess.components, n)
 		delete(sess.allocated, n)
+		delete(sess.chargingIDs, n)
 	}
 	for _, r := range rules {
 		ruleDefs = append(ruleDefs, buildRxRuleDefinition(r))
@@ -163,14 +172,29 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		}
 		sess.components[n] = ruleComponents[n]
 	}
+	_, haveID := sessionChargingID(access)
+	giveID := haveID && !sess.chargingIDSent
+	if giveID {
+		sess.chargingIDSent = true
+	}
 	h.sessions[sessionID] = sess
+	// The AF wants the charging identifiers and the session has none: ask for
+	// those of the rules (TS 29.212 §4.5.4.4). The event trigger stays as long
+	// as an Rx session of the Gx session needs it.
+	ruleIDs := sess.actions[specificActionChargingCorrelationExchange] && !haveID
+	idTrigger := ruleIDs
+	for _, s := range h.sessions {
+		if s.gxSessionID == gxSessionID && s.actions[specificActionChargingCorrelationExchange] {
+			idTrigger = true
+		}
+	}
 	h.mu.Unlock()
 
 	// The RAR goes out once the session holds its rules, so that a report
 	// the PCEF sends right away finds them.
 	if len(ruleDefs) > 0 {
 		var err error
-		wait, err = h.sendGxRAR(pgwPeer, pgwRealm, gxSessionID, ruleDefs, removed)
+		wait, err = h.sendGxRAR(pgwPeer, pgwRealm, gxSessionID, ruleDefs, removed, gx.RuleEventTriggers(idTrigger), ruleIDs)
 		if err != nil {
 			h.log.Error("rx: AAR Gx RAR failed", zap.String("subscriber", identity), zap.Error(err))
 		} else {
@@ -192,6 +216,7 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		// The first answer of the Rx session (TS 29.214 §5.4.1).
 		addNegotiatedFeatures(ans, offered)
 	}
+	addAccessInfo(ans, access, giveID)
 	if len(ruleNames) == 0 {
 		return ans, nil
 	}
@@ -455,13 +480,13 @@ func (h *Handlers) STR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 // previously set. In addition the PCRF shall install the rules that need
 // resource allocation confirmation by including the
 // Resource-Allocation-Notification AVP with the value ENABLE_NOTIFICATION
-// (0) within the corresponding Charging-Rule-Install AVP." The PCRF provides
-// no other event trigger, and "the PCRF shall provide the new complete list
-// of applicable event triggers" (§4.5.3), so the list is this one value.
+// (0) within the corresponding Charging-Rule-Install AVP." triggers is the
+// complete list of event triggers (§4.5.3), and chargingIDs asks for the
+// charging identifier of the rules (§4.5.4.4).
 //
 // The rules in removed are removed by the same RAR. It returns a function that
 // waits for the RAA.
-func (h *Handlers) sendGxRAR(pgwPeer, pgwRealm, gxSessionID string, ruleDefs []*diam.AVP, removed []string) (func() (*diam.Message, error), error) {
+func (h *Handlers) sendGxRAR(pgwPeer, pgwRealm, gxSessionID string, ruleDefs []*diam.AVP, removed []string, triggers []*diam.AVP, chargingIDs bool) (func() (*diam.Message, error), error) {
 	conn, ok := h.peers.GetConn(pgwPeer)
 	if !ok {
 		return nil, fmt.Errorf("PGW peer %q not connected", pgwPeer)
@@ -478,12 +503,17 @@ func (h *Handlers) sendGxRAR(pgwPeer, pgwRealm, gxSessionID string, ruleDefs []*
 	if pgwRealm != "" {
 		msg.NewAVP(avp.DestinationRealm, avp.Mbit, 0, datatype.DiameterIdentity(pgwRealm))
 	}
-	msg.NewAVP(gx.AVPEventTrigger, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Enumerated(gx.EventTriggerSuccessfulResourceAllocation))
+	for _, a := range triggers {
+		msg.AddAVP(a)
+	}
 	if len(removed) > 0 {
 		msg.AddAVP(chargingRuleRemove(removed))
 	}
 	install := append(append([]*diam.AVP{}, ruleDefs...),
 		diam.NewAVP(gx.AVPResourceAllocationNotification, avp.Vbit, Vendor3GPP, datatype.Enumerated(gx.ResourceAllocationNotificationEnable)))
+	if chargingIDs {
+		install = append(install, diam.NewAVP(gx.AVPChargingCorrelationIndicator, avp.Vbit, Vendor3GPP, datatype.Enumerated(gx.ChargingIdentifierRequired)))
+	}
 	msg.NewAVP(avpGxChargingRuleInstall, avp.Mbit|avp.Vbit, Vendor3GPP, &diam.GroupedAVP{AVP: install})
 
 	return h.send(conn, msg, gxSessionID)

@@ -167,6 +167,7 @@ type GeoredServingAPN struct {
 	UEIPv6Prefix    *string
 	IPVersion       int
 	Timestamp       *time.Time // ServingPGWTimestamp
+	models.AccessInfo
 }
 
 // StoredTimestampRule says when an update of replicated state may replace the

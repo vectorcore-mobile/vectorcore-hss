@@ -205,6 +205,7 @@ func BuildSnapshot(ctx context.Context, store repository.Repository) (*Snapshot,
 				UEIPv6Prefix:    s.UEIPv6Prefix,
 				IPVersion:       s.IPVersion,
 				Timestamp:       s.Timestamp,
+				AccessInfo:      s.AccessInfo,
 			})
 		}
 	}
@@ -365,6 +366,7 @@ func applyGxSessionAdd(ctx context.Context, store repository.Repository, p Paylo
 		ServingPGWRealm:     p.PGWRealm,
 		ServingPGWPeer:      p.PGWPeer,
 		PCEFRestoration:     p.PCEFRestoration,
+		AccessInfo:          p.AccessInfo,
 	}
 	if p.APNID != nil {
 		rec.APNID = *p.APNID

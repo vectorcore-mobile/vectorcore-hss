@@ -2,6 +2,7 @@ package rx
 
 import (
 	"bytes"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -223,9 +224,10 @@ func TestGxRARAsksForAllocationConfirmation(t *testing.T) {
 		t.Fatalf("%d Gx RARs", len(rt.pgw.sent))
 	}
 	rar := rt.pgw.sent[0]
-	et, _ := rar.FindAVPs(gx.AVPEventTrigger, Vendor3GPP)
-	if len(et) != 1 || et[0].Data.(datatype.Enumerated) != gx.EventTriggerSuccessfulResourceAllocation {
-		t.Fatalf("Event-Trigger %v, want only SUCCESSFUL_RESOURCE_ALLOCATION (22)", et)
+	// The complete list (§4.5.3): RAT_CHANGE, IP-CAN_CHANGE,
+	// SUCCESSFUL_RESOURCE_ALLOCATION.
+	if et := enums(rar, gx.AVPEventTrigger); !slices.Equal(et, []int{2, 7, 22}) {
+		t.Fatalf("Event-Trigger %v, want [2 7 22]", et)
 	}
 	install, _ := rar.FindAVP(avpGxChargingRuleInstall, Vendor3GPP)
 	found := false

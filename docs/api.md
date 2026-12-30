@@ -878,6 +878,10 @@ Tracks active PGW sessions per subscriber+APN. **Read-only via API**  -- records
 | `serving_pgw_timestamp` | string | Timestamp of last Gx CCR-I/CCR-U |
 | `serving_pgw_realm` | string | P-GW Diameter realm |
 | `serving_pgw_peer` | string | P-GW Diameter Origin-Host |
+| `ip_can_type` | int | IP-CAN-Type of the session (TS 29.212 §5.3.27; 5 = 3GPP-EPS, 6 = Non-3GPP-EPS) |
+| `rat_type` | int | RAT-Type (TS 29.212 §5.3.31; 0 = WLAN, 1004 = E-UTRAN) |
+| `charging_id` | string | Access network charging identifier (hex), when it applies to the whole session |
+| `charging_address` | string | Access-Network-Charging-Address |
 | `last_modified` | string | RFC 3339 timestamp (auto-set) |
 
 #### Endpoints

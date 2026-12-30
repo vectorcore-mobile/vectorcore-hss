@@ -31,6 +31,9 @@ type Handlers struct {
 	// onRuleReport is told about the Charging-Rule-Reports of each CCR-U,
 	// so Rx can inform the AF (TS 29.214 §4.4.6.2).
 	onRuleReport func(gxSessionID string, reports []RuleReport)
+	// onAccessReport is told about the access information of each CCR-U that
+	// has news (TS 29.214 §4.4.6.4, §4.4.6.5).
+	onAccessReport func(gxSessionID string, report AccessReport)
 }
 
 func NewHandlers(cfg *config.Config, store repository.Repository, log *zap.Logger, peers PeerLookup) *Handlers {
@@ -53,6 +56,13 @@ func NewHandlers(cfg *config.Config, store repository.Repository, log *zap.Logge
 // each CCR-U (TS 29.212 §4.5.6, §4.5.12). f must not block: the CCA waits.
 func (h *Handlers) OnRuleReport(f func(gxSessionID string, reports []RuleReport)) *Handlers {
 	h.onRuleReport = f
+	return h
+}
+
+// OnAccessReport registers f to be called with the news about the access of a
+// Gx session in a CCR-U. f must not block: the CCA waits.
+func (h *Handlers) OnAccessReport(f func(gxSessionID string, report AccessReport)) *Handlers {
+	h.onAccessReport = f
 	return h
 }
 

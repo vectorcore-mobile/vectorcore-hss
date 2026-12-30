@@ -240,6 +240,7 @@ func NewServer(cfg *config.Config, store repository.Repository, log *zap.Logger)
 	gxH.OnSessionTerminated(rxH.GxSessionTerminated)
 	// CCR-U Charging-Rule-Reports: Rx informs the AF (TS 29.214 §4.4.6.2).
 	gxH.OnRuleReport(rxH.GxRuleReport)
+	gxH.OnAccessReport(rxH.GxAccessReport)
 	// Rx ASA: answer to a PCRF-initiated ASR (TS 29.214 §5.6.8).
 	machine.HandleIdx(diam.CommandIndex{AppID: rx.AppIDRx, Code: 274, Request: false}, diam.HandlerFunc(rxH.HandleAnswer))
 	// Rx RAA: answer to a PCRF-initiated RAR (TS 29.214 §5.6.4). Gx RAA:

@@ -322,6 +322,21 @@ type ServingAPN struct {
 	// Feature-List-ID 1 bit 24, TS 29.212 table 5.4.1.1) in CCR-I and the
 	// PCRF supports it. nil: not known (session from before it was kept).
 	PCEFRestoration *bool `gorm:"column:pcef_restoration" json:"pcef_restoration,omitempty"`
+
+	AccessInfo
+}
+
+// AccessInfo is what the PCEF reported about the access of a Gx session and
+// the PCRF tells the AF (TS 29.214 §4.4.1, §4.4.6.4, §4.4.6.5). nil: not
+// reported.
+type AccessInfo struct {
+	IPCANType *int `gorm:"column:ip_can_type" json:"ip_can_type,omitempty"` // TS 29.212 §5.3.27
+	RATType   *int `gorm:"column:rat_type"    json:"rat_type,omitempty"`    // TS 29.212 §5.3.31
+	// ChargingID is the access network charging identifier (hex) when it
+	// applies to the whole IP-CAN session, ChargingAddress the IP address of
+	// the node that charges.
+	ChargingID      *string `gorm:"column:charging_id;size:255"     json:"charging_id,omitempty"`
+	ChargingAddress *string `gorm:"column:charging_address;size:64" json:"charging_address,omitempty"`
 }
 
 func (ServingAPN) TableName() string { return "serving_apn" }

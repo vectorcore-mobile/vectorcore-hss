@@ -55,7 +55,6 @@ type CCR struct {
 	SubscriptionIDs []SubscriptionID          `avp:"Subscription-Id"`
 	CalledStationID datatype.UTF8String       `avp:"Called-Station-Id"`
 	FramedIPAddress datatype.OctetString      `avp:"Framed-IP-Address"`
-	RATType         datatype.Unsigned32       `avp:"RAT-Type,omitempty"`
 }
 
 type SubscriptionID struct {

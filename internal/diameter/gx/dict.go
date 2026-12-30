@@ -287,7 +287,13 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
       <!-- 3GPP TS 29.212 §5.3.22 -->
       <data type="Grouped">
         <rule avp="Access-Network-Charging-Identifier-Value" required="false" max="1"/>
+        <rule avp="Charging-Rule-Name" required="false"/>
+        <rule avp="IP-CAN-Session-Charging-Scope" required="false" max="1"/>
       </data>
+    </avp>
+    <avp name="IP-CAN-Session-Charging-Scope" code="2827" must="V" must-not="M" may-encrypt="Y" vendor-id="10415">
+      <!-- 3GPP TS 29.212 §5.3.114 -->
+      <data type="Enumerated"/>
     </avp>
     <avp name="Access-Network-Charging-Identifier-Value" code="503" must="M,V" must-not="-" may-encrypt="N" vendor-id="10415">
       <!-- 3GPP TS 29.214 §5.3.4 -->

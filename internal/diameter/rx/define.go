@@ -165,6 +165,10 @@ type rxSession struct {
 	// forked: it covers several SIP dialogues (TS 29.214 §A.3.1).
 	forked     bool
 	allocated  map[string]bool
+	// chargingIDs are the access network charging identifiers of rules the
+	// AF was told, chargingIDSent that it was told the Gx session's.
+	chargingIDs    map[string]string
+	chargingIDSent bool
 	// actions are the Specific-Actions of the initial AAR: "if the AF
 	// requested a notification of the corresponding event at the initial
 	// authorisation of the AF session" (TS 29.213 §4.3.1.x step 7).

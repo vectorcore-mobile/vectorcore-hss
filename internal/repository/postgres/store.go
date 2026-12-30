@@ -522,7 +522,8 @@ func (s *Store) UpsertServingAPN(ctx context.Context, record *models.ServingAPN)
 // with that of the stored row. A row that is kept is not an error.
 func (s *Store) ApplyServingAPN(ctx context.Context, record *models.ServingAPN, rule repository.StoredTimestampRule) error {
 	record.ServingPGWTimestamp = utcTime(record.ServingPGWTimestamp)
-	cols := []string{"apn_name", "pcrf_session_id", "ip_version", "ue_ip", "ue_ipv6_prefix", "serving_pgw", "serving_pgw_timestamp", "serving_pgw_realm", "serving_pgw_peer", "last_modified"}
+	cols := []string{"apn_name", "pcrf_session_id", "ip_version", "ue_ip", "ue_ipv6_prefix", "serving_pgw", "serving_pgw_timestamp", "serving_pgw_realm", "serving_pgw_peer", "last_modified",
+		"ip_can_type", "rat_type", "charging_id", "charging_address"}
 	// The PCEF's features are negotiated on CCR-I only (TS 29.212 §5.4.1);
 	// a CCR-U upsert carries nil and keeps the stored value.
 	if record.PCEFRestoration != nil {
@@ -811,11 +812,12 @@ func (s *Store) ListAllServingAPN(ctx context.Context) ([]repository.GeoredServi
 		UEIPv6Prefix    *string `gorm:"column:ue_ipv6_prefix"`
 		IPVersion       int
 		PGWTimestamp    *time.Time
+		models.AccessInfo
 	}
 	var rows []row
 	err := s.db.WithContext(ctx).
 		Table("serving_apn sa").
-		Select("sa.pcrf_session_id, sub.imsi, sub.msisdn, sa.apn as apn_id, sa.apn_name, sa.serving_pgw as pgw_ip, sa.ue_ip, sa.pcef_restoration, sa.serving_pgw_peer as pgw_peer, sa.serving_pgw_realm as pgw_realm, sa.ue_ipv6_prefix, sa.ip_version, sa.serving_pgw_timestamp as pgw_timestamp").
+		Select("sa.pcrf_session_id, sub.imsi, sub.msisdn, sa.apn as apn_id, sa.apn_name, sa.serving_pgw as pgw_ip, sa.ue_ip, sa.pcef_restoration, sa.serving_pgw_peer as pgw_peer, sa.serving_pgw_realm as pgw_realm, sa.ue_ipv6_prefix, sa.ip_version, sa.serving_pgw_timestamp as pgw_timestamp, sa.ip_can_type, sa.rat_type, sa.charging_id, sa.charging_address").
 		Joins("JOIN subscriber sub ON sub.subscriber_id = sa.subscriber_id").
 		Where("sa.pcrf_session_id IS NOT NULL").
 		Scan(&rows).Error
@@ -843,6 +845,7 @@ func (s *Store) ListAllServingAPN(ctx context.Context) ([]repository.GeoredServi
 			UEIPv6Prefix:    r.UEIPv6Prefix,
 			IPVersion:       r.IPVersion,
 			Timestamp:       r.PGWTimestamp,
+			AccessInfo:      r.AccessInfo,
 		})
 	}
 	return out, nil

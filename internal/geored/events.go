@@ -9,6 +9,8 @@ package geored
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/svinson1121/vectorcore-hss/internal/models"
 )
 
 // EventType identifies the kind of state change being replicated.
@@ -162,6 +164,7 @@ type PayloadGxSessionAdd struct {
 	PGWRealm     *string `json:"pgw_realm,omitempty"`
 	UEIPv6Prefix *string `json:"ue_ipv6_prefix,omitempty"`
 	IPVersion    int     `json:"ip_version,omitempty"`
+	models.AccessInfo
 }
 
 // PayloadServingAAA sets the 3GPP AAA Server serving the subscriber; nil

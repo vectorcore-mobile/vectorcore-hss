@@ -42,6 +42,14 @@ func (s aarStore) GetServingAPNByUEIP(ctx context.Context, ip string) (*models.S
 func (s aarStore) GetServingAPNByUEIPv6Prefix(ctx context.Context, p string) (*models.ServingAPN, error) {
 	return s.b.GetServingAPNByUEIPv6Prefix(ctx, p)
 }
+func (s aarStore) GetServingAPNBySession(_ context.Context, id string) (*models.ServingAPN, error) {
+	for i := range s.b.serving {
+		if r := &s.b.serving[i]; r.PCRFSessionID != nil && *r.PCRFSessionID == id {
+			return r, nil
+		}
+	}
+	return nil, repository.ErrNotFound
+}
 func (s aarStore) GetServingAPNByIdentity(ctx context.Context, id string) (*models.ServingAPN, error) {
 	return s.b.GetServingAPNByIdentity(ctx, id)
 }
