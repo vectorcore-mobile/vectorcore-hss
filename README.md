@@ -64,7 +64,7 @@ The ULR handler on S6a detects SMS-in-MME capability from ULR-Flags and the MME-
 | Command | Direction | Description |
 |---------|-----------|-------------|
 | UAR / UAA | CSCF -> HSS | User-Authorization - checks if a public identity is allowed to register at the requesting CSCF. |
-| SAR / SAA | CSCF -> HSS | Server-Assignment - records the S-CSCF serving a public identity; returns the IMS subscriber's Cx User-Data XML including IFC. |
+| SAR / SAA | CSCF -> HSS | Server-Assignment - records the S-CSCF serving a public identity; for NO_ASSIGNMENT, REGISTRATION, RE_REGISTRATION and UNREGISTERED_USER (not for a P-CSCF restoration) returns the IMS subscriber's Cx User-Data XML including IFC. |
 | LIR / LIA | CSCF -> HSS | Location-Info - returns the S-CSCF name for a given public identity. |
 | MAR / MAA | CSCF -> HSS | Multimedia-Authentication - generates SIP Digest or AKA authentication data. |
 | RTR | HSS -> CSCF | Registration-Termination - forces de-registration of a public identity. |

@@ -316,7 +316,7 @@ func (h *Handlers) sar(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		case state == models.IMSRegStateRegistered:
 			// Registered with no S-CSCF Restoration Information stored. TS
 			// 29.228 §6.1.2.1 asks for DIAMETER_ERROR_IN_ASSIGNMENT_TYPE here
-			// too; TS 23.380 §4.5.2 (and §4.3.2) gives the case its own
+			// too; TS 23.380 §4.5.2 gives the case its own
 			// answer: "if the Public User Identity is stored as registered in
 			// the HSS, and there is no S-CSCF restoration information related
 			// to the Public User Identity stored in the HSS, the HSS shall
@@ -381,18 +381,18 @@ func (h *Handlers) sar(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		h.restorer.RequestPCSCFRestoration(restorationIMSI)
 	}
 
-	// Build user profile data.
-	var ifc *models.IFCProfile
-	if sub.IFCProfileID != nil {
-		ifc, _ = h.store.GetIFCProfileByID(ctx, *sub.IFCProfileID)
-	}
-	profile := ims.BuildCxUserData(sub, ifc, h.mcc, h.mnc)
-
 	ans := buildCxAnswer(msg, sar.SessionID, h.originHost, h.originRealm)
 	if string(sar.UserName) != "" {
 		ans.NewAVP(avp.UserName, avp.Mbit, 0, datatype.UTF8String(sar.UserName))
 	}
-	ans.NewAVP(avpUserData, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.OctetString(profile))
+	if sendsUserData(satType, restoration) {
+		var ifc *models.IFCProfile
+		if sub.IFCProfileID != nil {
+			ifc, _ = h.store.GetIFCProfileByID(ctx, *sub.IFCProfileID)
+		}
+		ans.NewAVP(avpUserData, avp.Mbit|avp.Vbit, Vendor3GPP,
+			datatype.OctetString(ims.BuildCxUserData(sub, ifc, h.mcc, h.mnc)))
+	}
 	if sendInfo && len(answerInfo) > 0 {
 		info, err := diam.DecodeAVP(answerInfo, AppIDCx, msg.Dictionary())
 		if err != nil {
@@ -413,6 +413,26 @@ func (h *Handlers) sar(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		ans.NewAVP(avp.ResultCode, avp.Mbit, 0, datatype.Unsigned32(diam.Success))
 	}
 	return ans, nil
+}
+
+// sendsUserData reports whether the SAA of a SAR that succeeds carries the user
+// profile. TS 29.228 table 6.1.2.2: "It shall be present when
+// Server-Assignment-Type in the request is equal to NO_ASSIGNMENT,
+// REGISTRATION, RE_REGISTRATION or UNREGISTERED_USER according to the rules
+// defined in clause 6.6"; for the other types §6.1.2.1 downloads nothing. For
+// UNREGISTERED_USER §6.1.2.1 has "if a P-CSCF-Restoration-Indication is not
+// included in SAR-Flags AVP download the relevant user information".
+//
+// The profile is also sent for USER_DATA_ALREADY_AVAILABLE: "The HSS may
+// override" that value (§6.6).
+func sendsUserData(satType int, restoration bool) bool {
+	switch satType {
+	case SATNoAssignment, SATRegistration, SATReRegistration:
+		return true
+	case SATUnregisteredUser:
+		return !restoration
+	}
+	return false
 }
 
 // restorationInfoOf returns the SCSCF-Restoration-Info AVP of a SAR, encoded

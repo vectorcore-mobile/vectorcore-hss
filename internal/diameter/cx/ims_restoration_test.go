@@ -125,7 +125,7 @@ func lirWithCapabilities(t *testing.T) *diam.Message {
 // TS 29.228 §6.1.4.1 step 2a (HSS-21), then TS 23.380 §4.3.3: the LIR
 // answers capabilities, no name, and sets the flag; the new S-CSCF's SAR
 // UNREGISTERED_USER then overwrites the name and resets the flag. With no
-// restoration information stored, TS 23.380 §4.3.2/§4.5.2: profile,
+// restoration information stored, TS 23.380 §4.5.2: profile,
 // Unregistered, DIAMETER_SUCCESS.
 func TestLIRCapabilitiesLetsNewSCSCFTakeOver(t *testing.T) {
 	h, store, pub := newSARTest(t, strp(scscfA), intp(models.IMSRegStateRegistered))
