@@ -17,6 +17,9 @@ const (
 	ULAFlagSeparationIndication = uint32(1 << 0)
 	ULAFlagMMERegisteredForSMS  = uint32(1 << 1)
 
+	// PUAFlagFreezeMTMSI is PUA-Flags bit 0 (TS 29.272 table 7.3.48/1).
+	PUAFlagFreezeMTMSI = uint32(1 << 0)
+
 	ULRFlagS6aIndicator      = uint32(1 << 1)
 	ULRFlagSMSOnlyIndication = uint32(1 << 7)
 

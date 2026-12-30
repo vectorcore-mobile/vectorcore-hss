@@ -55,6 +55,16 @@ func TestPUROnlyFromServingMME(t *testing.T) {
 				t.Fatalf("Result-Code = %v (%v), want DIAMETER_SUCCESS", rc, err)
 			}
 
+			// Bit 0 "Freeze M-TMSI" (table 7.3.48/1) only on a match.
+			var wantFlags datatype.Unsigned32
+			if tc.purged {
+				wantFlags = 1
+			}
+			fl, err := decodeMessageForTest(t, ans).FindAVP(avp.PUAFlags, Vendor3GPP)
+			if err != nil || fl.Data != wantFlags {
+				t.Fatalf("PUA-Flags = %v (%v), want %d", fl, err, wantFlags)
+			}
+
 			upd := store.lastMMEUpdate
 			if !tc.purged {
 				if upd != nil || len(pub.mme) != 0 {
