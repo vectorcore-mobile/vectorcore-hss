@@ -312,7 +312,7 @@ Data sources — all derived from existing tables, no new DB columns required:
 
 ### NRF registration
 
-When `nrf_address` is set VectorCore registers the enabled UDM, PCF and AUSF instances with the NRF at startup using `PUT /nnrf-nfm/v1/nf-instances/{nf_instance_id}` and maintains a heartbeat `PATCH` every 60 s, or at the interval the NRF answers with. At a normal shutdown it removes them with a `DELETE`, so that other NFs stop using them at once. The `nf_instance_id` is auto-generated (UUID v4) if left blank in config.
+When `nrf_address` is set VectorCore registers the enabled UDM, PCF and AUSF instances with the NRF at startup using `PUT /nnrf-nfm/v1/nf-instances/{nf_instance_id}` and maintains a heartbeat `PATCH` at the interval the NRF gives in its answer (set in the NRF, 10 s by default in Open5GS). At a normal shutdown it removes them with a `DELETE`, so that other NFs stop using them at once. The `nf_instance_id` is auto-generated (UUID v4) if left blank in config.
 
 With several nodes, `priority` and `capacity` of each NF tell the others which instance to use (TS 29.510, used like the priority and weight of SRV records): the lowest `priority` first, and the load shared by `capacity` between those of the same priority. Same values: equal shares; a higher `priority` on one node: standby. They are sent only if set. Open5GS (v2.8.0) accepts them but does not use them for its choice.
 

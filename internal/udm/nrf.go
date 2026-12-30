@@ -35,7 +35,6 @@ func (s *Server) startNRFRegistration() {
 		NFInstanceName: "vectorcore-udm-udr",
 		NFType:         "UDM",
 		NFStatus:       "REGISTERED",
-		HeartBeatTimer: sbi.HeartbeatTimer,
 		Priority:       s.cfg.Priority,
 		Capacity:       s.cfg.Capacity,
 		PLMNList:       sbi.PLMNListFromConfig(s.cfg.MCC, s.cfg.MNC),

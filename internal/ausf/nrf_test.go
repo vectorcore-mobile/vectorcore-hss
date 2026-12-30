@@ -29,7 +29,7 @@ func TestNRFRegistration(t *testing.T) {
 
 	const id = "11111111-1111-4111-8111-111111111111"
 	want := `PUT /nnrf-nfm/v1/nf-instances/` + id + ` {"nfInstanceId":"` + id + `","nfInstanceName":"vectorcore-ausf","nfType":"AUSF","nfStatus":"REGISTERED",` +
-		`"heartBeatTimer":60,"plmnList":[{"mcc":"001","mnc":"01"}],"ipv4Addresses":["192.0.2.10"],"allowedNfTypes":["AMF"],` +
+		`"plmnList":[{"mcc":"001","mnc":"01"}],"ipv4Addresses":["192.0.2.10"],"allowedNfTypes":["AMF"],` +
 		`"nfServices":[{"serviceInstanceId":"nausf-auth","serviceName":"nausf-auth","versions":[{"apiVersionInUri":"v1","apiFullVersion":"1.2.3"}],` +
 		`"scheme":"http","nfServiceStatus":"REGISTERED","ipEndPoints":[{"ipv4Address":"192.0.2.10","port":7777}]}]}`
 	if g := <-got; g != want {
@@ -47,9 +47,9 @@ func TestNRFPriorityAndCapacity(t *testing.T) {
 		sel  config.NFSelection
 		want string
 	}{
-		{config.NFSelection{}, `"heartBeatTimer":60,"plmnList"`},
-		{config.NFSelection{Priority: &zero}, `"heartBeatTimer":60,"priority":0,"plmnList"`},
-		{config.NFSelection{Priority: &max, Capacity: &zero}, `"heartBeatTimer":60,"priority":65535,"capacity":0,"plmnList"`},
+		{config.NFSelection{}, `"nfStatus":"REGISTERED","plmnList"`},
+		{config.NFSelection{Priority: &zero}, `"nfStatus":"REGISTERED","priority":0,"plmnList"`},
+		{config.NFSelection{Priority: &max, Capacity: &zero}, `"nfStatus":"REGISTERED","priority":65535,"capacity":0,"plmnList"`},
 	} {
 		cfg := testConfig()
 		cfg.NFSelection = c.sel

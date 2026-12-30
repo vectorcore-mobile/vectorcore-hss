@@ -31,7 +31,6 @@ func (s *Server) startNRFRegistration() {
 		NFInstanceName: "vectorcore-pcf",
 		NFType:         "PCF",
 		NFStatus:       "REGISTERED",
-		HeartBeatTimer: sbi.HeartbeatTimer,
 		Priority:       s.cfg.Priority,
 		Capacity:       s.cfg.Capacity,
 		PLMNList:       sbi.PLMNListFromConfig(s.cfg.MCC, s.cfg.MNC),

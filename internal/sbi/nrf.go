@@ -17,7 +17,11 @@ import (
 	"github.com/svinson1121/vectorcore-hss/internal/peertracker"
 )
 
-const HeartbeatTimer = 60 // seconds
+// fallbackHeartbeat is used only if the NRF does not give an interval, which it
+// has to do (see takeInterval). It is our value; 3GPP defines none. We propose
+// no heartBeatTimer: it "may be included in the registration request" (TS
+// 29.510 table 6.1.6.2.2-1), and without it the NRF uses its own setting.
+const fallbackHeartbeat = 60 * time.Second
 
 // PLMN identifies a 3GPP Public Land Mobile Network by MCC and MNC.
 type PLMN struct {
@@ -50,7 +54,6 @@ type NFProfile struct {
 	NFInstanceName string      `json:"nfInstanceName"`
 	NFType         string      `json:"nfType"`
 	NFStatus       string      `json:"nfStatus"`
-	HeartBeatTimer int         `json:"heartBeatTimer"`
 	Priority       *int        `json:"priority,omitempty"`
 	Capacity       *int        `json:"capacity,omitempty"`
 	PLMNList       []PLMN      `json:"plmnList,omitempty"`
@@ -113,7 +116,7 @@ func NewNRFRegistrar(nfName, nrfAddress, instanceID string, profile NFProfile, l
 		log:        log,
 		peers:      peers,
 		client:     NewClient(clientCfg),
-		interval:   HeartbeatTimer * time.Second,
+		interval:   fallbackHeartbeat,
 		ctx:        ctx,
 		cancel:     cancel,
 	}

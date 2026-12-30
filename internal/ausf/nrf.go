@@ -41,7 +41,6 @@ func (s *Server) nfProfile() sbi.NFProfile {
 		NFInstanceName: "vectorcore-ausf",
 		NFType:         "AUSF",
 		NFStatus:       "REGISTERED",
-		HeartBeatTimer: sbi.HeartbeatTimer,
 		Priority:       s.cfg.Priority,
 		Capacity:       s.cfg.Capacity,
 		PLMNList:       sbi.PLMNListFromConfig(s.cfg.MCC, s.cfg.MNC),
