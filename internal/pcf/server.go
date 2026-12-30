@@ -1,7 +1,9 @@
 package pcf
 
 import (
+	"crypto/rand"
 	"crypto/tls"
+	"encoding/hex"
 	"fmt"
 	"net"
 	"net/http"
@@ -35,9 +37,17 @@ type Server struct {
 	amPolicy     *amPolicyStore
 	appMu        sync.Mutex
 	appSessions  map[string]*appSession // N5 app session id → session
-	appSeq       atomic.Uint64
 
 	nrf sbi.Registration
+}
+
+// newContextID names a stored context (SM policy, AM policy, app session). Its
+// URI is all a peer needs to change or delete the context, so it cannot be
+// guessed, and an ID from before a restart never names another UE's context.
+func newContextID() string {
+	var b [16]byte
+	rand.Read(b[:]) //nolint:errcheck // never returns an error (crypto/rand)
+	return hex.EncodeToString(b[:])
 }
 
 func New(cfg config.PCFConfig, store repository.Repository, log *zap.Logger) *Server {

@@ -18,7 +18,6 @@ import (
 	"net/netip"
 	"reflect"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -157,7 +156,7 @@ func (s *Server) handleAppSessionCreate(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	id := strconv.FormatUint(s.appSeq.Add(1), 10)
+	id := newContextID()
 	rules, err := buildAppRules(id, req.MedComponents)
 	if err != nil {
 		writeProblem(w, http.StatusBadRequest, "INVALID_MSG_FORMAT", err.Error())
@@ -424,7 +423,6 @@ func (s *Server) findSMPolicyForUE(ueIPv4, ueIPv6, dnn string) *smPolicyAssociat
 	s.assocMu.RLock()
 	defer s.assocMu.RUnlock()
 	var best *smPolicyAssociation
-	var bestSeq uint64
 	for _, a := range s.associations {
 		if dnn != "" && a.Context.Dnn != "" && !sameDNN(dnn, a.Context.Dnn) {
 			continue
@@ -438,8 +436,8 @@ func (s *Server) findSMPolicyForUE(ueIPv4, ueIPv6, dnn string) *smPolicyAssociat
 		if !match {
 			continue
 		}
-		if seq, _ := strconv.ParseUint(a.ID, 10, 64); best == nil || seq > bestSeq {
-			best, bestSeq = a, seq
+		if best == nil || a.seq > best.seq {
+			best = a
 		}
 	}
 	return best

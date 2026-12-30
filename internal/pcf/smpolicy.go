@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -97,6 +96,7 @@ type chargingDecs struct {
 
 type smPolicyAssociation struct {
 	ID          string
+	seq         uint64 // order of creation
 	ResourceURI string // absolute URI returned to the SMF in Location
 	Context     smPolicyContextData
 	Decision    smPolicyDecision
@@ -195,7 +195,7 @@ func (s *Server) handleSMPolicyUpdate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"cause":"SYSTEM_FAILURE"}`, http.StatusInternalServerError)
 		return
 	}
-	refreshed.ID = id
+	refreshed.ID, refreshed.seq = id, assoc.seq
 	refreshed.ResourceURI = assoc.ResourceURI
 	s.assocMu.Lock()
 	s.associations[id] = refreshed
@@ -236,7 +236,6 @@ func (s *Server) buildAssociation(ctx context.Context, in smPolicyContextData) (
 	if err != nil {
 		return nil, err
 	}
-	id := strconv.FormatUint(s.assocSeq.Add(1), 10)
 	const defaultSessRuleID = "sess-default"
 	decision := smPolicyDecision{
 		SessRules: map[string]sessionRule{
@@ -290,7 +289,8 @@ func (s *Server) buildAssociation(ctx context.Context, in smPolicyContextData) (
 		decision.PccRules[rule.ID] = pcc
 	}
 	return &smPolicyAssociation{
-		ID:       id,
+		ID:       newContextID(),
+		seq:      s.assocSeq.Add(1),
 		Context:  in,
 		Decision: decision,
 	}, nil

@@ -16,7 +16,6 @@ import (
 	"fmt"
 	"net/http"
 	"sync"
-	"sync/atomic"
 
 	"github.com/go-chi/chi/v5"
 	"go.uber.org/zap"
@@ -30,7 +29,6 @@ type amPolicyAssociation struct {
 type amPolicyStore struct {
 	mu   sync.RWMutex
 	data map[string]*amPolicyAssociation
-	seq  atomic.Uint64
 }
 
 func newAMPolicyStore() *amPolicyStore {
@@ -55,7 +53,7 @@ func (s *Server) handleAMPolicyCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	s.log.Info("pcf: AM policy create", zap.String("remote", r.RemoteAddr))
 
-	id := fmt.Sprintf("%d", s.amPolicy.seq.Add(1))
+	id := newContextID()
 	assoc := &amPolicyAssociation{ID: id, Request: body}
 	s.amPolicy.mu.Lock()
 	s.amPolicy.data[id] = assoc
