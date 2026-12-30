@@ -340,6 +340,8 @@ Output: `bin/hss`
 
 The build uses the npm modules of `web/package-lock.json`. To update them, run `make update-ui`, check the UI, and commit `web/package-lock.json` and `web/dist`. It stays within the version ranges of `web/package.json` and lists the known vulnerabilities that are left.
 
+`make test` checks the formatting and runs `go vet` and all tests with race detection; `make fuzz` runs the fuzz tests, a few minutes. GitHub Actions runs `make test` and `make build` for each push to `dev` or `main` and each pull request to `main`, and `make fuzz` every Monday.
+
 Optional test tools:
 
 ```bash

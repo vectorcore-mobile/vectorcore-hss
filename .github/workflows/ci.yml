@@ -1,0 +1,84 @@
+# Tests and builds on every push to dev or main, and every pull request to main.
+name: CI
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test (gofmt, vet, race)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: make test
+        shell: bash # with pipefail: tee keeps make's exit status
+        run: make test 2>&1 | tee test.log
+      # Job logs need a GitHub login; annotations (on the run page and from the
+      # API) do not. One per failing test, or the end of the log otherwise.
+      - name: Failures as annotations
+        if: failure()
+        shell: python3 {0}
+        run: |
+          import os, re, sys
+          if not os.path.exists("test.log"):
+              print("The tests did not run: see the step that failed.")
+              sys.exit()
+          lines = open("test.log", errors="replace").read().splitlines()
+          def emit(title, body):
+              body = "\n".join(body).replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+              print(f"::error title={title}::{body}")
+          found = 0
+          for i, l in enumerate(lines):
+              m = re.match(r"\s*--- FAIL: (\S+)", l)
+              if not m:
+                  continue
+              body = [l.strip()]
+              for n in lines[i + 1:i + 40]:
+                  if re.match(r"\s*--- (FAIL|PASS|SKIP)|FAIL\s|ok\s|=== ", n) or not n.startswith(" "):
+                      break
+                  body.append(n.strip())
+              emit(m.group(1), body)
+              found += 1
+              if found == 10:
+                  break
+          if not found:
+              emit("make test", lines[-30:])
+
+  build:
+    name: Build and UI check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Build (UI from source, then the HSS)
+        run: make build
+      - name: Committed UI and go.mod match the source
+        run: |
+          git diff --exit-code -- web/dist web/package-lock.json go.mod go.sum
+          test -z "$(git ls-files --others --exclude-standard web/dist)"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vectorcore-hss-${{ github.sha }}
+          path: bin/
+          retention-days: 7
