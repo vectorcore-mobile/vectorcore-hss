@@ -63,14 +63,22 @@ func (s *Server) handleGenerateAuthData(w http.ResponseWriter, r *http.Request) 
 	}
 
 	var req authRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAuthBody)).Decode(&req); err != nil {
 		badBody(w)
 		return
 	}
 
+	// TS 29.503 table 6.3.6.2.2-1: both are mandatory.
 	snn := req.ServingNetworkName
-	if snn == "" {
+	switch {
+	case snn == "":
 		badParam(w, causeMandatoryIEMissing, "/servingNetworkName", "missing")
+		return
+	case req.AUSFInstanceID == "":
+		badParam(w, causeMandatoryIEMissing, "/ausfInstanceId", "missing")
+		return
+	case !snnPattern.MatchString(snn):
+		badParam(w, causeMandatoryIEIncorrect, "/servingNetworkName", "not a serving network name")
 		return
 	}
 

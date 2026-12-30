@@ -52,6 +52,8 @@ func TestErrorAnswers(t *testing.T) {
 		"unknown SUPI":       {"POST", ueau + "imsi-001010000000099" + gen, good, 404, "USER_NOT_FOUND", ""},
 		"body":               {"POST", ueau + "imsi-001010000000001" + gen, "<", 400, "INVALID_MSG_FORMAT", ""},
 		"no SNN":             {"POST", ueau + "imsi-001010000000001" + gen, "{}", 400, "MANDATORY_IE_MISSING", "/servingNetworkName"},
+		"no ausfInstanceId":  {"POST", ueau + "imsi-001010000000001" + gen, strings.Replace(good, "ausfInstanceId", "x", 1), 400, "MANDATORY_IE_MISSING", "/ausfInstanceId"},
+		"wrong SNN":          {"POST", ueau + "imsi-001010000000001" + gen, strings.Replace(good, "5G:mnc001", "5G:mnc1", 1), 400, "MANDATORY_IE_INCORRECT", "/servingNetworkName"},
 
 		"AUTS": {"POST", ueau + "imsi-001010000000001" + gen, resync, 400, "OPTIONAL_IE_INCORRECT", "/resynchronizationInfo"},
 
