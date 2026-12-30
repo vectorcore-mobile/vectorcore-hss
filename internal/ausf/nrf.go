@@ -42,7 +42,8 @@ func (s *Server) nfProfile() sbi.NFProfile {
 		Capacity:       s.cfg.Capacity,
 		PLMNList:       sbi.PLMNListFromConfig(s.cfg.MCC, s.cfg.MNC),
 		IPv4Addresses:  []string{ip},
-		AllowedNFTypes: []string{"AMF"},
+		// The consumers of TS 29.509 §5.2.2: the AMF, and the UDM for deregister.
+		AllowedNFTypes: []string{"AMF", "UDM"},
 		NFServices:     []sbi.NFService{svc},
 	}
 }
