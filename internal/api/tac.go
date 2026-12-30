@@ -24,8 +24,12 @@ import (
 
 type TACListOutput struct{ Body []models.TACModel }
 type TACOutput struct{ Body *models.TACModel }
-type TACCodeInput struct{ TAC string `path:"tac"` }
-type TACIMEIInput struct{ IMEI string `path:"imei"` }
+type TACCodeInput struct {
+	TAC string `path:"tac"`
+}
+type TACIMEIInput struct {
+	IMEI string `path:"imei"`
+}
 
 type TACListInput struct {
 	Make  string `query:"make"  doc:"Filter by manufacturer (case-insensitive substring)"`
@@ -81,8 +85,8 @@ func registerTACRoutes(s *Server, api huma.API) {
 		DefaultStatus: http.StatusCreated,
 	}, s.createTAC)
 	huma.Register(api, huma.Operation{
-		OperationID:  "import-tac", Method: http.MethodPost,
-		Path:         "/eir/tac/import", Summary: "Bulk import TAC records from CSV", Tags: []string{"EIR"},
+		OperationID: "import-tac", Method: http.MethodPost,
+		Path: "/eir/tac/import", Summary: "Bulk import TAC records from CSV", Tags: []string{"EIR"},
 		MaxBodyBytes: 50 * 1024 * 1024, // 50MB — full GSMA TAC DB is ~3MB CSV / ~15MB JSON-encoded
 	}, s.importTAC)
 	huma.Register(api, huma.Operation{
@@ -340,4 +344,3 @@ func allDigits(s string) bool {
 	}
 	return true
 }
-

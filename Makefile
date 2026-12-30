@@ -1,4 +1,4 @@
-.PHONY: build clean deps fuzz install uninstall ui update-ui dev-ui diamtest n5sim
+.PHONY: build clean deps test fuzz install uninstall ui update-ui dev-ui diamtest n5sim
 
 BINARY=hss
 APP_VERSION=1.7.0
@@ -37,11 +37,17 @@ n5sim: ## Build the N5 (VoNR) P-CSCF/SMF test client (suite/smf/register/call)
 deps:
 	go mod tidy
 
+test: ## Formatting, go vet and all tests with race detection, as in CI
+	test -z "$$(gofmt -l cmd internal web/embed.go)"
+	go vet ./...
+	go test -race ./...
+
 fuzz:
 	go test ./internal/gsup -run '^$$' -fuzz '^FuzzDecode$$' -fuzztime=$(FUZZ_TIME)
 	go test ./internal/gsup -run '^$$' -fuzz '^FuzzParseIDResp$$' -fuzztime=$(FUZZ_TIME)
 	go test ./internal/gsup -run '^$$' -fuzz '^FuzzIMSIRoundTrip$$' -fuzztime=$(FUZZ_TIME)
 	go test ./internal/udm -run '^$$' -fuzz '^FuzzParseSUPI$$' -fuzztime=$(FUZZ_TIME)
+	go test ./internal/eapaka -run '^$$' -fuzz '^FuzzResponse$$' -fuzztime=$(FUZZ_TIME)
 
 install: build
 	install -d $(BINDIR)

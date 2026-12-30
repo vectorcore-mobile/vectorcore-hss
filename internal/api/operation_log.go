@@ -18,7 +18,9 @@ import (
 
 type OperationLogListOutput struct{ Body []models.OperationLog }
 type OperationLogOutput struct{ Body *models.OperationLog }
-type OperationLogIDInput struct{ ID int `path:"id"` }
+type OperationLogIDInput struct {
+	ID int `path:"id"`
+}
 
 func registerOperationLogRoutes(s *Server, api huma.API) {
 	huma.Register(api, huma.Operation{OperationID: "list-operation-log", Method: http.MethodGet, Path: "/oam/operation_log", Summary: "List Operation Logs", Tags: []string{"OAM"}}, s.listOperationLogs)

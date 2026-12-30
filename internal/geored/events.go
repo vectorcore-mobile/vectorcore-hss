@@ -18,15 +18,15 @@ type EventType string
 
 const (
 	// Dynamic state events — fired by Diameter / GSUP handlers.
-	EventSQNUpdate     EventType = "sqn_update"
-	EventServingMME    EventType = "serving_mme"
-	EventServingSGSN   EventType = "serving_sgsn"
-	EventServingVLR    EventType = "serving_vlr"
-	EventServingMSC    EventType = "serving_msc"
-	EventIMSSCSCF      EventType = "ims_scscf"
-	EventIMSPCSCF      EventType = "ims_pcscf"
-	EventGxSessionAdd  EventType = "gx_session_add"
-	EventGxSessionDel  EventType = "gx_session_del"
+	EventSQNUpdate    EventType = "sqn_update"
+	EventServingMME   EventType = "serving_mme"
+	EventServingSGSN  EventType = "serving_sgsn"
+	EventServingVLR   EventType = "serving_vlr"
+	EventServingMSC   EventType = "serving_msc"
+	EventIMSSCSCF     EventType = "ims_scscf"
+	EventIMSPCSCF     EventType = "ims_pcscf"
+	EventGxSessionAdd EventType = "gx_session_add"
+	EventGxSessionDel EventType = "gx_session_del"
 	// Non-3GPP / handover state (TS 29.273 SWx, TS 29.272 NOR).
 	EventServingAAA     EventType = "serving_aaa"
 	EventPGWIdentityPut EventType = "pgw_identity_put"

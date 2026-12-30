@@ -75,18 +75,18 @@ func (s *Server) handleUDRAMPolicyData(w http.ResponseWriter, r *http.Request) {
 
 // smPolicyData is one entry in the SM policy data array returned to the PCF.
 type smPolicyData struct {
-	SingleNSSAI     snssai           `json:"singleNssai"`
-	DNN             string           `json:"dnn"`
-	SessionAMBR     *ambrData        `json:"sessionAmbr,omitempty"`
-	Online          *bool            `json:"online,omitempty"`
-	Offline         *bool            `json:"offline,omitempty"`
-	DefaultQosID    *int             `json:"defQosId,omitempty"`
-	QosFlows        []qosFlowInfo    `json:"qosFlows,omitempty"`
-	AllowedServices []string         `json:"allowedServices,omitempty"`
+	SingleNSSAI     snssai        `json:"singleNssai"`
+	DNN             string        `json:"dnn"`
+	SessionAMBR     *ambrData     `json:"sessionAmbr,omitempty"`
+	Online          *bool         `json:"online,omitempty"`
+	Offline         *bool         `json:"offline,omitempty"`
+	DefaultQosID    *int          `json:"defQosId,omitempty"`
+	QosFlows        []qosFlowInfo `json:"qosFlows,omitempty"`
+	AllowedServices []string      `json:"allowedServices,omitempty"`
 }
 
 type qosFlowInfo struct {
-	QFI int `json:"qfi"`
+	QFI int     `json:"qfi"`
 	QoS qosData `json:"qos"`
 }
 
@@ -96,9 +96,9 @@ type qosData struct {
 }
 
 type arp struct {
-	PriorityLevel         int  `json:"priorityLevel"`
-	PreemptCap            string `json:"preemptCap"`
-	PreemptVuln           string `json:"preemptVuln"`
+	PriorityLevel int    `json:"priorityLevel"`
+	PreemptCap    string `json:"preemptCap"`
+	PreemptVuln   string `json:"preemptVuln"`
 }
 
 func (s *Server) handleUDRSMPolicyData(w http.ResponseWriter, r *http.Request) {

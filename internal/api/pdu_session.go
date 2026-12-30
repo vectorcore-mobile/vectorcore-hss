@@ -10,7 +10,9 @@ import (
 )
 
 type PDUSessionListOutput struct{ Body []models.ServingPDUSession }
-type PDUSessionIMSIInput struct{ IMSI string `path:"imsi"` }
+type PDUSessionIMSIInput struct {
+	IMSI string `path:"imsi"`
+}
 
 func registerPDUSessionRoutes(s *Server, api huma.API) {
 	huma.Register(api, huma.Operation{OperationID: "list-pdu-sessions", Method: http.MethodGet, Path: "/oam/pdu_session", Summary: "List all active 5G PDU sessions", Tags: []string{"OAM"}}, s.listPDUSessions)

@@ -14,7 +14,9 @@ import (
 
 type SubscriberAttributeListOutput struct{ Body []models.SubscriberAttribute }
 type SubscriberAttributeOutput struct{ Body *models.SubscriberAttribute }
-type SubscriberAttributeIDInput struct{ ID int `path:"id"` }
+type SubscriberAttributeIDInput struct {
+	ID int `path:"id"`
+}
 type SubscriberAttributeCreateInput struct{ Body *models.SubscriberAttribute }
 type SubscriberAttributeUpdateInput struct {
 	ID   int `path:"id"`

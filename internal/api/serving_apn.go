@@ -13,9 +13,15 @@ import (
 
 type ServingAPNListOutput struct{ Body []models.ServingAPN }
 type ServingAPNOutput struct{ Body *models.ServingAPN }
-type ServingAPNIMSIInput struct{ IMSI string `path:"imsi"` }
-type ServingAPNMSISDNInput struct{ MSISDN string `path:"msisdn"` }
-type ServingAPNIPInput struct{ IP string `path:"ip"` }
+type ServingAPNIMSIInput struct {
+	IMSI string `path:"imsi"`
+}
+type ServingAPNMSISDNInput struct {
+	MSISDN string `path:"msisdn"`
+}
+type ServingAPNIPInput struct {
+	IP string `path:"ip"`
+}
 
 func registerServingAPNRoutes(s *Server, api huma.API) {
 	huma.Register(api, huma.Operation{OperationID: "list-serving-apn", Method: http.MethodGet, Path: "/oam/serving_apn", Summary: "List all Serving APNs", Tags: []string{"OAM"}}, s.listServingAPNs)

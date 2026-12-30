@@ -17,15 +17,15 @@ import (
 
 // Snapshot is the wire format for a full dynamic-state dump.
 type Snapshot struct {
-	GeneratedAt  time.Time              `json:"generated_at"`
-	SQNs         []SnapshotSQN          `json:"sqns"`
-	ServingMMEs  []PayloadServingMME    `json:"serving_mmes"`
-	ServingSGSNs []PayloadServingSGSN   `json:"serving_sgsns"`
-	ServingVLRs  []PayloadServingVLR    `json:"serving_vlrs"`
-	ServingMSCs  []PayloadServingMSC    `json:"serving_mscs"`
-	IMSSCSCFs    []PayloadIMSSCSCF      `json:"ims_scscfs"`
-	IMSPCSCFs    []PayloadIMSPCSCF      `json:"ims_pcscfs"`
-	GxSessions   []SnapshotGxSession    `json:"gx_sessions"`
+	GeneratedAt  time.Time            `json:"generated_at"`
+	SQNs         []SnapshotSQN        `json:"sqns"`
+	ServingMMEs  []PayloadServingMME  `json:"serving_mmes"`
+	ServingSGSNs []PayloadServingSGSN `json:"serving_sgsns"`
+	ServingVLRs  []PayloadServingVLR  `json:"serving_vlrs"`
+	ServingMSCs  []PayloadServingMSC  `json:"serving_mscs"`
+	IMSSCSCFs    []PayloadIMSSCSCF    `json:"ims_scscfs"`
+	IMSPCSCFs    []PayloadIMSPCSCF    `json:"ims_pcscfs"`
+	GxSessions   []SnapshotGxSession  `json:"gx_sessions"`
 	// Non-3GPP / handover state. Absent in snapshots from older nodes.
 	ServingAAAs   []PayloadServingAAA  `json:"serving_aaas,omitempty"`
 	PGWIdentities []PayloadPGWIdentity `json:"pgw_identities,omitempty"`
@@ -87,17 +87,17 @@ func BuildSnapshot(ctx context.Context, store repository.Repository) (*Snapshot,
 			if s.ServingMME != nil {
 				ts := ptrTime(s.ServingMMETimestamp)
 				snap.ServingMMEs = append(snap.ServingMMEs, PayloadServingMME{
-					IMSI:              s.IMSI,
-					ServingMME:        s.ServingMME,
-					ServingMMERealm:   s.ServingMMERealm,
-					ServingMMEPeer:    s.ServingMMEPeer,
-					Timestamp:         ts,
-					MCC:               s.LastSeenMCC,
-					MNC:               s.LastSeenMNC,
-					TAC:               s.LastSeenTAC,
-					ENodeBID:          s.LastSeenENodeBID,
-					CellID:            s.LastSeenCellID,
-					ECI:               s.LastSeenECI,
+					IMSI:                s.IMSI,
+					ServingMME:          s.ServingMME,
+					ServingMMERealm:     s.ServingMMERealm,
+					ServingMMEPeer:      s.ServingMMEPeer,
+					Timestamp:           ts,
+					MCC:                 s.LastSeenMCC,
+					MNC:                 s.LastSeenMNC,
+					TAC:                 s.LastSeenTAC,
+					ENodeBID:            s.LastSeenENodeBID,
+					CellID:              s.LastSeenCellID,
+					ECI:                 s.LastSeenECI,
 					LocationTimestamp:   s.LastLocationUpdateTimestamp,
 					LocationCleared:     s.LastSeenMCC == nil,
 					MMEPCSCFRestoration: s.MMEPCSCFRestoration,
@@ -192,12 +192,12 @@ func BuildSnapshot(ctx context.Context, store repository.Repository) (*Snapshot,
 	if err == nil {
 		for _, s := range sessions {
 			snap.GxSessions = append(snap.GxSessions, SnapshotGxSession{
-				PCRFSessionID: s.PCRFSessionID,
-				NoSubscriber:  s.NoSubscriber,
-				IMSI:          s.IMSI,
-				MSISDN:        s.MSISDN,
-				APNID:         s.APNID,
-				APNName:       s.APNName,
+				PCRFSessionID:   s.PCRFSessionID,
+				NoSubscriber:    s.NoSubscriber,
+				IMSI:            s.IMSI,
+				MSISDN:          s.MSISDN,
+				APNID:           s.APNID,
+				APNName:         s.APNName,
 				PGWIP:           s.PGWIP,
 				UEIP:            s.UEIP,
 				PCEFRestoration: s.PCEFRestoration,
@@ -267,19 +267,19 @@ func applyCleared(ctx context.Context, store repository.Repository, c *SnapshotC
 
 func applyServingMME(ctx context.Context, store repository.Repository, p PayloadServingMME, rule repository.StoredTimestampRule) {
 	_ = store.UpdateServingMME(ctx, p.IMSI, &repository.ServingMMEUpdate{
-		Rule:              rule,
-		ServingMME:        p.ServingMME,
-		Realm:             p.ServingMMERealm,
-		Peer:              p.ServingMMEPeer,
-		Timestamp:         p.Timestamp,
-		MCC:               p.MCC,
-		MNC:               p.MNC,
-		TAC:               p.TAC,
-		ENodeBID:          p.ENodeBID,
-		CellID:            p.CellID,
-		ECI:               p.ECI,
-		LocationTimestamp: p.LocationTimestamp,
-		ClearLocation:     p.LocationCleared,
+		Rule:                rule,
+		ServingMME:          p.ServingMME,
+		Realm:               p.ServingMMERealm,
+		Peer:                p.ServingMMEPeer,
+		Timestamp:           p.Timestamp,
+		MCC:                 p.MCC,
+		MNC:                 p.MNC,
+		TAC:                 p.TAC,
+		ENodeBID:            p.ENodeBID,
+		CellID:              p.CellID,
+		ECI:                 p.ECI,
+		LocationTimestamp:   p.LocationTimestamp,
+		ClearLocation:       p.LocationCleared,
 		MMEPCSCFRestoration: p.MMEPCSCFRestoration,
 
 		MMENumberForMTSMS:        p.MMENumberForMTSMS,

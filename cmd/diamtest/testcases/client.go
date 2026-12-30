@@ -99,9 +99,9 @@ func sessionID(originHost string) datatype.UTF8String {
 // encodePLMN encodes MCC and MNC strings into the 3-byte BCD format
 // defined in 3GPP TS 24.008 §10.5.1.13.
 //
-//   MCC=001, MNC=01  → [0x00, 0xF1, 0x10]  (2-digit MNC, F is filler)
-//   MCC=001, MNC=001 → [0x00, 0x11, 0x00]  (3-digit MNC)
-//   MCC=234, MNC=30  → [0x32, 0xF4, 0x03]
+//	MCC=001, MNC=01  → [0x00, 0xF1, 0x10]  (2-digit MNC, F is filler)
+//	MCC=001, MNC=001 → [0x00, 0x11, 0x00]  (3-digit MNC)
+//	MCC=234, MNC=30  → [0x32, 0xF4, 0x03]
 func encodePLMN(mcc, mnc string) ([]byte, error) {
 	if len(mcc) != 3 {
 		return nil, fmt.Errorf("MCC must be 3 digits, got %q", mcc)

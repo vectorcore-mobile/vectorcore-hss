@@ -115,29 +115,29 @@ type AUC struct {
 	IMSI  *string `gorm:"column:imsi;size:18;uniqueIndex"         json:"imsi,omitempty"`
 	// AlgorithmProfileID links to a custom Milenage profile.  When nil the
 	// standard 3GPP Milenage constants are used.
-	AlgorithmProfileID *int64  `gorm:"column:algorithm_profile_id" json:"algorithm_profile_id,omitempty"`
+	AlgorithmProfileID *int64 `gorm:"column:algorithm_profile_id" json:"algorithm_profile_id,omitempty"`
 	// AuthenticationMethod is authenticationMethod of TS 29.505 table
 	// 5.4.2.2-1, for 5G access only: AuthMethod5GAKA or AuthMethodEAPAKAPrime.
 	// Without a value it is 5G AKA.
 	AuthenticationMethod *string `gorm:"column:authentication_method;size:20" json:"authentication_method,omitempty" enum:"5G_AKA,EAP_AKA_PRIME" doc:"5G authentication method. Default: 5G_AKA"`
-	BatchName          *string `gorm:"column:batch_name;size:20"              json:"batch_name,omitempty"`
-	SIMVendor          *string `gorm:"column:sim_vendor;size:20"              json:"sim_vendor,omitempty"`
-	ESim               *bool   `gorm:"column:esim;default:false"              json:"esim,omitempty"`
-	LPA                *string `gorm:"column:lpa;size:128"                    json:"lpa,omitempty"`
-	PIN1               *string `gorm:"column:pin1;size:20"                    json:"pin1,omitempty"`
-	PIN2               *string `gorm:"column:pin2;size:20"                    json:"pin2,omitempty"`
-	PUK1               *string `gorm:"column:puk1;size:20"                    json:"puk1,omitempty"`
-	PUK2               *string `gorm:"column:puk2;size:20"                    json:"puk2,omitempty"`
-	KID                *string `gorm:"column:kid;size:20"                     json:"kid,omitempty"`
-	PSK                *string `gorm:"column:psk;size:128"                    json:"psk,omitempty"`
-	DES                *string `gorm:"column:des;size:128"                    json:"des,omitempty"`
-	ADM1               *string `gorm:"column:adm1;size:20"                    json:"adm1,omitempty"`
-	Algo               string  `gorm:"column:algo;size:20;default:3"          json:"algo,omitempty"`
-	Misc1              *string `gorm:"column:misc1;size:128"                  json:"misc1,omitempty"`
-	Misc2              *string `gorm:"column:misc2;size:128"                  json:"misc2,omitempty"`
-	Misc3              *string `gorm:"column:misc3;size:128"                  json:"misc3,omitempty"`
-	Misc4              *string `gorm:"column:misc4;size:128"                  json:"misc4,omitempty"`
-	LastModified       string  `gorm:"column:last_modified;size:100"          json:"last_modified,omitempty"`
+	BatchName            *string `gorm:"column:batch_name;size:20"              json:"batch_name,omitempty"`
+	SIMVendor            *string `gorm:"column:sim_vendor;size:20"              json:"sim_vendor,omitempty"`
+	ESim                 *bool   `gorm:"column:esim;default:false"              json:"esim,omitempty"`
+	LPA                  *string `gorm:"column:lpa;size:128"                    json:"lpa,omitempty"`
+	PIN1                 *string `gorm:"column:pin1;size:20"                    json:"pin1,omitempty"`
+	PIN2                 *string `gorm:"column:pin2;size:20"                    json:"pin2,omitempty"`
+	PUK1                 *string `gorm:"column:puk1;size:20"                    json:"puk1,omitempty"`
+	PUK2                 *string `gorm:"column:puk2;size:20"                    json:"puk2,omitempty"`
+	KID                  *string `gorm:"column:kid;size:20"                     json:"kid,omitempty"`
+	PSK                  *string `gorm:"column:psk;size:128"                    json:"psk,omitempty"`
+	DES                  *string `gorm:"column:des;size:128"                    json:"des,omitempty"`
+	ADM1                 *string `gorm:"column:adm1;size:20"                    json:"adm1,omitempty"`
+	Algo                 string  `gorm:"column:algo;size:20;default:3"          json:"algo,omitempty"`
+	Misc1                *string `gorm:"column:misc1;size:128"                  json:"misc1,omitempty"`
+	Misc2                *string `gorm:"column:misc2;size:128"                  json:"misc2,omitempty"`
+	Misc3                *string `gorm:"column:misc3;size:128"                  json:"misc3,omitempty"`
+	Misc4                *string `gorm:"column:misc4;size:128"                  json:"misc4,omitempty"`
+	LastModified         string  `gorm:"column:last_modified;size:100"          json:"last_modified,omitempty"`
 }
 
 func (AUC) TableName() string { return "auc" }
@@ -231,18 +231,18 @@ type Subscriber struct {
 	// (TS 29.272 §7.3.30). Only meaningful when SubscriberStatus is
 	// OPERATOR_DETERMINED_BARRING; must be 0 otherwise. Separate from
 	// AccessRestrictionData, which encodes unrelated Access-Restriction-Data semantics.
-	OperatorDeterminedBarring   uint32     `gorm:"column:operator_determined_barring;default:0"    json:"operator_determined_barring,omitempty"`
-	SubscribedRAUTAUTimer       int        `gorm:"column:subscribed_rau_tau_timer;default:300"     json:"subscribed_rau_tau_timer,omitempty"`
-	ServingMME                  *string    `gorm:"column:serving_mme;size:512"                     json:"serving_mme,omitempty"`
-	ServingMMETimestamp         *time.Time `gorm:"column:serving_mme_timestamp"                    json:"serving_mme_timestamp,omitempty"`
-	ServingMMERealm             *string    `gorm:"column:serving_mme_realm;size:512"               json:"serving_mme_realm,omitempty"`
-	ServingMMEPeer              *string    `gorm:"column:serving_mme_peer;size:512"                json:"serving_mme_peer,omitempty"`
-	MMENumberForMTSMS           *string    `gorm:"column:mme_number_for_mt_sms;size:32"            json:"mme_number_for_mt_sms,omitempty"`
-	MMERegisteredForSMS         *bool      `gorm:"column:mme_registered_for_sms"                   json:"mme_registered_for_sms,omitempty"`
+	OperatorDeterminedBarring uint32     `gorm:"column:operator_determined_barring;default:0"    json:"operator_determined_barring,omitempty"`
+	SubscribedRAUTAUTimer     int        `gorm:"column:subscribed_rau_tau_timer;default:300"     json:"subscribed_rau_tau_timer,omitempty"`
+	ServingMME                *string    `gorm:"column:serving_mme;size:512"                     json:"serving_mme,omitempty"`
+	ServingMMETimestamp       *time.Time `gorm:"column:serving_mme_timestamp"                    json:"serving_mme_timestamp,omitempty"`
+	ServingMMERealm           *string    `gorm:"column:serving_mme_realm;size:512"               json:"serving_mme_realm,omitempty"`
+	ServingMMEPeer            *string    `gorm:"column:serving_mme_peer;size:512"                json:"serving_mme_peer,omitempty"`
+	MMENumberForMTSMS         *string    `gorm:"column:mme_number_for_mt_sms;size:32"            json:"mme_number_for_mt_sms,omitempty"`
+	MMERegisteredForSMS       *bool      `gorm:"column:mme_registered_for_sms"                   json:"mme_registered_for_sms,omitempty"`
 	// MMEPCSCFRestoration: the serving MME indicated P-CSCF Restoration
 	// (S6a Feature-List-ID 2 bit 16, TS 29.272 table 7.3.10/2) in its last
 	// ULR; TS 23.380 §5.4.2.3 "stored by HSS per MME/SGSN".
-	MMEPCSCFRestoration *bool `gorm:"column:mme_pcscf_restoration" json:"mme_pcscf_restoration,omitempty"`
+	MMEPCSCFRestoration         *bool      `gorm:"column:mme_pcscf_restoration" json:"mme_pcscf_restoration,omitempty"`
 	SMSRegisterRequest          *int       `gorm:"column:sms_register_request"                     json:"sms_register_request,omitempty"`
 	SMSRegistrationTimestamp    *time.Time `gorm:"column:sms_registration_timestamp"               json:"sms_registration_timestamp,omitempty"`
 	ServingMSC                  *string    `gorm:"column:serving_msc;size:512"                     json:"serving_msc,omitempty"`
@@ -499,15 +499,15 @@ type IMSSubscriber struct {
 	// DisplayName "allows a name to be associated with a Public Identity"
 	// (TS 29.228 Annex B.2.1). One name for all identities of the subscriber;
 	// the iFC profile places it with {display_name}.
-	DisplayName        *string    `gorm:"column:display_name;size:15"                        json:"display_name,omitempty" doc:"Caller name for {display_name} in the iFC profile; at most 15 printable ASCII characters"`
-	XCAPProfile        *string    `gorm:"column:xcap_profile;type:text"                      json:"xcap_profile,omitempty"`
-	ShProfile          *string    `gorm:"column:sh_profile;type:text"                        json:"sh_profile,omitempty"`
-	SCSCF              *string    `gorm:"column:scscf;size:512"                              json:"scscf,omitempty"`
-	SCSCFTimestamp     *time.Time `gorm:"column:scscf_timestamp"                             json:"scscf_timestamp,omitempty"`
-	SCSCFRealm         *string    `gorm:"column:scscf_realm;size:512"                        json:"scscf_realm,omitempty"`
-	SCSCFPeer          *string    `gorm:"column:scscf_peer;size:512"                         json:"scscf_peer,omitempty"`
-	SHTemplatePath     *string    `gorm:"column:sh_template_path;size:512"                   json:"sh_template_path,omitempty"`
-	LastModified       string     `gorm:"column:last_modified;size:100"                      json:"last_modified,omitempty"`
+	DisplayName    *string    `gorm:"column:display_name;size:15"                        json:"display_name,omitempty" doc:"Caller name for {display_name} in the iFC profile; at most 15 printable ASCII characters"`
+	XCAPProfile    *string    `gorm:"column:xcap_profile;type:text"                      json:"xcap_profile,omitempty"`
+	ShProfile      *string    `gorm:"column:sh_profile;type:text"                        json:"sh_profile,omitempty"`
+	SCSCF          *string    `gorm:"column:scscf;size:512"                              json:"scscf,omitempty"`
+	SCSCFTimestamp *time.Time `gorm:"column:scscf_timestamp"                             json:"scscf_timestamp,omitempty"`
+	SCSCFRealm     *string    `gorm:"column:scscf_realm;size:512"                        json:"scscf_realm,omitempty"`
+	SCSCFPeer      *string    `gorm:"column:scscf_peer;size:512"                         json:"scscf_peer,omitempty"`
+	SHTemplatePath *string    `gorm:"column:sh_template_path;size:512"                   json:"sh_template_path,omitempty"`
+	LastModified   string     `gorm:"column:last_modified;size:100"                      json:"last_modified,omitempty"`
 
 	// SCSCFRegState is the Cx registration state of the subscriber's public
 	// identity (TS 29.228 §6.1.2.1): IMSRegState* values. nil on rows written

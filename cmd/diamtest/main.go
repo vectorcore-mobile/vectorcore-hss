@@ -1,12 +1,13 @@
 // Command diamtest is a Diameter S6a test client for VectorCore HSS.
 //
 // Usage:
-//   diamtest [global-flags] <command> [command-flags]
 //
-//   diamtest air   --imsi 001010000000001
-//   diamtest ulr   --imsi 001010000000001
-//   diamtest pur   --imsi 001010000000001
-//   diamtest suite --config testdata/suite.yaml
+//	diamtest [global-flags] <command> [command-flags]
+//
+//	diamtest air   --imsi 001010000000001
+//	diamtest ulr   --imsi 001010000000001
+//	diamtest pur   --imsi 001010000000001
+//	diamtest suite --config testdata/suite.yaml
 package main
 
 import (
