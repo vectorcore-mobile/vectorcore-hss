@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"hash/fnv"
+	"slices"
 	"strings"
 	"time"
 
@@ -90,138 +91,10 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 			zap.String("apn", gxRec.APNName))
 	}
 
-	// Build one bearer rule per qualifying media component, then install all
-	// of them in a single Gx RAR. Sending one RAR per rule would result in
-	// multiple simultaneous requests on the same session, which many DRAs and
-	// PGWs reject with DIAMETER_UNABLE_TO_DELIVER (3002).
-	type bearerRule struct {
-		name          string
-		qci           uint32
-		bwDL          uint32
-		bwUL          uint32
-		gbr           bool
-		arpPriority   uint32
-		precedence    uint32
-		subComponents [][]string // per sub-component: list of Flow-Description strings
-		component     uint32     // Media-Component-Number
-	}
-	var rules []bearerRule
-	for _, mc := range aar.MediaComponents {
-		// AF signalling (the P-CSCF's SIP path) stays on the IMS APN's
-		// default bearer with the APN's QCI/ARP. A rule with its own QoS
-		// would not bind to that bearer and the P-GW would create a
-		// dedicated bearer at IMS registration.
-		if isSignallingComponent(mc) {
-			continue
-		}
-		q, ok := policy.IMSMediaQoSFor(rxIMSMediaType(mc.MediaType))
-		if !ok {
-			continue
-		}
-		defaultBW := q.DefaultBW
-		bwDL := uint32(mc.MaxRequestedBWDL)
-		bwUL := uint32(mc.MaxRequestedBWUL)
-		if bwDL == 0 {
-			bwDL = uint32(mc.RRBandwidth) + uint32(mc.RSBandwidth)
-		}
-		if bwUL == 0 {
-			bwUL = uint32(mc.RRBandwidth) + uint32(mc.RSBandwidth)
-		}
-		// Apply default bandwidth if the P-CSCF provided nothing.
-		if bwDL == 0 {
-			bwDL = defaultBW
-		}
-		if bwUL == 0 {
-			bwUL = defaultBW
-		}
-		// Accept P-CSCF-requested bandwidth only if it is not higher than the default.
-		if bwDL > defaultBW {
-			bwDL = defaultBW
-		}
-		if bwUL > defaultBW {
-			bwUL = defaultBW
-		}
-		var subComponents [][]string
-		for _, sc := range mc.MediaSubComponents {
-			var fds []string
-			for _, fd := range sc.FlowDescriptions {
-				if s := string(fd); s != "" {
-					fds = append(fds, s)
-				}
-			}
-			if len(fds) > 0 {
-				subComponents = append(subComponents, fds)
-			}
-		}
-		rules = append(rules, bearerRule{
-			name:          rxChargingRuleName(sessionID, uint32(mc.MediaComponentNumber)),
-			qci:           uint32(q.QCI),
-			bwDL:          bwDL,
-			bwUL:          bwUL,
-			gbr:           q.GBR,
-			arpPriority:   q.ARPPriority,
-			precedence:    q.Precedence,
-			subComponents: subComponents,
-			component:     uint32(mc.MediaComponentNumber),
-		})
-	}
-
 	var ruleNames []string
 	ruleComponents := map[string]uint32{}
 	var wait func() (*diam.Message, error)
 	var ruleDefs []*diam.AVP
-	if len(rules) > 0 {
-		// Build the grouped Charging-Rule-Definition AVPs for a single RAR.
-		// AVP ordering follows 3GPP TS 29.212 and PyHSS reference:
-		//   Charging-Rule-Name → Flow-Information(s) → Flow-Status → QoS-Information → Precedence
-		for _, r := range rules {
-			// Flow-Information: one AVP per flow description.
-			var flowAVPs []*diam.AVP
-			for _, sc := range r.subComponents {
-				for _, fd := range sc {
-					flowAVPs = append(flowAVPs, h.buildRxFlowInformation(fd))
-				}
-			}
-
-			// QoS-Information for this bearer.
-			// ARP Pre-Emption-Capability = DISABLED (1): voice/video bearers must not preempt.
-			// ARP Pre-Emption-Vulnerability = ENABLED (0): these bearers may be preempted.
-			qosAVPs := []*diam.AVP{
-				diam.NewAVP(avpGxQoSClassIdentifier, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Enumerated(r.qci)),
-				diam.NewAVP(avpGxAllocationRetentionPri, avp.Mbit|avp.Vbit, Vendor3GPP, &diam.GroupedAVP{AVP: []*diam.AVP{
-					diam.NewAVP(avpGxPriorityLevel, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Unsigned32(r.arpPriority)),
-					diam.NewAVP(avpGxPreemptionCapability, avp.Vbit, Vendor3GPP, datatype.Enumerated(preemptionCapabilityDisabled)),
-					diam.NewAVP(avpGxPreemptionVulnerability, avp.Vbit, Vendor3GPP, datatype.Enumerated(preemptionVulnerabilityEnabled)),
-				}}),
-				diam.NewAVP(avpMaxRequestedBWDL, avp.Vbit, Vendor3GPP, datatype.Unsigned32(r.bwDL)),
-				diam.NewAVP(avpMaxRequestedBWUL, avp.Vbit, Vendor3GPP, datatype.Unsigned32(r.bwUL)),
-			}
-			if r.gbr {
-				qosAVPs = append(qosAVPs,
-					diam.NewAVP(avpGxGuaranteedBitrateDL, avp.Vbit, Vendor3GPP, datatype.Unsigned32(r.bwDL)),
-					diam.NewAVP(avpGxGuaranteedBitrateUL, avp.Vbit, Vendor3GPP, datatype.Unsigned32(r.bwUL)),
-				)
-			}
-
-			// Assemble the rule definition in spec order.
-			ruleAVPs := []*diam.AVP{
-				diam.NewAVP(avpGxChargingRuleName, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.OctetString(r.name)),
-			}
-			ruleAVPs = append(ruleAVPs, flowAVPs...)
-			ruleAVPs = append(ruleAVPs,
-				diam.NewAVP(avpGxFlowStatus, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Enumerated(2)), // ENABLED
-				diam.NewAVP(avpGxQoSInformation, avp.Vbit, Vendor3GPP, &diam.GroupedAVP{AVP: qosAVPs}),
-				diam.NewAVP(avpGxPrecedence, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Unsigned32(r.precedence)),
-			)
-
-			ruleDefs = append(ruleDefs, diam.NewAVP(avpGxChargingRuleDefinition, avp.Mbit|avp.Vbit, Vendor3GPP,
-				&diam.GroupedAVP{AVP: ruleAVPs},
-			))
-			ruleNames = append(ruleNames, r.name)
-			ruleComponents[r.name] = r.component
-		}
-
-	}
 
 	// Store the Rx session: its rules (those of earlier AARs too, until the
 	// PCEF reports them inactive or the STR removes them) and, from the
@@ -233,6 +106,7 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		pgwRealm:    pgwRealm,
 		components:  map[string]uint32{},
 		allocated:   map[string]bool{},
+		service:     map[uint32]*serviceComponent{},
 		actions:     subscribedActions(aar.SpecificActions),
 		afHost:      string(aar.OriginHost),
 		afRealm:     string(aar.OriginRealm),
@@ -248,7 +122,19 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 			for n := range cur.allocated {
 				sess.allocated[n] = true
 			}
+			for n, c := range cur.service {
+				sess.service[n] = c
+			}
 		}
+	}
+	// One rule per media component of the AAR that gets a bearer, all in a
+	// single Gx RAR. Sending one RAR per rule would result in multiple
+	// simultaneous requests on the same session, which many DRAs and PGWs
+	// reject with DIAMETER_UNABLE_TO_DELIVER (3002).
+	for _, r := range h.updateService(sess, sessionID, aar.MediaComponents) {
+		ruleDefs = append(ruleDefs, h.buildRxRuleDefinition(r))
+		ruleNames = append(ruleNames, r.name)
+		ruleComponents[r.name] = r.component
 	}
 	for _, n := range ruleNames {
 		if _, ok := sess.components[n]; ok {
@@ -304,6 +190,94 @@ func (h *Handlers) AAR(conn diam.Conn, msg *diam.Message) (*diam.Message, error)
 		h.installOutcome(gxSessionID, raa, newRules, existing)
 	}
 	return h.answerThen(conn, msg, ans, follow), nil
+}
+
+// bearerRule is one PCC rule for a media component.
+type bearerRule struct {
+	name       string
+	component  uint32 // Media-Component-Number
+	qos        policy.IMSMediaQoS
+	bwDL, bwUL uint32
+	flows      []string // Flow-Descriptions
+}
+
+// updateService updates the session's service information with the media
+// components of an AAR and returns the rules of these components.
+func (h *Handlers) updateService(sess *rxSession, sessionID string, components []MediaComponentDescription) []bearerRule {
+	var numbers []uint32
+	for _, mc := range components {
+		n := uint32(mc.MediaComponentNumber)
+		if !slices.Contains(numbers, n) {
+			numbers = append(numbers, n)
+		}
+		sess.service[n] = mergeComponent(sess.service[n], mc)
+	}
+	var rules []bearerRule
+	for _, n := range numbers {
+		c := sess.service[n]
+		// AF signalling (the P-CSCF's SIP path) stays on the IMS APN's
+		// default bearer with the APN's QCI/ARP. A rule with its own QoS
+		// would not bind to that bearer and the P-GW would create a
+		// dedicated bearer at IMS registration.
+		if c.signalling() {
+			continue
+		}
+		q, ok := policy.IMSMediaQoSFor(c.imsMediaType())
+		if !ok {
+			continue
+		}
+		r := bearerRule{name: rxChargingRuleName(sessionID, n), component: n, qos: q}
+		r.bwDL, r.bwUL = c.mediaBandwidth(q.DefaultBW)
+		for _, f := range c.flows {
+			r.flows = append(r.flows, f.descriptions...)
+		}
+		rules = append(rules, r)
+	}
+	return rules
+}
+
+// buildRxRuleDefinition builds the Charging-Rule-Definition of a rule. AVP
+// ordering follows 3GPP TS 29.212 and PyHSS reference:
+//
+//	Charging-Rule-Name → Flow-Information(s) → Flow-Status → QoS-Information → Precedence
+func (h *Handlers) buildRxRuleDefinition(r bearerRule) *diam.AVP {
+	// Flow-Information: one AVP per flow description.
+	var flowAVPs []*diam.AVP
+	for _, fd := range r.flows {
+		flowAVPs = append(flowAVPs, h.buildRxFlowInformation(fd))
+	}
+
+	// QoS-Information for this bearer.
+	// ARP Pre-Emption-Capability = DISABLED (1): voice/video bearers must not preempt.
+	// ARP Pre-Emption-Vulnerability = ENABLED (0): these bearers may be preempted.
+	qosAVPs := []*diam.AVP{
+		diam.NewAVP(avpGxQoSClassIdentifier, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Enumerated(r.qos.QCI)),
+		diam.NewAVP(avpGxAllocationRetentionPri, avp.Mbit|avp.Vbit, Vendor3GPP, &diam.GroupedAVP{AVP: []*diam.AVP{
+			diam.NewAVP(avpGxPriorityLevel, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Unsigned32(r.qos.ARPPriority)),
+			diam.NewAVP(avpGxPreemptionCapability, avp.Vbit, Vendor3GPP, datatype.Enumerated(preemptionCapabilityDisabled)),
+			diam.NewAVP(avpGxPreemptionVulnerability, avp.Vbit, Vendor3GPP, datatype.Enumerated(preemptionVulnerabilityEnabled)),
+		}}),
+		diam.NewAVP(avpMaxRequestedBWDL, avp.Vbit, Vendor3GPP, datatype.Unsigned32(r.bwDL)),
+		diam.NewAVP(avpMaxRequestedBWUL, avp.Vbit, Vendor3GPP, datatype.Unsigned32(r.bwUL)),
+	}
+	if r.qos.GBR {
+		qosAVPs = append(qosAVPs,
+			diam.NewAVP(avpGxGuaranteedBitrateDL, avp.Vbit, Vendor3GPP, datatype.Unsigned32(r.bwDL)),
+			diam.NewAVP(avpGxGuaranteedBitrateUL, avp.Vbit, Vendor3GPP, datatype.Unsigned32(r.bwUL)),
+		)
+	}
+
+	// Assemble the rule definition in spec order.
+	ruleAVPs := []*diam.AVP{
+		diam.NewAVP(avpGxChargingRuleName, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.OctetString(r.name)),
+	}
+	ruleAVPs = append(ruleAVPs, flowAVPs...)
+	ruleAVPs = append(ruleAVPs,
+		diam.NewAVP(avpGxFlowStatus, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Enumerated(2)), // ENABLED
+		diam.NewAVP(avpGxQoSInformation, avp.Vbit, Vendor3GPP, &diam.GroupedAVP{AVP: qosAVPs}),
+		diam.NewAVP(avpGxPrecedence, avp.Mbit|avp.Vbit, Vendor3GPP, datatype.Unsigned32(r.qos.Precedence)),
+	)
+	return diam.NewAVP(avpGxChargingRuleDefinition, avp.Mbit|avp.Vbit, Vendor3GPP, &diam.GroupedAVP{AVP: ruleAVPs})
 }
 
 // answerThen sends the AAA, then runs f in the background. "If the PCRF needs
@@ -472,40 +446,6 @@ func (h *Handlers) sendGxRARRemove(pgwPeer, pgwRealm, gxSessionID string, ruleNa
 
 	_, err := msg.WriteTo(conn)
 	return err
-}
-
-// rxIMSMediaType maps an Rx Media-Type (TS 29.214 §5.3.19) to the shared
-// IMS media type. An absent Media-Type unmarshals as AUDIO (0).
-func rxIMSMediaType(mt datatype.Enumerated) policy.IMSMediaType {
-	switch mt {
-	case MediaTypeAudio:
-		return policy.IMSMediaAudio
-	case MediaTypeVideo:
-		return policy.IMSMediaVideo
-	case MediaTypeControl:
-		return policy.IMSMediaControl
-	default:
-		return policy.IMSMediaOther
-	}
-}
-
-// isSignallingComponent reports whether a media component describes AF
-// signalling (see policy.IsIMSSignalling).
-func isSignallingComponent(mc MediaComponentDescription) bool {
-	usages := make([]policy.IMSFlowUsage, 0, len(mc.MediaSubComponents))
-	for _, sc := range mc.MediaSubComponents {
-		u := policy.IMSFlowUsageNoInfo
-		if sc.FlowUsage != nil {
-			switch *sc.FlowUsage {
-			case FlowUsageRTCP:
-				u = policy.IMSFlowUsageRTCP
-			case FlowUsageAFSignalling:
-				u = policy.IMSFlowUsageAFSignalling
-			}
-		}
-		usages = append(usages, u)
-	}
-	return policy.IsIMSSignalling(rxIMSMediaType(mc.MediaType), usages)
 }
 
 // extractSubscriberID returns the best subscriber identity string from the

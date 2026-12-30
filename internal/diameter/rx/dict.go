@@ -196,6 +196,14 @@ const dictXML = `<?xml version="1.0" encoding="UTF-8"?>
       </data>
     </avp>
 
+    <avp name="Max-Requested-Bandwidth-DL" code="515" must="M,V" may="-" must-not="-" may-encrypt="Y" vendor-id="10415">
+      <data type="Unsigned32"/>
+    </avp>
+
+    <avp name="Max-Requested-Bandwidth-UL" code="516" must="M,V" may="-" must-not="-" may-encrypt="Y" vendor-id="10415">
+      <data type="Unsigned32"/>
+    </avp>
+
     <avp name="Media-Component-Description" code="517" must="M,V" may="-" must-not="-" may-encrypt="Y" vendor-id="10415">
       <data type="Grouped"/>
     </avp>

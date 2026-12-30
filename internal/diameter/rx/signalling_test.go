@@ -186,22 +186,23 @@ func TestAARAudioStillInstallsRule(t *testing.T) {
 func TestIsSignallingComponent(t *testing.T) {
 	sig := datatype.Enumerated(FlowUsageAFSignalling)
 	rtcp := datatype.Enumerated(FlowUsageRTCP)
+	control, audio := datatype.Enumerated(MediaTypeControl), datatype.Enumerated(MediaTypeAudio)
 	for _, c := range []struct {
 		name string
 		mc   MediaComponentDescription
 		want bool
 	}{
-		{"CONTROL", MediaComponentDescription{MediaType: MediaTypeControl}, true},
+		{"CONTROL", MediaComponentDescription{MediaType: &control}, true},
 		{"all AF_SIGNALLING", MediaComponentDescription{MediaSubComponents: []MediaSubComponent{{FlowUsage: &sig}, {FlowUsage: &sig}}}, true},
-		{"audio, no sub-components", MediaComponentDescription{MediaType: MediaTypeAudio}, false},
+		{"audio, no sub-components", MediaComponentDescription{MediaType: &audio}, false},
 		{"audio with RTCP", MediaComponentDescription{MediaSubComponents: []MediaSubComponent{{}, {FlowUsage: &rtcp}}}, false},
 		{"mixed signalling and media", MediaComponentDescription{MediaSubComponents: []MediaSubComponent{{FlowUsage: &sig}, {}}}, false},
 	} {
-		if got := isSignallingComponent(c.mc); got != c.want {
+		if got := mergeComponent(nil, c.mc).signalling(); got != c.want {
 			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
 		}
 	}
-	if q, ok := policy.IMSMediaQoSFor(rxIMSMediaType(MediaTypeControl)); ok {
+	if q, ok := policy.IMSMediaQoSFor((&serviceComponent{mediaType: &control}).imsMediaType()); ok {
 		t.Errorf("CONTROL still maps to QCI %d", q.QCI)
 	}
 }

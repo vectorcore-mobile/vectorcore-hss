@@ -108,15 +108,17 @@ type MediaSubComponent struct {
 	FlowNumber       datatype.Unsigned32      `avp:"Flow-Number"`
 	FlowDescriptions []datatype.IPFilterRule  `avp:"Flow-Description"`
 	FlowUsage        *datatype.Enumerated     `avp:"Flow-Usage"`
+	MaxRequestedBWDL *datatype.Unsigned32     `avp:"Max-Requested-Bandwidth-DL"`
+	MaxRequestedBWUL *datatype.Unsigned32     `avp:"Max-Requested-Bandwidth-UL"`
 }
 
 // MediaComponentDescription carries SDP-derived media stream info from the P-CSCF.
 type MediaComponentDescription struct {
 	MediaComponentNumber datatype.Unsigned32    `avp:"Media-Component-Number"`
 	MediaSubComponents   []MediaSubComponent    `avp:"Media-Sub-Component"`
-	MediaType            datatype.Enumerated    `avp:"Media-Type"`
-	MaxRequestedBWDL     datatype.Unsigned32    `avp:"Max-Requested-Bandwidth-DL"`
-	MaxRequestedBWUL     datatype.Unsigned32    `avp:"Max-Requested-Bandwidth-UL"`
+	MediaType            *datatype.Enumerated   `avp:"Media-Type"`
+	MaxRequestedBWDL     *datatype.Unsigned32   `avp:"Max-Requested-Bandwidth-DL"`
+	MaxRequestedBWUL     *datatype.Unsigned32   `avp:"Max-Requested-Bandwidth-UL"`
 	MinRequestedBWDL     datatype.Unsigned32    `avp:"Min-Requested-Bandwidth-DL"`
 	MinRequestedBWUL     datatype.Unsigned32    `avp:"Min-Requested-Bandwidth-UL"`
 	RRBandwidth          datatype.Unsigned32    `avp:"RR-Bandwidth"`
@@ -142,6 +144,8 @@ type rxSession struct {
 	// (one rule per media component); allocated marks the rules whose
 	// resource allocation the PCEF confirmed (TS 29.212 §4.5.2).
 	components map[string]uint32
+	// service is the Service Information by Media-Component-Number.
+	service    map[uint32]*serviceComponent
 	allocated  map[string]bool
 	// actions are the Specific-Actions of the initial AAR: "if the AF
 	// requested a notification of the corresponding event at the initial
