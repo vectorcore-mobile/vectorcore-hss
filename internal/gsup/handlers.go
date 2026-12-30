@@ -4,7 +4,6 @@ package gsup
 
 import (
 	"context"
-	"encoding/hex"
 	"fmt"
 	"strings"
 	"time"
@@ -105,7 +104,7 @@ func (s *Server) handleAIR(p *peer, msg *Msg) {
 	if ie := msg.Get(IECurrentRATType); ie != nil && len(ie.Data) > 0 && ie.Data[0] == RATEUTRANSGs {
 		sepBit = true
 	}
-	vecAUC, err := withSeparationBit(auc, sepBit)
+	vecAUC, err := crypto.WithSeparationBit(auc, sepBit)
 	if err != nil {
 		s.log.Error("gsup: AIR bad AMF", zap.String("imsi", imsi), zap.Error(err))
 		sendError(p, MsgSendAuthInfoErr, imsi, CauseNetworkFailure)
@@ -176,23 +175,6 @@ func deriveSRES(res []byte) []byte {
 		sres[i] = x[i] ^ x[4+i] ^ x[8+i] ^ x[12+i]
 	}
 	return sres
-}
-
-// withSeparationBit returns a copy of auc whose AMF has the separation bit
-// (the MSB of the first octet) set or cleared. The stored AUC is unchanged.
-func withSeparationBit(auc *models.AUC, set bool) (*models.AUC, error) {
-	amf, err := hex.DecodeString(auc.AMF)
-	if err != nil || len(amf) != 2 {
-		return nil, fmt.Errorf("AMF %q must be 2 hex-encoded bytes", auc.AMF)
-	}
-	if set {
-		amf[0] |= 0x80
-	} else {
-		amf[0] &^= 0x80
-	}
-	c := *auc
-	c.AMF = hex.EncodeToString(amf)
-	return &c, nil
 }
 
 // derive2GKc derives the GSM session key KC from Milenage CK and IK.

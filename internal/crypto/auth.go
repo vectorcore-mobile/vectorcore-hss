@@ -142,6 +142,24 @@ func appendKDFParam(dst, p []byte) []byte {
 	return append(dst, l[:]...)
 }
 
+// WithSeparationBit returns a copy of auc whose AMF has the separation bit
+// (TS 33.102 Annex H: bit "0", the most significant one) set or cleared. The
+// stored AUC is unchanged.
+func WithSeparationBit(auc *models.AUC, set bool) (*models.AUC, error) {
+	amf, err := hex.DecodeString(auc.AMF)
+	if err != nil || len(amf) != 2 {
+		return nil, fmt.Errorf("AMF %q must be 2 hex-encoded bytes", auc.AMF)
+	}
+	if set {
+		amf[0] |= 0x80
+	} else {
+		amf[0] &^= 0x80
+	}
+	c := *auc
+	c.AMF = hex.EncodeToString(amf)
+	return &c, nil
+}
+
 // GenerateEAPAKAVector generates a single EAP-AKA quintuplet from the subscriber's
 // AUC credentials. The SQN is atomically incremented in the database.
 func GenerateEAPAKAVector(auc *models.AUC, profile *models.AlgorithmProfile, store repository.Repository, ctx context.Context) (*EAPAKAVector, error) {

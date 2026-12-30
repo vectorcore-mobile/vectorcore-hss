@@ -119,7 +119,7 @@ func newE2E(t *testing.T) *e2e {
 		t.Fatal(err)
 	}
 	for _, imsi := range []string{"001010000000001", suciIMSI} {
-		auc := models.AUC{Ki: e2eK, OPc: e2eOPc, AMF: "8000", SQN: 100, IMSI: &imsi}
+		auc := models.AUC{Ki: e2eK, OPc: e2eOPc, AMF: "0000", SQN: 100, IMSI: &imsi}
 		if err := db.Create(&auc).Error; err != nil {
 			t.Fatal(err)
 		}

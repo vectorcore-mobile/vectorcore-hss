@@ -39,6 +39,13 @@ func Generate5GAKAVector(
 	store repository.Repository,
 	ctx context.Context,
 ) (*FiveGAKAVector, error) {
+	// TS 33.501 §6.1.3.2.0 step 1: the AV is generated "with the Authentication
+	// Management Field (AMF) separation bit set to "1"", whatever the AUC has.
+	auc, err := WithSeparationBit(auc, true)
+	if err != nil {
+		return nil, err
+	}
+
 	// Step 1: Run standard Milenage to get CK, IK, XRES, AUTN, RAND.
 	// GenerateEAPAKAVector handles SQN increment + Ki/OPc decoding.
 	base, err := GenerateEAPAKAVector(auc, profile, store, ctx)
