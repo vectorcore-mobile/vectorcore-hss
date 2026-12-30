@@ -287,7 +287,7 @@ With `5gc.ausf.enabled: true` the AMF can authenticate UEs through VectorCore it
 | POST | `/nausf-auth/v1/ue-authentications/deregister` | `204`: the keys of the UE's finished authentications are cleared, e.g. for a UDM after an authentication through another AUSF. `404` if there is none |
 | DELETE | `/nausf-auth/v1/ue-authentications/{authCtxId}/5g-aka-confirmation` | `204`: the authentication result is removed |
 
-- Errors are `application/problem+json` with the causes of TS 29.509 table 6.1.7.3-1.
+- Errors are `application/problem+json` with the causes of TS 29.509 table 6.1.7.3-1. A body that is not JSON by its `Content-Type`, or is compressed, gets `415`; a method no resource has (e.g. GET) `501`.
 - Only the home PLMN may be the serving network, unless `allowed_serving_plmns` lists others; else `403 SERVING_NETWORK_NOT_AUTHORIZED`. When the request has `3gpp-Sbi-Originating-Network-Id`, it must match the serving network name.
 - The result is reported to the UDM before the AMF gets its answer. If that fails, it is logged and the AMF still gets the result, with the key for a successful authentication (TS 33.501 §6.1.3.2.0).
 - A vector can be tried once. A UE has one authentication per serving network; a new one replaces it.

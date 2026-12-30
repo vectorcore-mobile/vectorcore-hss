@@ -515,3 +515,37 @@ func TestDeregister(t *testing.T) {
 	}
 	wantHTTPProblem(t, do(h, "POST", url, body), 404, "CONTEXT_NOT_FOUND")
 }
+
+// TS 29.500 §5.2.7.2 and §6.9.2.1.
+func TestHTTPErrors(t *testing.T) {
+	_, _, h, _ := newTestServer(t, testConfig())
+	const url = "/nausf-auth/v1/ue-authentications"
+	good := infoBody(testSUPI, testSNN)
+
+	wantHTTPProblem(t, do(h, "POST", url, good, "Content-Type", "text/plain"), 415, "")
+	rec := do(h, "POST", url, good, "Content-Encoding", "gzip")
+	wantHTTPProblem(t, rec, 415, "")
+	if got := rec.Header().Get("Accept-Encoding"); got != "identity" {
+		t.Errorf("Accept-Encoding %q", got)
+	}
+	if rec := do(h, "POST", url, good, "Content-Type", "application/json; charset=utf-8", "Content-Encoding", "identity"); rec.Code != 201 {
+		t.Errorf("with a charset: %d %s", rec.Code, rec.Body)
+	}
+
+	for _, m := range []string{"GET", "PATCH", "HEAD", "OPTIONS"} {
+		wantHTTPProblem(t, do(h, m, url, ""), 501, "")
+	}
+	wantHTTPProblem(t, do(h, "POST", url+"/x/eap-session", good), 404, "RESOURCE_URI_STRUCTURE_NOT_FOUND")
+	wantHTTPProblem(t, do(h, "DELETE", "/nausf-auth/v1/rg-authentications", ""), 404, "")
+	for path, allow := range map[string]string{url: "POST", url + "/x/5g-aka-confirmation": "PUT DELETE"} {
+		m := "PUT"
+		if allow != "POST" {
+			m = "POST"
+		}
+		rec := do(h, m, path, good)
+		got := strings.Join(rec.Header().Values("Allow"), " ")
+		if rec.Code != 405 || got != allow && got != "DELETE PUT" {
+			t.Errorf("%s %s: %d, Allow %q", m, path, rec.Code, got)
+		}
+	}
+}
