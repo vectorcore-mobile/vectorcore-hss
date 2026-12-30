@@ -237,7 +237,7 @@ Auth vectors are computed on top of the subscriber's existing Milenage `Ki` and 
 | `KAUSF` | `HMAC-SHA-256(CK\|\|IK, 0x6A \|\| SNN \|\| len(SNN) \|\| SQN⊕AK \|\| 0x0006)` | TS 33.501 Annex A.2 |
 | `XRES*` | `HMAC-SHA-256(CK\|\|IK, 0x6B \|\| SNN \|\| RAND \|\| XRES)[16:32]` | TS 33.501 Annex A.4 |
 
-SQN increment is atomic in the database — the same `auc.sqn` column used by the 4G HSS is reused.
+SQN increment is atomic in the database — the same `auc.sqn` column used by the 4G HSS is reused. With GeoRed the new value is sent to the other nodes.
 
 ### Subscriber 5G fields
 

@@ -28,6 +28,7 @@ import (
 	"golang.org/x/net/http2/h2c"
 
 	"github.com/svinson1121/vectorcore-hss/internal/config"
+	"github.com/svinson1121/vectorcore-hss/internal/geored"
 	"github.com/svinson1121/vectorcore-hss/internal/peertracker"
 	"github.com/svinson1121/vectorcore-hss/internal/repository"
 	"github.com/svinson1121/vectorcore-hss/internal/sbi"
@@ -44,6 +45,7 @@ type Server struct {
 	pt    *peertracker.Tracker
 	fpt   *peertracker.Tracker
 	tac   *taccache.Cache
+	pub   geored.TypedPublisher
 
 	eirNoMatchResp int
 	eirIMSIIMEILog bool
@@ -74,6 +76,7 @@ func New(cfg config.UDMConfig, store repository.Repository, log *zap.Logger) *Se
 		hnet:  hnet,
 		pt:    peertracker.New(),
 		fpt:   peertracker.NewWithMaxAge(2 * time.Minute),
+		pub:   geored.NoopTypedPublisher{},
 	}
 }
 
@@ -88,6 +91,12 @@ func (s *Server) Config() config.UDMConfig {
 
 func (s *Server) WithTAC(c *taccache.Cache) *Server {
 	s.tac = c
+	return s
+}
+
+// WithGeored attaches a GeoRed publisher to the UDM.
+func (s *Server) WithGeored(pub geored.TypedPublisher) *Server {
+	s.pub = pub
 	return s
 }
 

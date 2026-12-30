@@ -30,6 +30,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/svinson1121/vectorcore-hss/internal/config"
+	"github.com/svinson1121/vectorcore-hss/internal/geored"
 	"github.com/svinson1121/vectorcore-hss/internal/models"
 	pgstore "github.com/svinson1121/vectorcore-hss/internal/repository/postgres"
 	"github.com/svinson1121/vectorcore-hss/internal/udm"
@@ -81,6 +82,31 @@ type e2e struct {
 
 	mu     sync.Mutex
 	events []string // auth-events bodies seen by the UDM
+	sqns   sqnRecorder
+}
+
+// sqnRecorder keeps what the UDM sends to the other GeoRed nodes.
+type sqnRecorder struct {
+	geored.NoopTypedPublisher
+	mu   sync.Mutex
+	sent []int64
+}
+
+func (r *sqnRecorder) PublishSQNUpdate(_ int, sqn int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.sent = append(r.sent, sqn)
+}
+
+// checkSQNs: n values sent so far, the last one being the SEQ after the one of
+// the last challenge. A node that takes it cannot use a SQN again.
+func (e *e2e) checkSQNs(n int, used uint64) {
+	e.t.Helper()
+	e.sqns.mu.Lock()
+	defer e.sqns.mu.Unlock()
+	if len(e.sqns.sent) != n || e.sqns.sent[n-1] != int64(used)+32 {
+		e.t.Errorf("SQNs sent to GeoRed %v, want %d ending with %d", e.sqns.sent, n, used+32)
+	}
 }
 
 func newE2E(t *testing.T) *e2e {
@@ -106,7 +132,7 @@ func newE2E(t *testing.T) *e2e {
 	udmSrv := udm.New(config.UDMConfig{SUCIDecryptionKeys: []config.HNetKeyConfig{
 		{KeyID: 27, Scheme: 1, KeyFile: hnetKeyFile(t, ecdh.X25519(), profileAKey)},
 		{KeyID: 28, Scheme: 2, KeyFile: hnetKeyFile(t, ecdh.P256(), profileBKey)},
-	}}, pgstore.New(db, 2), zap.NewNop())
+	}}, pgstore.New(db, 2), zap.NewNop()).WithGeored(&e.sqns)
 	ur := chi.NewRouter()
 	ur.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -281,6 +307,7 @@ func TestEndToEndResync(t *testing.T) {
 	e := newE2E(t)
 	c := e.challenge(testSUCI, nil)
 	_, _, before := e.answer(c)
+	e.checkSQNs(1, before)
 
 	// The USIM is far ahead and answers with AUTS = SQN_MS xor AK* || MAC-S.
 	sqnMS := before + 1<<20
@@ -305,9 +332,12 @@ func TestEndToEndResync(t *testing.T) {
 	if bytes.Equal(again.rand, c.rand) || again.href == c.href {
 		t.Error("the same challenge again")
 	}
-	if sqn := e.confirmOK(again, testSUPI); sqn <= sqnMS {
+	sqn := e.confirmOK(again, testSUPI)
+	if sqn <= sqnMS {
 		t.Errorf("SQN %d after the resynchronisation, the USIM has %d", sqn, sqnMS)
 	}
+
+	e.checkSQNs(2, sqn)
 
 	// A forged AUTS.
 	resync["auts"] = wrong[:28]
@@ -316,6 +346,7 @@ func TestEndToEndResync(t *testing.T) {
 	if code != 500 || res["cause"] != "AV_GENERATION_PROBLEM" {
 		t.Errorf("forged AUTS: %d %v", code, res["cause"])
 	}
+	e.checkSQNs(2, sqn)
 }
 
 func TestEndToEndErrors(t *testing.T) {

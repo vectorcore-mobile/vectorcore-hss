@@ -112,6 +112,12 @@ func (s *Server) handleGenerateAuthData(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	// TS 33.102 §6.3.2: each vector starts with "a fresh sequence number SQN".
+	// The other GeoRed nodes get a value above the one of this vector, also
+	// after a resynchronisation, so that they do not use it again; one SEQ (32)
+	// higher, as for Cx and Zh.
+	s.pub.PublishSQNUpdate(auc.AUCID, vec.SQN+32)
+
 	resp := authResponse{
 		AuthType: "5G_AKA",
 		SUPI:     "imsi-" + imsi,

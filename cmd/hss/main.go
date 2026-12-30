@@ -366,6 +366,9 @@ func main() {
 		if tacCache != nil {
 			udmSrv.WithTAC(tacCache)
 		}
+		if georedMgr != nil {
+			udmSrv.WithGeored(georedMgr)
+		}
 	}
 
 	var pcfSrv *pcf.Server

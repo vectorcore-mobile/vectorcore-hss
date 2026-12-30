@@ -26,6 +26,7 @@ type FiveGAKAVector struct {
 	AUTN     []byte // 16 bytes — authentication token (same as 4G)
 	XRESStar []byte // 16 bytes — expected response (5G variant)
 	KAUSF    []byte // 32 bytes — anchor key for the AUSF
+	SQN      int64  // the SQN the vector was generated with
 }
 
 // Generate5GAKAVector produces a single 5G-AKA vector for the given subscriber.
@@ -54,6 +55,7 @@ func Generate5GAKAVector(
 		AUTN:     base.AUTN,
 		XRESStar: xresStar,
 		KAUSF:    kausf,
+		SQN:      base.SQN,
 	}, nil
 }
 
