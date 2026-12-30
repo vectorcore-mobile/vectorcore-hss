@@ -53,7 +53,7 @@ gsup:
     nf_instance_id: ""
     # priority: 0                 # optional, 0-65535, lower is preferred
     # capacity: 100               # optional, 0-65535, share of the load at equal priority
-    udm_address: ""               # empty = the UDM in this process
+    udm_address: ""               # empty = the UDM in this process; without one, the NRF is asked
     auth_context_ttl: 30s
     max_auth_contexts: 10000
     allowed_serving_plmns: []     # empty = home PLMN only; e.g. ["00101"]
@@ -281,7 +281,23 @@ curl -X PUT http://localhost:8080/api/v1/subscriber/1 \
 
 ### N12 — AUSF (5G AKA)
 
-With `5gc.ausf.enabled: true` the AMF can authenticate UEs through VectorCore itself. The AUSF is served by the shared SBI listener and gets its vectors from the UDM over N13 (`nudm-ueau`), by default the one in the same process.
+With `5gc.ausf.enabled: true` the AMF can authenticate UEs through VectorCore itself. The AUSF is served by the shared SBI listener and gets its vectors from the UDM over N13 (`nudm-ueau`).
+
+Which UDM:
+
+| Setting | UDM |
+|---------|-----|
+| `5gc.ausf.udm_address` set | That one |
+| not set, `5gc.udm.enabled: true` | The one in this process |
+| not set, no UDM in this process, `5gc.ausf.nrf_address` set | Those the NRF knows (`GET /nnrf-disc/v1/nf-instances`) |
+
+With discovery the AUSF:
+
+- keeps the answer of the NRF for its `validityPeriod`;
+- takes the UDMs that serve the routing indicator of the SUCI, or the SUPI, by their `udmInfo` (TS 23.501 §6.3.8); a UDM without it serves everyone;
+- uses the lowest `priority` first and shares the load by `capacity` (TS 29.510). The Open5GS NRF (v2.8.0) sends priority 0 for the service of every UDM, whatever the UDM registered, so behind it all UDMs share the load;
+- tries up to two other UDMs, within 5 s in all, if one does not answer or answers `502`, `503` or `504`, and uses the one that failed last for the next 30 s;
+- reports the result to the UDM that gave the vector, or to another one if it does not answer. A result is removed only in the UDM that stored it.
 
 | Method | Path | Answer |
 |--------|------|--------|
@@ -297,7 +313,7 @@ With `5gc.ausf.enabled: true` the AMF can authenticate UEs through VectorCore it
 - Authentications in progress are in memory for `auth_context_ttl`, at most `max_auth_contexts`. A restart loses them and the UE tries again. They are not replicated by GeoRed: `Location` and the link have this node's address (`5gc.sbi.advertise_address`), so that the confirmation reaches the same node.
 - Disaster Roaming is refused (`403`). The CAG identifiers of a CAG cell go to the UDM; ours has no allowed CAG list in the subscription and refuses them (`403 AUTHENTICATION_REJECTED`).
 - Not supported: EAP-AKA' and the other EAP methods, `rg-authentications`, `prose-authentications`, SoR and UPU protection.
-- VectorCore does not start with the AUSF and: no UDM; `oauth2_enabled: true` without `oauth2_bypass`, as the AUSF has no token for the UDM; TLS without `udm_address`; or a UDM or PCF configured in the older top-level `udm:` / `pcf:` blocks.
+- VectorCore does not start with the AUSF and: no UDM and no `nrf_address`; `oauth2_enabled: true` without `oauth2_bypass` and no `nrf_address`, as the tokens for the UDM come from the NRF; TLS with the UDM in this process and no `udm_address`; or a UDM or PCF configured in the older top-level `udm:` / `pcf:` blocks.
 
 ### N36 — PCF policy data endpoints
 
@@ -336,6 +352,8 @@ With several nodes, `priority` and `capacity` of each NF tell the others which i
 With `oauth2_enabled: true` and `oauth2_bypass: false` a request to the UDM/UDR or PCF must have an access token. In the other cases it may have none; a token that is there is always checked (TS 29.500 §6.7.3). The check is of the `Authorization: Bearer <JWT>` header of inbound SBI requests: signature, expiry, audience (the NF type or our NF instance ID; for `nudr-dr` those of the UDR) and scope (the service name). The key is the NRF's, from `5gc.sbi.nrf_public_key_file`: PEM public keys or certificates, more than one if the NRF changes its key (RS, PS and ES 256/384/512, EdDSA). It is read at startup. A file that cannot be read stops the start; without the setting every request with a token gets `503`.
 
 A request without a token or with an invalid one gets `401`, one without the scope `403`, both with `WWW-Authenticate: Bearer` (TS 29.500 §6.7.3).
+
+With the same two settings the AUSF gets access tokens for the UDM from its NRF (`POST /oauth2/token` at `5gc.ausf.nrf_address`, scope `nudm-ueau`, for the NF type UDM) and keeps each until it expires. If the UDM refuses one, it tries once with a new one. The AMF gets `504 UPSTREAM_SERVER_ERROR` if the NRF does not answer, `500 UNSPECIFIED_NF_FAILURE` if it gives no token or the UDM refuses the new one too. The other NFs in VectorCore do not send tokens.
 
 If `5gc.sbi.client.mode: scp` is used, set `5gc.sbi.client.scp_address` to the absolute SCP API root.
 

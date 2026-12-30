@@ -155,7 +155,8 @@ gsup:
     # tls_key_file:  /etc/hss/tls/key.pem
 
     # OAuth2 on inbound Nudm/Npcf/Nausf requests. A token is required only with
-    # oauth2_enabled: true and oauth2_bypass: false.
+    # oauth2_enabled: true and oauth2_bypass: false. The AUSF then gets its
+    # tokens for the UDM from 5gc.ausf.nrf_address.
     oauth2_enabled: false
     oauth2_bypass: true
     # The NRF's public key(s) or certificate(s), PEM, to check the signature of
@@ -236,7 +237,8 @@ gsup:
     # capacity: 100
 
     # API root of the UDM, e.g. http://10.0.0.5:7777. Empty: the UDM in this
-    # process (5gc.udm). Required with TLS; the UDM's certificate must match it.
+    # process (5gc.udm), or if that is off, the UDMs the NRF knows. Required
+    # with TLS and the UDM in this process; its certificate must match it.
     udm_address: ""
     # How long an unconfirmed authentication is kept, and how many at a time.
     auth_context_ttl: 30s

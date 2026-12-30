@@ -11,7 +11,7 @@ networks, written in Go.
 - **GSUP/HLR** - Osmocom IPA+GSUP server (port 4222) for OsmoMSC/OsmoSGSN; handles SendAuthInfo, UpdateLocation, PurgeMS; generates 2G triplets and 3G quintuplets for CSFB voice and SGs SMS
 - **SMS routing (S6c)** - Send-Routing-Info-for-SM (SRI-SM) resolves MSISDN to serving MME for MT SMS delivery via SGd/T4; Report-SM-Delivery-Status (RSDS) stores Message Waiting Data on delivery failure; Alert-Service-Centre (ALSC) is HSS-initiated and fires automatically when the subscriber re-attaches; SMS-in-MME registration state (MME-Number-for-MT-SMS, MME-Registered-for-SMS) tracked per subscriber via ULR
 - **5GC UDM, UDR, and PCF** - N13, N10, N8, N15, N7, and N5 support over a shared SBI listener; UDM, UDR, and PCF are co-located in one process with in-process data sharing; `nudr-dr` / N36 endpoints are exposed for internal service-to-service use
-- **5GC AUSF** - 5G AKA over N12 (`nausf-auth`) for the AMF, using the UDM over N13: challenge, RES* confirmation, resynchronisation and removal of the result; off by default. EAP-AKA' and OAuth2 tokens towards the UDM are not supported yet
+- **5GC AUSF** - 5G AKA over N12 (`nausf-auth`) for the AMF, using the UDM over N13: challenge, RES* confirmation, resynchronisation and removal of the result; the UDM is the one in this process, a configured one, or found through the NRF; OAuth2 access tokens for it from the NRF; off by default. EAP-AKA' is not supported yet
 - **VoNR policy (N5)** - Npcf_PolicyAuthorization for the P-CSCF (built to the requests the docker_open5gs Kamailio `WITH_N5` script sends); IMS calls get the same QoS as VoLTE (audio 5QI 1, video 5QI 2, GBR), pushed to the SMF as QoS flows and removed on BYE or PDU session release; hold and early media open and close the gates (`flowStatus`; the Open5GS SMF ignores it)
 - **Milenage authentication** - EUTRAN vector generation (AIR), EAP-AKA vector generation (SWx MAR), GBA vector generation (Zh MAR); custom c/r constant profiles per-AUC
 - **Atomic SQN management** - SELECT FOR UPDATE prevents SQN races during concurrent AIR from multiple MMEs
@@ -469,7 +469,7 @@ gsup:
     nf_instance_id: ""
     # priority: 0                 # optional, 0-65535, lower is preferred
     # capacity: 100               # optional, 0-65535, share of the load at equal priority
-    udm_address: ""               # empty = the UDM in this process
+    udm_address: ""               # empty = the UDM in this process; without one, the NRF is asked
     auth_context_ttl: 30s
     max_auth_contexts: 10000
     allowed_serving_plmns: []     # empty = home PLMN only; e.g. ["00101"]
