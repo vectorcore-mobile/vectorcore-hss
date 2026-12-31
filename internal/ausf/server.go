@@ -183,7 +183,7 @@ func (s *Server) MountRoutes(r *chi.Mux) {
 		confirmation = "/ue-authentications/{authCtxId}/5g-aka-confirmation"
 		eapSession   = "/ue-authentications/{authCtxId}/eap-session"
 	)
-	sbi.MountAPI(r, basePath, "ue-authentications/", []string{"POST", "PUT", "DELETE"}, func(r chi.Router) {
+	sbi.MountAPI(r, s.log, basePath, "ue-authentications/", []string{"POST", "PUT", "DELETE"}, func(r chi.Router) {
 		r.Post("/ue-authentications", s.wrapOAuth(s.handleAuthenticate))
 		r.Post("/ue-authentications/deregister", s.wrapOAuth(s.handleDeregister))
 		r.Put(confirmation, s.wrapOAuth(s.handleConfirm))

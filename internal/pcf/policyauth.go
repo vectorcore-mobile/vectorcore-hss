@@ -118,7 +118,7 @@ type afTerminationInfo struct {
 
 func (s *Server) registerPolicyAuthRoutes(r chi.Router) {
 	const scope = "npcf-policyauthorization"
-	sbi.MountAPI(r, "/npcf-policyauthorization/v1", "app-sessions/", []string{"GET", "POST", "PUT", "PATCH", "DELETE"}, func(r chi.Router) {
+	sbi.MountAPI(r, s.log, "/npcf-policyauthorization/v1", "app-sessions/", []string{"GET", "POST", "PUT", "PATCH", "DELETE"}, func(r chi.Router) {
 		r.Post("/app-sessions", s.wrapOAuth(scope, s.handleAppSessionCreate))
 		r.Get("/app-sessions/{appSessionId}", s.wrapOAuth(scope, s.handleAppSessionGet))
 		r.Patch("/app-sessions/{appSessionId}", s.wrapOAuth(scope, s.handleAppSessionPatch))

@@ -157,6 +157,11 @@ gsup:
     # the URIs of the AUSF. The certificate must be valid for it. A standard NRF
     # refuses https without it; the Open5GS NRF does not.
     # fqdn: hss.5gc.mnc001.mcc001.3gppnetwork.org
+    # Only with TLS: other NFs must show a certificate of one of these CAs (PEM),
+    # with an NF type that may use the service. Not set: no certificate is asked
+    # for. Our AUSF needs one for our UDM too (client.tls_cert_file below). A
+    # P-CSCF without a certificate cannot use N5 then. See docs/api.md.
+    # tls_client_ca_file: /etc/hss/tls/core-ca.pem
 
     # OAuth2 on inbound Nudm/Npcf/Nausf requests. A token is required only with
     # oauth2_enabled: true and oauth2_bypass: false. The AUSF then gets its

@@ -58,8 +58,9 @@ func newTestCA(t *testing.T, name string) testCA {
 	return testCA{cert, key, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))}
 }
 
-// issue returns a certificate for localhost and its key, both PEM.
-func (ca testCA) issue(t *testing.T, usage x509.ExtKeyUsage) (certPEM, keyPEM string) {
+// issue returns a certificate for localhost and its key, both PEM. ext are more
+// extensions.
+func (ca testCA) issue(t *testing.T, usage x509.ExtKeyUsage, ext ...pkix.Extension) (certPEM, keyPEM string) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -68,7 +69,7 @@ func (ca testCA) issue(t *testing.T, usage x509.ExtKeyUsage) (certPEM, keyPEM st
 	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
 		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "nf"}, DNSNames: []string{"localhost"},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
-		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{usage},
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{usage}, ExtraExtensions: ext,
 	}, ca.cert, &key.PublicKey, ca.key)
 	if err != nil {
 		t.Fatal(err)

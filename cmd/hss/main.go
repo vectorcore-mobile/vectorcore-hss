@@ -48,11 +48,12 @@ type peerListAdapter struct{ pt *diameter.PeerTracker }
 // NFs have the same address there (fivegc.UseShared).
 func sharedSBIListener(cfg *config.Config) fivegc.Listener {
 	l := fivegc.Listener{
-		BindAddress: cfg.UDM.BindAddress,
-		BindPort:    cfg.UDM.BindPort,
-		TLSCertFile: cfg.UDM.TLSCertFile,
-		TLSKeyFile:  cfg.UDM.TLSKeyFile,
-		SCPAddress:  cfg.UDM.SBIClient.SCPAddress,
+		BindAddress:     cfg.UDM.BindAddress,
+		BindPort:        cfg.UDM.BindPort,
+		TLSCertFile:     cfg.UDM.TLSCertFile,
+		TLSKeyFile:      cfg.UDM.TLSKeyFile,
+		TLSClientCAFile: cfg.UDM.TLSClientCAFile,
+		SCPAddress:      cfg.UDM.SBIClient.SCPAddress,
 	}
 	if l.SCPAddress == "" {
 		l.SCPAddress = cfg.PCF.SBIClient.SCPAddress

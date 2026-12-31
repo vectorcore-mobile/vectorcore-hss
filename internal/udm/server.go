@@ -167,21 +167,23 @@ func (s *Server) Start() error {
 	addr := net.JoinHostPort(s.cfg.BindAddress, fmt.Sprintf("%d", s.cfg.BindPort))
 	s.log.Info("udm: UDR/UDM listening", zap.String("addr", addr))
 
+	// Before the registration: with a bad file we do not start.
+	var tlsConfig *tls.Config
+	if s.cfg.TLSCertFile != "" && s.cfg.TLSKeyFile != "" {
+		var err error
+		if tlsConfig, err = sbi.ServerTLS(s.cfg.TLSCertFile, s.cfg.TLSKeyFile, s.cfg.TLSClientCAFile); err != nil {
+			return fmt.Errorf("udm: %w", err)
+		}
+	}
+
 	// Start NRF registration in the background.
 	go s.startNRFRegistration()
 
-	if s.cfg.TLSCertFile != "" && s.cfg.TLSKeyFile != "" {
-		cert, err := tls.LoadX509KeyPair(s.cfg.TLSCertFile, s.cfg.TLSKeyFile)
-		if err != nil {
-			return fmt.Errorf("udm: load TLS cert: %w", err)
-		}
+	if tlsConfig != nil {
 		srv := &http.Server{
-			Addr:    addr,
-			Handler: sbi.InboundMetadataMiddleware(s.ForwardedPeers(), "https/h2")(r),
-			TLSConfig: &tls.Config{
-				Certificates: []tls.Certificate{cert},
-				NextProtos:   []string{"h2"},
-			},
+			Addr:      addr,
+			Handler:   sbi.InboundMetadataMiddleware(s.ForwardedPeers(), "https/h2")(r),
+			TLSConfig: tlsConfig,
 			ConnState: s.connState("https/h2"),
 		}
 		http2.ConfigureServer(srv, nil)
@@ -220,7 +222,7 @@ func (s *Server) mountRoutes(r *chi.Mux) {
 	all := []string{"GET", "POST", "PUT", "PATCH", "DELETE"}
 	for _, ver := range []string{"/v1", "/v2"} {
 		// nudm-ueau — UE authentication (AUSF)
-		sbi.MountAPI(r, "/nudm-ueau"+ver, "", []string{"GET", "POST", "PUT"}, func(r chi.Router) {
+		sbi.MountAPI(r, s.log, "/nudm-ueau"+ver, "", []string{"GET", "POST", "PUT"}, func(r chi.Router) {
 			const scope = "nudm-ueau"
 			r.Post("/{supi}/security-information/generate-auth-data", s.wrapOAuth(scope, s.handleGenerateAuthData))
 			r.Post("/{supi}/auth-events", s.wrapOAuth(scope, s.handleAuthEvent))
@@ -228,7 +230,7 @@ func (s *Server) mountRoutes(r *chi.Mux) {
 		})
 
 		// nudm-sdm — Subscription data management (AMF, SMF)
-		sbi.MountAPI(r, "/nudm-sdm"+ver, "", all, func(r chi.Router) {
+		sbi.MountAPI(r, s.log, "/nudm-sdm"+ver, "", all, func(r chi.Router) {
 			const scope = "nudm-sdm"
 			r.Get("/{supi}", s.wrapOAuth(scope, s.handleGetDataSets))
 			r.Get("/{supi}/am-data", s.wrapOAuth(scope, s.handleAMData))
@@ -241,7 +243,7 @@ func (s *Server) mountRoutes(r *chi.Mux) {
 		})
 
 		// nudr-dr — UDR Data Management (N36: PCF → UDR, N37: NEF → UDR)
-		sbi.MountAPI(r, "/nudr-dr"+ver, "policy-data/ues/", all, func(r chi.Router) {
+		sbi.MountAPI(r, s.log, "/nudr-dr"+ver, "policy-data/ues/", all, func(r chi.Router) {
 			const scope = "nudr-dr"
 			r.Get("/policy-data/ues/{ueId}/am-data", s.wrapOAuth(scope, s.handleUDRAMPolicyData))
 			r.Get("/policy-data/ues/{ueId}/sm-data", s.wrapOAuth(scope, s.handleUDRSMPolicyData))
@@ -251,7 +253,7 @@ func (s *Server) mountRoutes(r *chi.Mux) {
 	}
 
 	// nudm-uecm — UE context management (AMF, SMF) — v1 only in Open5GS
-	sbi.MountAPI(r, "/nudm-uecm/v1", "", all, func(r chi.Router) {
+	sbi.MountAPI(r, s.log, "/nudm-uecm/v1", "", all, func(r chi.Router) {
 		const scope = "nudm-uecm"
 		const amf = "/{supi}/registrations/amf-3gpp-access"
 		const smf = "/{supi}/registrations/smf-registrations/{pduSessionId}"

@@ -441,6 +441,7 @@ gsup:
     # tls_cert_file: /etc/hss/tls/5gc.crt
     # tls_key_file:  /etc/hss/tls/5gc.key
     # fqdn: hss.example.org       # our name, needed with TLS; the certificate must have it
+    # tls_client_ca_file: /etc/hss/tls/core-ca.pem   # other NFs must show a certificate of these CAs (docs/api.md)
     oauth2_enabled: false
     oauth2_bypass: true
     client:

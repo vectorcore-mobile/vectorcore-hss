@@ -378,6 +378,35 @@ If `5gc.sbi.client.mode: scp` is used, set `5gc.sbi.client.scp_address` to the a
 
 Without TLS the name is not used.
 
+### Client certificates of other NFs
+
+`5gc.sbi.tls_client_ca_file` makes every client of our SBI server show a certificate (TS 33.501 §13.1.0, §13.3.2.1). It has the CAs that sign them, one or more, PEM. It is off by default, needs TLS on our server, and applies to the UDM, UDR, PCF and AUSF together. A file that cannot be used stops the start.
+
+- **No certificate, or one of another CA:** there is no connection. This includes `/health`. The certificate also needs `extendedKeyUsage` with `clientAuth`.
+- **The NF type in the certificate may not use the service:** `403` with a `ProblemDetails` without a `cause`, and a line in the log with the service and the types. The types are in the extension `1.3.6.1.5.5.7.1.34` (RFC 9310), which TS 33.310 §6.1.3c.3 requires; a certificate without it is refused. With several types, one that is allowed is enough. An access token is checked as well, after this.
+
+| Service | NF types |
+|---|---|
+| `nudm-ueau` | `AUSF` |
+| `nudm-sdm` | `AMF`, `SMF`, `SMSF`, `GMLC`, `NEF`, `5G_DDNMF`, `NWDAF`, `DCCF`, `AF`, `HSS`, `PKMF`, `PANF`, `TSCTSF` |
+| `nudm-uecm` | `AMF`, `SMF`, `SMSF`, `NWDAF`, `NEF`, `NSSAAF`, `DCCF`, `HSS`, `GMLC`, `SMS_GMSC` |
+| `nudr-dr` | `UDM`, `PCF`, `NEF` |
+| `nausf-auth` | `AMF`, `UDM` |
+| `npcf-am-policy-control` | `AMF` |
+| `npcf-smpolicycontrol` | `SMF` |
+| `npcf-policyauthorization` (N5) | `AF`, `PCSCF`, `NEF`, `TSCTSF`, `PCF` |
+
+A certificate with the type `SCP` may use every service: we then know the SCP, not the NF behind it (TS 33.501 §13.3.2.2). Only OAuth2 access tokens tell which services that NF may use.
+
+Before you turn it on:
+
+- **N5 stops working with the vectorcore-IMS P-CSCF.** It has no client certificate yet, so it cannot connect.
+- Our own AUSF connects to our UDM like any other NF. It needs `5gc.sbi.client.tls_cert_file` and `tls_key_file`, with the type `AUSF`, from one of these CAs. Without them the HSS does not start (except with `client.mode: scp`, where the SCP connects).
+- The certificates that come with Open5GS (`make-certs.sh`) have no NF type and are refused. Its NFs need certificates with it, in `default: tls: client:` as `client_cert` and `client_private_key`.
+- One certificate for all four of our NFs has the rights of all four types: whoever has its key can use `nudm-ueau`.
+
+Not checked: the NF instance ID in the certificate, revocation (CRL, OCSP), and client credentials assertions (TS 33.501 §13.3.8).
+
 ### TLS towards other NFs
 
 Requests to `https://` addresses (NRF, SCP, a UDM of another process, callbacks to the SMF and the P-CSCF) use three optional settings in `5gc.sbi.client`. They do not depend on `5gc.sbi.tls_cert_file`, which turns on TLS for our own server.

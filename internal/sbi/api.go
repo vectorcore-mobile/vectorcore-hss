@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"go.uber.org/zap"
 )
 
 // MountAPI mounts one 5GC SBI API at base (/{apiName}/{apiVersion}) with the
@@ -17,8 +18,12 @@ import (
 // API in its specification. varPrefix is the fixed part of the resource URIs up
 // to the first variable part, e.g. "app-sessions/". The routes are relative to
 // base.
-func MountAPI(r chi.Router, base, varPrefix string, methods []string, routes func(chi.Router)) {
+//
+// Every route of our services is mounted here, so this is also where the client
+// certificate is checked, before anything else.
+func MountAPI(r chi.Router, log *zap.Logger, base, varPrefix string, methods []string, routes func(chi.Router)) {
 	api := chi.NewRouter()
+	api.Use(func(next http.Handler) http.Handler { return checkConsumer(serviceName(base), log, next) })
 	// "A request using an HTTP method which is not supported by any resource of
 	// a given 5GC SBI API shall be rejected with the HTTP status code "501 Not
 	// Implemented"." A method that only another resource has gets 405 with

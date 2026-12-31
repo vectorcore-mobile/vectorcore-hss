@@ -137,7 +137,7 @@ type smPolicyUpdateData struct {
 
 func (s *Server) registerSMPolicyRoutes(r chi.Router) {
 	const scope = "npcf-smpolicycontrol"
-	sbi.MountAPI(r, "/npcf-smpolicycontrol/v1", "sm-policies/", []string{"GET", "POST"}, func(r chi.Router) {
+	sbi.MountAPI(r, s.log, "/npcf-smpolicycontrol/v1", "sm-policies/", []string{"GET", "POST"}, func(r chi.Router) {
 		r.Post("/sm-policies", s.wrapOAuth(scope, s.handleSMPolicyCreate))
 		r.Get("/sm-policies/{smPolicyId}", s.wrapOAuth(scope, s.handleSMPolicyGet))
 		r.Post("/sm-policies/{smPolicyId}/update", s.wrapOAuth(scope, s.handleSMPolicyUpdate))
