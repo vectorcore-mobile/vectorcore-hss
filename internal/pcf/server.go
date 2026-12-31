@@ -38,6 +38,12 @@ type Server struct {
 	appMu        sync.Mutex
 	appSessions  map[string]*appSession // N5 app session id → session
 	emergencyDNN func(dnn string) bool
+	// updMu is taken before assocMu and appMu, never the other way round.
+	updMu     sync.Mutex
+	smUpdates map[string]*smUpdate // SM policy id → what its SMF has not confirmed
+	smRetries []time.Duration      // smUpdateRetries, shorter in tests
+	stopped   chan struct{}        // closed at the shutdown
+	stopOnce  sync.Once
 
 	nrf sbi.Registration
 }
@@ -75,6 +81,9 @@ func New(cfg config.PCFConfig, store repository.Repository, log *zap.Logger) *Se
 		associations: make(map[string]*smPolicyAssociation),
 		amPolicy:     newAMPolicyStore(),
 		appSessions:  make(map[string]*appSession),
+		smUpdates:    make(map[string]*smUpdate),
+		smRetries:    smUpdateRetries,
+		stopped:      make(chan struct{}),
 	}
 }
 

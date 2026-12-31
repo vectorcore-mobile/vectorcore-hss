@@ -248,6 +248,7 @@ func (s *Server) handleSMPolicyDelete(w http.ResponseWriter, r *http.Request) {
 	// and this Delete is what the SMF would answer it with (§4.2.3.3).
 	//
 	// The PDU session is gone, so are its N5 app sessions.
+	s.forgetSMUpdates(id)
 	s.terminateAppSessionsFor(id)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -471,49 +472,44 @@ func chargingDecision(chgID string, ratingGroup *int, chargingCharacteristics st
 	return decision
 }
 
-func (s *Server) notifySMPolicy(ctx context.Context, target string, payload any) {
-	s.sendCallback(ctx, target, payload, sbi.RequestOptions{
-		// The callback in the OpenAPI file of TS 29.512.
-		Callback: "Npcf_SMPolicyControl_SmPolicyUpdateNotification",
-		// TS 29.500 §6.10.3.2: "should include at least the target NF type".
-		// The Open5GS SCP (v2.8.0) answers 500 to a type without a service of
-		// TS 29.510 table 6.1.6.3.11-1; this is the one of every SMF.
-		TargetNFType:      "SMF",
-		TargetServiceName: "nsmf-pdusession",
-	})
+func (s *Server) notifySMPolicy(ctx context.Context, target string, payload any) callbackResult {
+	return s.sendCallback(ctx, target, payload, smUpdateOptions)
 }
 
 // sendCallback POSTs a JSON notification to a callback URI (SMF or AF). The
 // callback type in opts is made by the rule of TS 29.500 Annex B: the API name
 // in the heading of Annex A.x of its specification, "_" and the name of the
 // callback in the OpenAPI file.
-func (s *Server) sendCallback(ctx context.Context, target string, payload any, opts sbi.RequestOptions) {
+func (s *Server) sendCallback(ctx context.Context, target string, payload any, opts sbi.RequestOptions) callbackResult {
+	cannotSend := callbackResult{noRetry: true}
 	if strings.TrimSpace(target) == "" {
-		return
+		return cannotSend
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		s.log.Warn("pcf: marshal notification failed", zap.String("target", target), zap.Error(err))
-		return
+		return cannotSend
 	}
 	opts.RequesterNFType, opts.RequesterNFInstanceID = "PCF", s.cfg.NFInstanceID
 	req, err := s.sbiClient.NewRequestWithOptions(ctx, http.MethodPost, target, bytes.NewReader(raw), opts)
 	if err != nil {
 		s.log.Warn("pcf: build notification failed", zap.String("target", target), zap.Error(err))
-		return
+		return cannotSend
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", sbi.FormatRequesterUserAgent("PCF", s.cfg.NFInstanceID))
 	resp, err := s.sbiClient.Do(req)
 	if err != nil {
 		s.log.Warn("pcf: send notification failed", zap.String("target", target), zap.Error(err))
-		return
+		return callbackResult{}
 	}
 	defer resp.Body.Close()
-	io.Copy(io.Discard, resp.Body)
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		s.log.Warn("pcf: notification rejected", zap.String("target", target), zap.Int("status_code", resp.StatusCode))
+	raw, _ = io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	result := readCallbackResult(resp, raw)
+	if !result.ok() {
+		s.log.Warn("pcf: notification rejected", zap.String("target", target), zap.Int("status_code", resp.StatusCode), zap.String("cause", result.cause))
 	}
+	return result
 }
 
 func notificationTarget(base, op string) string {

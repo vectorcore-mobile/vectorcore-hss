@@ -312,37 +312,22 @@ func (s *Server) handleAppSessionDelete(w http.ResponseWriter, r *http.Request) 
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// notifyAppRules sends the SMF the difference between an app session's old
-// and new rules: changed or added rules in full, dropped ones as null.
+// notifyAppRules tells the SMF about the difference between an app session's
+// old and new rules: changed or added ones in full, dropped ones as null. The
+// app session must have the new rules already.
 func (s *Server) notifyAppRules(ctx context.Context, assoc *smPolicyAssociation, old, cur map[string]appRule) {
-	delta := smPolicyDecisionDelta{
-		PccRules:      map[string]*pccRule{},
-		QosDecs:       map[string]*qosDecision{},
-		TraffContDecs: map[string]*trafficControlData{},
-	}
+	var changed []string
 	for id, r := range cur {
-		if prev, ok := old[id]; ok && reflect.DeepEqual(prev, r) {
-			continue
+		if prev, ok := old[id]; !ok || !reflect.DeepEqual(prev, r) {
+			changed = append(changed, id)
 		}
-		pcc, q, tc := r.PCC, r.QoS, r.TC
-		delta.PccRules[id] = &pcc
-		delta.QosDecs[r.QoS.QosID] = &q
-		delta.TraffContDecs[r.TC.TcID] = &tc
 	}
-	for id, r := range old {
+	for id := range old {
 		if _, ok := cur[id]; !ok {
-			delta.PccRules[id] = nil
-			delta.QosDecs[r.QoS.QosID] = nil
-			delta.TraffContDecs[r.TC.TcID] = nil
+			changed = append(changed, id)
 		}
 	}
-	if len(delta.PccRules) == 0 {
-		return
-	}
-	s.notifySMPolicy(ctx, notificationTarget(assoc.Context.NotificationURI, "update"), smPolicyDeltaNotification{
-		ResourceURI:      assoc.ResourceURI,
-		SmPolicyDecision: &delta,
-	})
+	s.updateSMF(ctx, assoc.ID, changed)
 }
 
 // terminateAppSessionsFor drops the app sessions bound to an SM policy
