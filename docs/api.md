@@ -250,6 +250,8 @@ All 5GC services answer `415` to a body with a `Content-Type` other than `applic
 
 **SM policy updates (N7):** when an N5 session starts, changes or ends, the PCF sends the rules to `{notificationUri}/update` of the SMF. If the SMF does not answer, or answers `429`, `5xx` or `400` with `PENDING_TRANSACTION`, the PCF tries again after 1, 3 and 10 seconds, or after the `Retry-After` of the answer (30 seconds at most). A retry has the rules as they are then, so a call that ended in the meantime is removed. The AF gets its answer after the first attempt. After the last one there is a warning in the log, `pcf: SM policy update given up`, and the rules go with the next change of an N5 session on the same PDU session.
 
+**Termination (N5):** when a PDU session ends, the PCF deletes its N5 sessions and sends a `terminate` for each to `{notifUri}/terminate` of the AF (P-CSCF). If the AF does not answer within 5 seconds, or answers `429` or `5xx`, the PCF tries again after 1, 3 and 10 seconds, or after the `Retry-After` of the answer (30 seconds at most). `404` means that the AF does not have the session, and ends it; other `4xx` are not repeated. If it does not succeed there is a warning in the log, `pcf: N5 termination given up`, with the ID of the app session. The SMF does not wait for any of this. A shutdown ends the retries.
+
 The UDM and UDR answer with `application/problem+json` and the causes of TS 29.503 (UDM), TS 29.504 (UDR) and TS 29.500 table 5.2.7.2-1, e.g. `USER_NOT_FOUND`. `invalidParams` names a missing or wrong parameter. A SUCI that cannot be used gets `501 UNSUPPORTED_PROTECTION_SCHEME`, `403 INVALID_HN_PUBLIC_KEY_IDENTIFIER` or `403 INVALID_SCHEME_OUTPUT`.
 
 ### 5G authentication vectors
@@ -406,7 +408,7 @@ A certificate with the type `SCP` may use every service: we then know the SCP, n
 
 Before you turn it on:
 
-- **N5 stops working with the vectorcore-IMS P-CSCF.** It has no client certificate yet, so it cannot connect.
+- **The P-CSCF needs a client certificate, or N5 stops.** For the vectorcore-IMS P-CSCF (from its commit 6f21359; an older one cannot do it): `n5.tls_cert_file` and `n5.tls_key_file`, a certificate with the NF type of `n5.nf_type` (`PCSCF` or `AF`) from one of these CAs; `n5.tls_ca_file`, the CA of our certificate; and `n5.pcf` as `https://` with the name in `5gc.sbi.fqdn`. If it goes through an SCP (`n5.scp`), the SCP connects to us, and these are for the SCP.
 - Our own AUSF connects to our UDM like any other NF. It needs `5gc.sbi.client.tls_cert_file` and `tls_key_file`, with the type `AUSF`, from one of these CAs. Without them the HSS does not start (except with `client.mode: scp`, where the SCP connects).
 - The certificates that come with Open5GS (`make-certs.sh`) have no NF type and are refused. Its NFs need certificates with it, in `default: tls: client:` as `client_cert` and `client_private_key`.
 - One certificate for all four of our NFs has the rights of all four types: whoever has its key can use `nudm-ueau`.
@@ -425,6 +427,12 @@ Requests to `https://` addresses (NRF, SCP, a UDM of another process, callbacks 
 The files are read at startup, so a new certificate needs a restart. A file that cannot be used stops the start. A key file that other users can read gives a warning.
 
 One process is up to four NFs with one certificate. TS 33.310 §6.1.3c.3 wants the NF types in it (extension `1.3.6.1.5.5.7.1.34` of RFC 9310: `AUSF`, `PCF`, `UDM`, `UDR`, in this order), `extendedKeyUsage` with `clientAuth`, and a `urn:uuid:` URI in `subjectAltName` for each NF instance ID ("should"). For an NRF that compares the IDs, set `nf_instance_id` of each NF and `udr_nf_instance_id`: an ID that is not set is a new one at each start. The same certificate can be used for our server, with `serverAuth` as well.
+
+**N5 callbacks over TLS.** With an `https://` address in `n5.notify_uri` the vectorcore-IMS P-CSCF (from its commit 35faf85) takes the `terminate` of the PCF only over TLS, and always asks for a certificate:
+
+- With `client.mode: direct` all three settings are needed: `tls_ca_file` with the CA of the P-CSCF, and `tls_cert_file` and `tls_key_file` with the NF type `PCF`, from a CA in its `n5.tls_ca_file`. This host must resolve the name in `n5.notify_uri`.
+- With `client.mode: scp` the SCP connects to the P-CSCF: it needs a certificate with the type `SCP`, the CA of the P-CSCF and the name. Our settings are then for the connection to the SCP.
+- A mistake does not show when a call is set up, only when a PDU session ends. So end one as a test, and look for `pcf: N5 termination given up` in the log.
 
 ### PDU session state (OAM read-only)
 
