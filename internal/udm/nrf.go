@@ -40,6 +40,11 @@ func (s *Server) udmProfile(scheme, ourIP string) sbi.NFProfile {
 		sbi.MakeService("nudm-sdm", scheme, ourIP, s.cfg.BindPort, []string{"v1", "v2"}),
 		sbi.MakeService("nudm-uecm", scheme, ourIP, s.cfg.BindPort, []string{"v1"}),
 	}
+	// It gives out authentication vectors. TS 23.502 table 5.2.3.1-1: the
+	// consumer of UEAuthentication Get and ResultConfirmation is the AUSF. The
+	// HSS (GetHssAv) and the BSF (GetGbaAv) of TS 29.503 §5.4.2.1 are not in
+	// the list, because we do not have those operations.
+	services[0].AllowedNFTypes = []string{"AUSF"}
 
 	return sbi.NFProfile{
 		NFInstanceID:   s.cfg.NFInstanceID,

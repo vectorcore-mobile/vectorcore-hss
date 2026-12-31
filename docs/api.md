@@ -346,7 +346,7 @@ Data sources — all derived from existing tables, no new DB columns required:
 
 ### NRF registration
 
-When `nrf_address` is set VectorCore registers the enabled UDM, UDR, PCF and AUSF instances with the NRF at startup using `PUT /nnrf-nfm/v1/nf-instances/{nf_instance_id}` and maintains a heartbeat `PATCH` at the interval the NRF gives in its answer (set in the NRF, 10 s by default in Open5GS). At a normal shutdown it removes them with a `DELETE`, so that other NFs stop using them at once. The `nf_instance_id` is auto-generated (UUID v4) if left blank in config.
+When `nrf_address` is set VectorCore registers the enabled UDM, UDR, PCF and AUSF instances with the NRF at startup using `PUT /nnrf-nfm/v1/nf-instances/{nf_instance_id}` and maintains a heartbeat `PATCH` at the interval the NRF gives in its answer (set in the NRF, 10 s by default in Open5GS). At a normal shutdown it removes them with a `DELETE`, so that other NFs stop using them at once. The `nf_instance_id` is auto-generated (UUID v4) if left blank in config. The UDM allows only the AUSF to use `nudm-ueau` (`allowedNfTypes` of the service, TS 29.510 table 6.1.6.2.3-1): the NRF neither shows that service nor gives a token for it to other NF types. The UDM itself does not check the NF type of a request.
 
 The UDR comes with the UDM (`5gc.udm`) and has a profile of its own: type `UDR`, service `nudr-dr`, `supportedDataSets` `POLICY` and `P_UE`, the `priority` and `capacity` of the UDM, and an instance ID made at each start.
 

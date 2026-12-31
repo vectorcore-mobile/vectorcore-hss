@@ -40,6 +40,9 @@ type NFService struct {
 	Priority          *int         `json:"priority,omitempty"`
 	Capacity          *int         `json:"capacity,omitempty"`
 	IPEndPoints       []IPEndPoint `json:"ipEndPoints"`
+	// AllowedNFTypes prevails over that of the profile: TS 29.510 table
+	// 6.1.6.2.3-1 NOTE 5.
+	AllowedNFTypes []string `json:"allowedNfTypes,omitempty"`
 }
 
 type APIVersion struct {
