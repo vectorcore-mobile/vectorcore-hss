@@ -31,7 +31,7 @@ func (s *Server) startNRFRegistration() {
 }
 
 func (s *Server) registrar(name string, p sbi.NFProfile) *sbi.NRFRegistrar {
-	return sbi.NewNRFRegistrar(name, s.cfg.NRFAddress, p.NFInstanceID, p, s.log, s.Peers(), s.cfg.SBIClient)
+	return sbi.NewNRFRegistrar(name, s.cfg.NRFAddress, p.NFInstanceID, p, s.log, s.Peers(), s.sbiClient)
 }
 
 func (s *Server) udmProfile(scheme, ourIP string) sbi.NFProfile {
@@ -40,7 +40,6 @@ func (s *Server) udmProfile(scheme, ourIP string) sbi.NFProfile {
 		sbi.MakeService("nudm-sdm", scheme, ourIP, s.cfg.BindPort, []string{"v1", "v2"}),
 		sbi.MakeService("nudm-uecm", scheme, ourIP, s.cfg.BindPort, []string{"v1"}),
 	}
-
 	return sbi.NFProfile{
 		NFInstanceID:   s.cfg.NFInstanceID,
 		NFInstanceName: "vectorcore-udm",
@@ -49,8 +48,8 @@ func (s *Server) udmProfile(scheme, ourIP string) sbi.NFProfile {
 		Priority:       s.cfg.Priority,
 		Capacity:       s.cfg.Capacity,
 		PLMNList:       sbi.PLMNListFromConfig(s.cfg.MCC, s.cfg.MNC),
+		FQDN:           sbi.AdvertisedFQDN(s.cfg.TLSCertFile, s.cfg.FQDN),
 		IPv4Addresses:  []string{ourIP},
-		AllowedNFTypes: []string{"AUSF", "AMF", "SMF", "PCF", "NEF"},
 		NFServices:     services,
 	}
 
@@ -68,9 +67,8 @@ func (s *Server) udrProfile(scheme, ourIP string) sbi.NFProfile {
 		Priority:       s.cfg.Priority,
 		Capacity:       s.cfg.Capacity,
 		PLMNList:       sbi.PLMNListFromConfig(s.cfg.MCC, s.cfg.MNC),
+		FQDN:           sbi.AdvertisedFQDN(s.cfg.TLSCertFile, s.cfg.FQDN),
 		IPv4Addresses:  []string{ourIP},
-		// TS 29.504 §4: "The known NF Service Consumers are the UDM, PCF and NEF."
-		AllowedNFTypes: []string{"UDM", "PCF", "NEF"},
 		// We have only the policy data of a UE. Table 6.1.6.2.6-1: "If not
 		// provided, the UDR supports all data sets"; table 6.1.6.3.8-1: with a
 		// subset "it shall also register the [...] PolicyData data set value".

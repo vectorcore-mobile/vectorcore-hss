@@ -24,6 +24,7 @@ import (
 type callbackCapture struct {
 	Path      string
 	UserAgent string
+	Header    http.Header
 	Body      json.RawMessage
 }
 
@@ -155,7 +156,7 @@ func TestSMPolicyLifecycle(t *testing.T) {
 	if sess.DefQos.Arp.PreemptCap == "" || sess.DefQos.Arp.PreemptVuln == "" {
 		t.Fatalf("expected updated arp preemption fields: %#v", sess.DefQos.Arp)
 	}
-	if updated.SuppFeat != "1" {
+	if updated.SuppFeat != "0" {
 		t.Fatalf("unexpected updated suppFeat: %q", updated.SuppFeat)
 	}
 
@@ -180,7 +181,7 @@ func TestSMPolicyUpdateAndDeleteSendNoNotification(t *testing.T) {
 	l := newN5Lab(t)
 	loc := strings.TrimPrefix(l.createSMPolicy(ueA, "ims", "/smf"), l.pcfURL)
 	code, _, raw := l.do(http.MethodPost, loc+"/update", "application/json", `{"suppFeat":"abc"}`)
-	if code != http.StatusOK || !bytes.Contains(raw, []byte(`"suppFeat":"abc"`)) {
+	if code != http.StatusOK || !bytes.Contains(raw, []byte(`"suppFeat":"0"`)) {
 		t.Fatalf("update: %d %s, want the decision", code, raw)
 	}
 	if code, _, raw := l.do(http.MethodPost, loc+"/delete", "application/json", `{}`); code != http.StatusNoContent {

@@ -316,7 +316,7 @@ func testUDMThroughSCP(t *testing.T, status int) {
 	l.udm("a", 1, "")
 	l.udm("b", 2, "")
 	l.status["a"] = status
-	direct := sbi.NewClient(config.SBIClientConfig{})
+	direct := mustClient(config.SBIClientConfig{})
 	scp := newH2CServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		req, err := direct.NewRequest(r.Context(), r.Method, r.Header.Get("3gpp-Sbi-Target-apiRoot")+r.URL.RequestURI(), r.Body)
 		if err != nil {
@@ -333,7 +333,7 @@ func testUDMThroughSCP(t *testing.T, status int) {
 		io.Copy(w, resp.Body)
 	}))
 	c := l.client()
-	c.client = sbi.NewClient(config.SBIClientConfig{Mode: sbi.RoutingModeSCP, SCPAddress: scp.URL})
+	c.client = mustClient(config.SBIClientConfig{Mode: sbi.RoutingModeSCP, SCPAddress: scp.URL})
 	c.discovery = sbi.NewDiscovery(c.client, l.nrf.URL, "AUSF", c.instanceID, "UDM", "nudm-ueau")
 	if av := l.vector(c, testSUCI); av.udm != l.roots["b"] {
 		t.Errorf("vector from %q", av.udm)

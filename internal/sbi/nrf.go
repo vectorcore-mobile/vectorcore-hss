@@ -15,7 +15,6 @@ import (
 
 	"go.uber.org/zap"
 
-	"github.com/svinson1121/vectorcore-hss/internal/config"
 	"github.com/svinson1121/vectorcore-hss/internal/peertracker"
 )
 
@@ -40,6 +39,10 @@ type NFService struct {
 	Priority          *int         `json:"priority,omitempty"`
 	Capacity          *int         `json:"capacity,omitempty"`
 	IPEndPoints       []IPEndPoint `json:"ipEndPoints"`
+	// AllowedNFTypes prevails over that of the profile: TS 29.510 table
+	// 6.1.6.2.3-1 NOTE 5.
+	AllowedNFTypes []string `json:"allowedNfTypes,omitempty"`
+	FQDN           string   `json:"fqdn,omitempty"`
 }
 
 type APIVersion struct {
@@ -60,8 +63,9 @@ type NFProfile struct {
 	Priority       *int        `json:"priority,omitempty"`
 	Capacity       *int        `json:"capacity,omitempty"`
 	PLMNList       []PLMN      `json:"plmnList,omitempty"`
+	FQDN           string      `json:"fqdn,omitempty"`
 	IPv4Addresses  []string    `json:"ipv4Addresses"`
-	AllowedNFTypes []string    `json:"allowedNfTypes"`
+	AllowedNFTypes []string    `json:"allowedNfTypes"` // set by NewNRFRegistrar
 	UDRInfo        *UDRInfo    `json:"udrInfo,omitempty"`
 	NFServices     []NFService `json:"nfServices"`
 }
@@ -98,6 +102,10 @@ func MakeService(name, scheme, ip string, port int, versions []string) NFService
 		Scheme:            scheme,
 		NFServiceStatus:   "REGISTERED",
 		IPEndPoints:       []IPEndPoint{{IPv4Address: ip, Port: port}},
+		// The table that the check of client certificates uses too. Not the
+		// SCP, which may do all there: it is no consumer, and asks the NRF for
+		// others.
+		AllowedNFTypes: slices.Clone(consumers[name]),
 	}
 }
 
@@ -119,8 +127,19 @@ type NRFRegistrar struct {
 	interval   time.Duration
 }
 
-func NewNRFRegistrar(nfName, nrfAddress, instanceID string, profile NFProfile, log *zap.Logger, peers *peertracker.Tracker, clientCfg config.SBIClientConfig) *NRFRegistrar {
+func NewNRFRegistrar(nfName, nrfAddress, instanceID string, profile NFProfile, log *zap.Logger, peers *peertracker.Tracker, client *Client) *NRFRegistrar {
 	profile.NFServices = slices.Clone(profile.NFServices)
+	// Table 6.1.6.2.2-1: "Type of the NFs allowed to access the NF instance":
+	// those of any service. An NRF may check this list before that of the
+	// service (Open5GS v2.8.0 does), so a type missing here loses the service.
+	profile.AllowedNFTypes = nil
+	for _, svc := range profile.NFServices {
+		for _, t := range svc.AllowedNFTypes {
+			if !slices.Contains(profile.AllowedNFTypes, t) {
+				profile.AllowedNFTypes = append(profile.AllowedNFTypes, t)
+			}
+		}
+	}
 	for i := range profile.NFServices {
 		// TS 29.510 table 6.1.6.2.2-1: priority and capacity of the service
 		// have precedence over those of the profile. An NRF may add its own
@@ -128,6 +147,10 @@ func NewNRFRegistrar(nfName, nrfAddress, instanceID string, profile NFProfile, l
 		// have no effect. All services of an NF have the same.
 		profile.NFServices[i].Priority = profile.Priority
 		profile.NFServices[i].Capacity = profile.Capacity
+		// Table 6.1.6.2.3-1 NOTE 8: with https "FQDN shall be provided in the
+		// NF Service profile or in NF Profile". In both, because Open5GS
+		// (v2.8.0) connects to a service by the name of the service only.
+		profile.NFServices[i].FQDN = profile.FQDN
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &NRFRegistrar{
@@ -137,7 +160,7 @@ func NewNRFRegistrar(nfName, nrfAddress, instanceID string, profile NFProfile, l
 		profile:    profile,
 		log:        log,
 		peers:      peers,
-		client:     NewClient(clientCfg),
+		client:     client,
 		interval:   fallbackHeartbeat,
 		ctx:        ctx,
 		cancel:     cancel,

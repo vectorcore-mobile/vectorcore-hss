@@ -36,9 +36,16 @@ type RequestOptions struct {
 	// TargetAPIRoot is the start of the target URL, if it has a path: scheme,
 	// authority and "optional deployment-specific string".
 	TargetAPIRoot string
+	// Callback is the 3gpp-Sbi-Callback type of a notification or callback.
+	Callback string
 }
 
-func NewClient(cfg config.SBIClientConfig) *Client {
+// NewClient fails only if a TLS file of the configuration cannot be used.
+func NewClient(cfg config.SBIClientConfig) (*Client, error) {
+	tlsConfig, err := clientTLS(cfg)
+	if err != nil {
+		return nil, err
+	}
 	mode := strings.TrimSpace(strings.ToLower(cfg.Mode))
 	if mode == "" {
 		mode = RoutingModeDirect
@@ -47,8 +54,8 @@ func NewClient(cfg config.SBIClientConfig) *Client {
 	return &Client{
 		cfg:             cfg,
 		httpClientH2C:   newH2CClient(),
-		httpClientHTTPS: newHTTPSClient(),
-	}
+		httpClientHTTPS: newHTTPSClient(tlsConfig),
+	}, nil
 }
 
 // Indirect reports whether the requests go through an SCP.
@@ -67,7 +74,7 @@ func (c *Client) NewRequestWithOptions(ctx context.Context, method, targetURL st
 		if err != nil {
 			return nil, err
 		}
-		applyRequesterHeaders(req, opts)
+		applyHeaders(req, opts)
 		return req, nil
 	case RoutingModeSCP:
 		if strings.TrimSpace(c.cfg.SCPAddress) == "" {
@@ -104,12 +111,8 @@ func newH2CClient() *http.Client {
 	return &http.Client{Transport: tr, Timeout: 10 * time.Second}
 }
 
-func newHTTPSClient() *http.Client {
-	tr := &http2.Transport{
-		TLSClientConfig: &tls.Config{
-			MinVersion: tls.VersionTLS12,
-		},
-	}
+func newHTTPSClient(cfg *tls.Config) *http.Client {
+	tr := &http2.Transport{TLSClientConfig: cfg}
 	return &http.Client{Transport: tr, Timeout: 10 * time.Second}
 }
 
@@ -158,13 +161,19 @@ func (c *Client) newSCPRequest(ctx context.Context, method, targetURL string, bo
 	if opts.TargetServiceName != "" {
 		req.Header.Set("3gpp-Sbi-Discovery-service-names", opts.TargetServiceName)
 	}
-	applyRequesterHeaders(req, opts)
+	applyHeaders(req, opts)
 	return req, nil
 }
 
-func applyRequesterHeaders(req *http.Request, opts RequestOptions) {
+func applyHeaders(req *http.Request, opts RequestOptions) {
 	if req == nil {
 		return
+	}
+	// TS 29.500 §6.10.7: callbacks through an SCP "shall include a
+	// 3gpp-Sbi-Callback header"; table 5.2.3.2.1-1: event notifications should
+	// have it in direct communication too.
+	if opts.Callback != "" {
+		req.Header.Set("3gpp-Sbi-Callback", opts.Callback)
 	}
 	if ua := FormatRequesterUserAgent(opts.RequesterNFType, opts.RequesterNFInstanceID); ua != "" && req.Header.Get("User-Agent") == "" {
 		req.Header.Set("User-Agent", ua)

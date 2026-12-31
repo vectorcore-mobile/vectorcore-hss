@@ -33,7 +33,9 @@ type Listener struct {
 	BindPort    int
 	TLSCertFile string
 	TLSKeyFile  string
-	SCPAddress  string
+	// TLSClientCAFile, if set, makes the other NFs show a certificate.
+	TLSClientCAFile string
+	SCPAddress      string
 }
 
 // Server serves any combination of NFs on one SBI listener.
@@ -70,7 +72,8 @@ func Compatible(udmCfg config.UDMConfig, pcfCfg config.PCFConfig) bool {
 	return udmCfg.BindAddress == pcfCfg.BindAddress &&
 		udmCfg.BindPort == pcfCfg.BindPort &&
 		udmCfg.TLSCertFile == pcfCfg.TLSCertFile &&
-		udmCfg.TLSKeyFile == pcfCfg.TLSKeyFile
+		udmCfg.TLSKeyFile == pcfCfg.TLSKeyFile &&
+		udmCfg.TLSClientCAFile == pcfCfg.TLSClientCAFile
 }
 
 // Peers returns the peers connected to the shared listener.
@@ -100,22 +103,24 @@ func (s *Server) Start() error {
 	addr := net.JoinHostPort(s.BindAddress, fmt.Sprintf("%d", s.BindPort))
 	s.log.Info("5gc: shared SBI listening", zap.String("addr", addr))
 
+	// Before the registration: with a bad file we do not start.
+	var tlsConfig *tls.Config
+	if s.TLSCertFile != "" && s.TLSKeyFile != "" {
+		var err error
+		if tlsConfig, err = sbi.ServerTLS(s.TLSCertFile, s.TLSKeyFile, s.TLSClientCAFile); err != nil {
+			return fmt.Errorf("5gc: %w", err)
+		}
+	}
+
 	for _, nf := range s.nfs {
 		go nf.StartNRFRegistration()
 	}
 
-	if s.TLSCertFile != "" && s.TLSKeyFile != "" {
-		cert, err := tls.LoadX509KeyPair(s.TLSCertFile, s.TLSKeyFile)
-		if err != nil {
-			return fmt.Errorf("5gc: load TLS cert: %w", err)
-		}
+	if tlsConfig != nil {
 		srv := &http.Server{
-			Addr:    addr,
-			Handler: sbi.InboundMetadataMiddleware(s.fpt, "https/h2")(r),
-			TLSConfig: &tls.Config{
-				Certificates: []tls.Certificate{cert},
-				NextProtos:   []string{"h2"},
-			},
+			Addr:      addr,
+			Handler:   sbi.InboundMetadataMiddleware(s.fpt, "https/h2")(r),
+			TLSConfig: tlsConfig,
 			ConnState: s.connState("https/h2"),
 		}
 		http2.ConfigureServer(srv, nil)

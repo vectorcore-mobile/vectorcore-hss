@@ -80,7 +80,7 @@ func startCallbackServer(t *testing.T, ch chan<- callbackCapture) string {
 	t.Helper()
 	srv := httptest.NewUnstartedServer(h2c.NewHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		ch <- callbackCapture{Path: r.URL.Path, UserAgent: r.Header.Get("User-Agent"), Body: body}
+		ch <- callbackCapture{Path: r.URL.Path, UserAgent: r.Header.Get("User-Agent"), Header: r.Header, Body: body}
 		w.WriteHeader(http.StatusNoContent)
 	}), &http2.Server{}))
 	srv.EnableHTTP2 = true
@@ -463,17 +463,6 @@ func TestN5CreateWithUEMACOnly(t *testing.T) {
 	if code != http.StatusInternalServerError || !bytes.Contains(raw, []byte("PDU_SESSION_NOT_AVAILABLE")) {
 		t.Fatalf("got %d %s, want 500 PDU_SESSION_NOT_AVAILABLE", code, raw)
 	}
-}
-
-// TS 29.510 allowedNfTypes includes PCSCF, the consumer of TS 29.514
-// §4.2.2.27.
-func TestNRFProfileAllowsPCSCF(t *testing.T) {
-	for _, nf := range allowedNFTypes {
-		if nf == "PCSCF" {
-			return
-		}
-	}
-	t.Fatalf("allowedNfTypes %v without PCSCF", allowedNFTypes)
 }
 
 // TS 29.514 §5.7.3 with TS 29.214 §5.3.8; a refused PATCH changes nothing.

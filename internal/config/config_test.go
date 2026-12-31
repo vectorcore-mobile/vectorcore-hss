@@ -335,3 +335,75 @@ func TestEmergencyAPNs(t *testing.T) {
 		t.Errorf("no list: %v, %v", cfg, err)
 	}
 }
+
+// The certificate as a client is not that of our own server, and all NFs get it.
+func TestLoadSBIClientTLS(t *testing.T) {
+	cfg, err := Load(writeTestConfig(t, `
+hss:
+  OriginHost: hss.example.org
+  OriginRealm: example.org
+  MCC: "001"
+  MNC: "01"
+database:
+  db_type: sqlite
+5gc:
+  sbi:
+    client:
+      tls_ca_file: ca.pem
+      tls_cert_file: c.pem
+      tls_key_file: c.key
+  udm:
+    enabled: true
+  pcf:
+    enabled: true
+  ausf:
+    enabled: true
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]SBIClientConfig{"UDM": cfg.UDM.SBIClient, "PCF": cfg.PCF.SBIClient, "AUSF": cfg.AUSF.SBIClient} {
+		if c.TLSCAFile != "ca.pem" || c.TLSCertFile != "c.pem" || c.TLSKeyFile != "c.key" {
+			t.Errorf("%s: %+v", name, c)
+		}
+	}
+	if cfg.UDM.TLSCertFile != "" || cfg.PCF.TLSCertFile != "" || cfg.AUSF.TLSCertFile != "" {
+		t.Error("the certificate of the client turned on TLS for the server")
+	}
+}
+
+func TestLoadFQDNAndUDRInstanceID(t *testing.T) {
+	load := func(fqdn string) (*Config, error) {
+		return Load(writeTestConfig(t, `
+hss:
+  OriginHost: hss.example.org
+  OriginRealm: example.org
+  MCC: "001"
+  MNC: "01"
+database:
+  db_type: sqlite
+5gc:
+  sbi:
+    fqdn: "`+fqdn+`"
+  udm:
+    enabled: true
+    udr_nf_instance_id: udr-id
+  pcf:
+    enabled: true
+  ausf:
+    enabled: true
+`))
+	}
+	cfg, err := load("hss.example.org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := "hss.example.org"; cfg.UDM.FQDN != n || cfg.PCF.FQDN != n || cfg.AUSF.FQDN != n || cfg.UDM.UDRNFInstanceID != "udr-id" {
+		t.Errorf("%q %q %q %q", cfg.UDM.FQDN, cfg.PCF.FQDN, cfg.AUSF.FQDN, cfg.UDM.UDRNFInstanceID)
+	}
+	for _, bad := range []string{"192.0.2.1", "localhost", "https://hss.example.org", "hss.example.org:7777", "-a.example.org", strings.Repeat("a.", 126) + "org"} {
+		if _, err := load(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}

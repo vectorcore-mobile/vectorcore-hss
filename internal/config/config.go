@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -110,6 +112,13 @@ type SBIClientConfig struct {
 	Mode                 string        `yaml:"mode"`
 	SCPAddress           string        `yaml:"scp_address"`
 	ReconnectHoldoffTime time.Duration `yaml:"reconnect_holdoff_time"`
+	// TLSCAFile has the CAs (PEM) that sign the certificates of the other NFs.
+	// It replaces the CAs of the system, which are used without it.
+	TLSCAFile string `yaml:"tls_ca_file"`
+	// TLSCertFile and TLSKeyFile are our certificate as a TLS client. They do
+	// not turn on TLS for our own server.
+	TLSCertFile string `yaml:"tls_cert_file"`
+	TLSKeyFile  string `yaml:"tls_key_file"`
 }
 
 type FiveGCSBIConfig struct {
@@ -126,6 +135,12 @@ type FiveGCSBIConfig struct {
 	// AdvertiseAddress is the IPv4 address registered with the NRF. Leave
 	// empty to use bind_address when concrete, else the route toward the NRF.
 	AdvertiseAddress string `yaml:"advertise_address"`
+	// FQDN is our host name, registered with the NRF and used in our URIs when
+	// our server has TLS. Its certificate must be valid for it.
+	FQDN string `yaml:"fqdn"`
+	// TLSClientCAFile has the CAs (PEM) of the client certificates that other
+	// NFs must show to our server. Empty: none is asked for.
+	TLSClientCAFile string `yaml:"tls_client_ca_file"`
 }
 
 // NFSelection is what the NRF tells other NFs for the choice between instances
@@ -159,7 +174,10 @@ type FiveGCNFConfig struct {
 }
 
 type FiveGCUDMConfig struct {
-	FiveGCNFConfig     `yaml:",inline"`
+	FiveGCNFConfig `yaml:",inline"`
+	// UDRNFInstanceID is the NF instance ID of the UDR, which comes with the
+	// UDM but is an NF of its own.
+	UDRNFInstanceID    string          `yaml:"udr_nf_instance_id"`
 	SUCIDecryptionKeys []HNetKeyConfig `yaml:"suci_decryption_keys"`
 }
 
@@ -196,8 +214,10 @@ type AUSFConfig struct {
 	BindAddress      string
 	BindPort         int
 	AdvertiseAddress string
+	FQDN             string
 	TLSCertFile      string
 	TLSKeyFile       string
+	TLSClientCAFile  string
 	OAuth2Enabled    bool
 	OAuth2Bypass     bool
 	NRFPublicKeyFile string
@@ -225,11 +245,19 @@ type UDMConfig struct {
 	// Leave empty to skip NRF registration (standalone / dev mode).
 	NRFAddress string `yaml:"nrf_address"`
 	// NFInstanceID is a stable UUID for this UDM instance.
-	// Auto-generated on first start if left blank.
+	// Auto-generated at each start if left blank.
 	NFInstanceID string `yaml:"nf_instance_id"`
+	// UDRNFInstanceID is the same for the UDR.
+	UDRNFInstanceID string `yaml:"udr_nf_instance_id"`
+	// FQDN is our host name, registered with the NRF and used in our URIs when
+	// our server has TLS. Its certificate must be valid for it.
+	FQDN string `yaml:"fqdn"`
 	// TLS — leave blank for cleartext HTTP/2 (h2c), used in typical Open5GS lab setups.
 	TLSCertFile string `yaml:"tls_cert_file"`
 	TLSKeyFile  string `yaml:"tls_key_file"`
+	// TLSClientCAFile has the CAs (PEM) of the client certificates that other
+	// NFs must show to our server. Empty: none is asked for.
+	TLSClientCAFile string `yaml:"tls_client_ca_file"`
 	// OAuth2Enabled validates Bearer JWT tokens on inbound requests.
 	OAuth2Enabled bool `yaml:"oauth2_enabled"`
 	// OAuth2Bypass skips token validation (dev/lab mode only).
@@ -267,14 +295,16 @@ type PCFConfig struct {
 	AdvertiseAddress string `yaml:"advertise_address"`
 	// MCC and MNC identify the home PLMN for NRF registration.
 	// If left empty they are inherited from hss.MCC / hss.MNC at startup.
-	MCC           string `yaml:"mcc"`
-	MNC           string `yaml:"mnc"`
-	NRFAddress    string `yaml:"nrf_address"`
-	NFInstanceID  string `yaml:"nf_instance_id"`
-	TLSCertFile   string `yaml:"tls_cert_file"`
-	TLSKeyFile    string `yaml:"tls_key_file"`
-	OAuth2Enabled bool   `yaml:"oauth2_enabled"`
-	OAuth2Bypass  bool   `yaml:"oauth2_bypass"`
+	MCC             string `yaml:"mcc"`
+	MNC             string `yaml:"mnc"`
+	NRFAddress      string `yaml:"nrf_address"`
+	NFInstanceID    string `yaml:"nf_instance_id"`
+	FQDN            string `yaml:"fqdn"`
+	TLSCertFile     string `yaml:"tls_cert_file"`
+	TLSKeyFile      string `yaml:"tls_key_file"`
+	TLSClientCAFile string `yaml:"tls_client_ca_file"`
+	OAuth2Enabled   bool   `yaml:"oauth2_enabled"`
+	OAuth2Bypass    bool   `yaml:"oauth2_bypass"`
 	// NRFPublicKeyFile has the NRF's public key(s) or certificate(s) in PEM,
 	// for the signature of access tokens. Needed when tokens are checked.
 	NRFPublicKeyFile string          `yaml:"nrf_public_key_file"`
@@ -477,7 +507,13 @@ func Load(path string) (*Config, error) {
 			return nil, err
 		}
 	}
+	if err := validateFQDN(cfg.UDM.FQDN, cfg.PCF.FQDN, cfg.FiveGC.SBI.FQDN); err != nil {
+		return nil, err
+	}
 	if err := validateAUSF(&cfg.AUSF, cfg.UDM.Enabled); err != nil {
+		return nil, err
+	}
+	if err := validateClientCerts(cfg); err != nil {
 		return nil, err
 	}
 	if cfg.HSS.OriginHost == "" {
@@ -541,6 +577,7 @@ func normalizeFiveGC(cfg *Config) {
 	cfg.UDM.MNC = cfg.FiveGC.UDM.MNC
 	cfg.UDM.NRFAddress = cfg.FiveGC.UDM.NRFAddress
 	cfg.UDM.NFInstanceID = cfg.FiveGC.UDM.NFInstanceID
+	cfg.UDM.UDRNFInstanceID = cfg.FiveGC.UDM.UDRNFInstanceID
 	cfg.UDM.NFSelection = cfg.FiveGC.UDM.NFSelection
 	cfg.UDM.SUCIDecryptionKeys = cfg.FiveGC.UDM.SUCIDecryptionKeys
 
@@ -563,6 +600,10 @@ func normalizeFiveGC(cfg *Config) {
 		cfg.UDM.BindPort = cfg.FiveGC.SBI.BindPort
 		cfg.PCF.BindPort = cfg.FiveGC.SBI.BindPort
 	}
+	cfg.UDM.TLSClientCAFile = cfg.FiveGC.SBI.TLSClientCAFile
+	cfg.PCF.TLSClientCAFile = cfg.FiveGC.SBI.TLSClientCAFile
+	cfg.UDM.FQDN = cfg.FiveGC.SBI.FQDN
+	cfg.PCF.FQDN = cfg.FiveGC.SBI.FQDN
 	cfg.UDM.TLSCertFile = cfg.FiveGC.SBI.TLSCertFile
 	cfg.UDM.TLSKeyFile = cfg.FiveGC.SBI.TLSKeyFile
 	cfg.UDM.OAuth2Enabled = cfg.FiveGC.SBI.OAuth2Enabled
@@ -582,8 +623,10 @@ func normalizeFiveGC(cfg *Config) {
 		BindAddress:      cfg.FiveGC.SBI.BindAddress,
 		BindPort:         cfg.FiveGC.SBI.BindPort,
 		AdvertiseAddress: cfg.FiveGC.SBI.AdvertiseAddress,
+		FQDN:             cfg.FiveGC.SBI.FQDN,
 		TLSCertFile:      cfg.FiveGC.SBI.TLSCertFile,
 		TLSKeyFile:       cfg.FiveGC.SBI.TLSKeyFile,
+		TLSClientCAFile:  cfg.FiveGC.SBI.TLSClientCAFile,
 		OAuth2Enabled:    cfg.FiveGC.SBI.OAuth2Enabled,
 		OAuth2Bypass:     cfg.FiveGC.SBI.OAuth2Bypass,
 		NRFPublicKeyFile: cfg.FiveGC.SBI.NRFPublicKeyFile,
@@ -606,6 +649,58 @@ func checkLegacyWithAUSF(cfg *Config) error {
 		return fmt.Errorf("config: 5gc.ausf cannot be used with the top-level pcf: block; move the PCF settings to 5gc.pcf and 5gc.sbi")
 	}
 	return nil
+}
+
+// fqdnPattern is that of Fqdn in the OpenAPI file of TS 29.571.
+var fqdnPattern = regexp.MustCompile(`^([0-9A-Za-z]([-0-9A-Za-z]{0,61}[0-9A-Za-z])?\.)+[A-Za-z]{2,63}\.?$`)
+
+func validateFQDN(names ...string) error {
+	for _, n := range names {
+		if n != "" && (len(n) > 253 || !fqdnPattern.MatchString(n)) {
+			return fmt.Errorf("config: 5gc.sbi.fqdn: %q is not a full host name such as hss.example.org", n)
+		}
+	}
+	return nil
+}
+
+// validateClientCerts checks what a server that wants client certificates needs:
+// TLS, and a certificate for our own AUSF if it uses the UDM behind it.
+func validateClientCerts(cfg *Config) error {
+	for _, n := range []struct {
+		enabled           bool
+		ca, cert, keyFile string
+	}{
+		{cfg.UDM.Enabled, cfg.UDM.TLSClientCAFile, cfg.UDM.TLSCertFile, cfg.UDM.TLSKeyFile},
+		{cfg.PCF.Enabled, cfg.PCF.TLSClientCAFile, cfg.PCF.TLSCertFile, cfg.PCF.TLSKeyFile},
+		{cfg.AUSF.Enabled, cfg.AUSF.TLSClientCAFile, cfg.AUSF.TLSCertFile, cfg.AUSF.TLSKeyFile},
+	} {
+		if n.enabled && n.ca != "" && (n.cert == "" || n.keyFile == "") {
+			return fmt.Errorf("config: 5gc.sbi.tls_client_ca_file needs tls_cert_file and tls_key_file: without TLS no certificate can be asked for")
+		}
+	}
+	a := &cfg.AUSF
+	if a.Enabled && cfg.UDM.Enabled && a.TLSClientCAFile != "" && a.SBIClient.TLSCertFile == "" && a.usesOwnListener() {
+		return fmt.Errorf("config: 5gc.sbi.tls_client_ca_file needs 5gc.sbi.client.tls_cert_file and tls_key_file: our AUSF has to show a certificate to our UDM too")
+	}
+	return nil
+}
+
+// usesOwnListener reports whether the AUSF itself connects to the server of this
+// process for udm_address. Through an SCP it is the SCP that connects.
+func (a *AUSFConfig) usesOwnListener() bool {
+	u, err := url.Parse(a.UDMAddress)
+	if err != nil || u.Scheme != "https" || strings.EqualFold(strings.TrimSpace(a.SBIClient.Mode), "scp") {
+		return false
+	}
+	port := u.Port()
+	if port == "" {
+		port = "443"
+	}
+	if port != strconv.Itoa(a.BindPort) {
+		return false
+	}
+	host := strings.TrimSuffix(u.Hostname(), ".")
+	return host != "" && (strings.EqualFold(host, strings.TrimSuffix(a.FQDN, ".")) || host == a.AdvertiseAddress || host == a.BindAddress)
 }
 
 func validateAUSF(cfg *AUSFConfig, udmEnabled bool) error {

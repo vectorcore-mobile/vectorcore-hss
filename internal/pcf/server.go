@@ -38,6 +38,12 @@ type Server struct {
 	appMu        sync.Mutex
 	appSessions  map[string]*appSession // N5 app session id → session
 	emergencyDNN func(dnn string) bool
+	// updMu is taken before assocMu and appMu, never the other way round.
+	updMu     sync.Mutex
+	smUpdates map[string]*smUpdate // SM policy id → what its SMF has not confirmed
+	smRetries []time.Duration      // smUpdateRetries, shorter in tests
+	stopped   chan struct{}        // closed at the shutdown
+	stopOnce  sync.Once
 
 	nrf sbi.Registration
 }
@@ -60,17 +66,24 @@ func New(cfg config.PCFConfig, store repository.Repository, log *zap.Logger) *Se
 	if err != nil {
 		log.Fatal("pcf: OAuth2 setup failed", zap.Error(err))
 	}
+	client, err := sbi.NewClient(cfg.SBIClient)
+	if err != nil {
+		log.Fatal("pcf: SBI client setup failed", zap.Error(err))
+	}
 	return &Server{
 		cfg:          cfg,
 		store:        store,
 		log:          log,
 		tokens:       tokens,
-		sbiClient:    sbi.NewClient(cfg.SBIClient),
+		sbiClient:    client,
 		pt:           peertracker.New(),
 		fpt:          peertracker.NewWithMaxAge(2 * time.Minute),
 		associations: make(map[string]*smPolicyAssociation),
 		amPolicy:     newAMPolicyStore(),
 		appSessions:  make(map[string]*appSession),
+		smUpdates:    make(map[string]*smUpdate),
+		smRetries:    smUpdateRetries,
+		stopped:      make(chan struct{}),
 	}
 }
 
@@ -111,20 +124,22 @@ func (s *Server) Start() error {
 
 	addr := net.JoinHostPort(s.cfg.BindAddress, fmt.Sprintf("%d", s.cfg.BindPort))
 	s.log.Info("pcf: listening", zap.String("addr", addr))
+	// Before the registration: with a bad file we do not start.
+	var tlsConfig *tls.Config
+	if s.cfg.TLSCertFile != "" && s.cfg.TLSKeyFile != "" {
+		var err error
+		if tlsConfig, err = sbi.ServerTLS(s.cfg.TLSCertFile, s.cfg.TLSKeyFile, s.cfg.TLSClientCAFile); err != nil {
+			return fmt.Errorf("pcf: %w", err)
+		}
+	}
+
 	go s.startNRFRegistration()
 
-	if s.cfg.TLSCertFile != "" && s.cfg.TLSKeyFile != "" {
-		cert, err := tls.LoadX509KeyPair(s.cfg.TLSCertFile, s.cfg.TLSKeyFile)
-		if err != nil {
-			return fmt.Errorf("pcf: load TLS cert: %w", err)
-		}
+	if tlsConfig != nil {
 		srv := &http.Server{
-			Addr:    addr,
-			Handler: sbi.InboundMetadataMiddleware(s.ForwardedPeers(), "https/h2")(r),
-			TLSConfig: &tls.Config{
-				Certificates: []tls.Certificate{cert},
-				NextProtos:   []string{"h2"},
-			},
+			Addr:      addr,
+			Handler:   sbi.InboundMetadataMiddleware(s.ForwardedPeers(), "https/h2")(r),
+			TLSConfig: tlsConfig,
 			ConnState: s.connState("https/h2"),
 		}
 		http2.ConfigureServer(srv, nil)

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	"go.uber.org/zap"
 )
 
 // TS 29.500 §5.2.7.2 and §6.9.2.1.
@@ -19,7 +20,7 @@ func TestMountAPI(t *testing.T) {
 		}
 		w.WriteHeader(204)
 	}
-	MountAPI(r, "/napi/v1", "things/", []string{"GET", "POST", "PATCH", "DELETE"}, func(r chi.Router) {
+	MountAPI(r, zap.NewNop(), "/napi/v1", "things/", []string{"GET", "POST", "PATCH", "DELETE"}, func(r chi.Router) {
 		r.Post("/things", CheckBody(ok))
 		r.Get("/things/{id}", CheckBody(ok))
 		r.Patch("/things/{id}", CheckBody(ok))

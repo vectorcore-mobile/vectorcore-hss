@@ -65,7 +65,7 @@ func newTokenLab(t *testing.T) *tokenLab {
 		l.produce(w, r)
 	})
 	l.url = producer.URL
-	l.TokenClient = NewTokenClient(NewClient(config.SBIClientConfig{}), nrf.URL+"/", "AUSF", "ausf-1")
+	l.TokenClient = NewTokenClient(mustClient(config.SBIClientConfig{}), nrf.URL+"/", "AUSF", "ausf-1")
 	return l
 }
 
@@ -256,7 +256,7 @@ func TestTokenThroughSCP(t *testing.T) {
 		}
 		io.WriteString(w, `{"access_token":"t1","token_type":"Bearer","expires_in":60}`)
 	})
-	c := NewTokenClient(NewClient(config.SBIClientConfig{Mode: RoutingModeSCP, SCPAddress: scp.URL}), "http://nrf.example.org:7777", "AUSF", "ausf-1")
+	c := NewTokenClient(mustClient(config.SBIClientConfig{Mode: RoutingModeSCP, SCPAddress: scp.URL}), "http://nrf.example.org:7777", "AUSF", "ausf-1")
 	if token, err := c.get(context.Background(), tokenKey{"UDM", "nudm-ueau"}, ""); token != "t1" || err != nil {
 		t.Error(token, err)
 	}

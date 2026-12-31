@@ -25,17 +25,22 @@ gsup:
     bind_port: 7777
     # tls_cert_file: /etc/hss/tls/5gc.crt
     # tls_key_file:  /etc/hss/tls/5gc.key
+    # fqdn: hss.example.org
     oauth2_enabled: false
     oauth2_bypass: true
     client:
       mode: direct
       scp_address: ""
+      # tls_ca_file:   /etc/hss/tls/core-ca.pem
+      # tls_cert_file: /etc/hss/tls/client.pem
+      # tls_key_file:  /etc/hss/tls/client.key
   udm:
     enabled: false
     mcc: "311"
     mnc: "435"
     nrf_address: ""
     nf_instance_id: ""
+    udr_nf_instance_id: ""
     # priority: 0                 # optional, 0-65535, lower is preferred
     # capacity: 100               # optional, 0-65535, share of the load at equal priority
     suci_decryption_keys: []
@@ -241,6 +246,10 @@ The AUSF reports each result with `POST /nudm-ueau/v1/{supi}/auth-events`. The U
 
 All 5GC services answer `415` to a body with a `Content-Type` other than `application/json` (`application/merge-patch+json` for PATCH) or that is compressed, `501` to a method that no resource of the API has, `405` with `Allow` to one that only another resource has, and `404` to an unknown path (TS 29.500 §5.2.7.2). A missing `Content-Type`, and any type on an empty body, is accepted. The PATCH of the AMF registration may also be `application/json`, as the Open5GS AMF sends it.
 
+**SM policy features (N7):** the PCF supports none of the optional features of TS 29.512 table 5.8-1, so `suppFeat` in its answers is always `"0"`, whatever the SMF offers.
+
+**SM policy updates (N7):** when an N5 session starts, changes or ends, the PCF sends the rules to `{notificationUri}/update` of the SMF. If the SMF does not answer, or answers `429`, `5xx` or `400` with `PENDING_TRANSACTION`, the PCF tries again after 1, 3 and 10 seconds, or after the `Retry-After` of the answer (30 seconds at most). A retry has the rules as they are then, so a call that ended in the meantime is removed. The AF gets its answer after the first attempt. After the last one there is a warning in the log, `pcf: SM policy update given up`, and the rules go with the next change of an N5 session on the same PDU session.
+
 The UDM and UDR answer with `application/problem+json` and the causes of TS 29.503 (UDM), TS 29.504 (UDR) and TS 29.500 table 5.2.7.2-1, e.g. `USER_NOT_FOUND`. `invalidParams` names a missing or wrong parameter. A SUCI that cannot be used gets `501 UNSUPPORTED_PROTECTION_SCHEME`, `403 INVALID_HN_PUBLIC_KEY_IDENTIFIER` or `403 INVALID_SCHEME_OUTPUT`.
 
 ### 5G authentication vectors
@@ -346,9 +355,11 @@ Data sources — all derived from existing tables, no new DB columns required:
 
 ### NRF registration
 
-When `nrf_address` is set VectorCore registers the enabled UDM, UDR, PCF and AUSF instances with the NRF at startup using `PUT /nnrf-nfm/v1/nf-instances/{nf_instance_id}` and maintains a heartbeat `PATCH` at the interval the NRF gives in its answer (set in the NRF, 10 s by default in Open5GS). At a normal shutdown it removes them with a `DELETE`, so that other NFs stop using them at once. The `nf_instance_id` is auto-generated (UUID v4) if left blank in config.
+When `nrf_address` is set VectorCore registers the enabled UDM, UDR, PCF and AUSF instances with the NRF at startup using `PUT /nnrf-nfm/v1/nf-instances/{nf_instance_id}` and maintains a heartbeat `PATCH` at the interval the NRF gives in its answer (set in the NRF, 10 s by default in Open5GS). At a normal shutdown it removes them with a `DELETE`, so that other NFs stop using them at once. The `nf_instance_id` is auto-generated (UUID v4) at each start if left blank in config. One that is set should be a UUID version 4 (TS 29.571 §5.3.2); another gives a warning at the start.
 
-The UDR comes with the UDM (`5gc.udm`) and has a profile of its own: type `UDR`, service `nudr-dr`, `supportedDataSets` `POLICY` and `P_UE`, the `priority` and `capacity` of the UDM, and an instance ID made at each start.
+Each service is registered with the NF types that may use it (`allowedNfTypes`, TS 29.510 table 6.1.6.2.3-1); the list of the NF has those of all its services. They are the ones in the table under [Client certificates of other NFs](#client-certificates-of-other-nfs), for example only the AUSF for `nudm-ueau`. The NRF neither shows a service nor gives a token for it to other NF types. The NFs themselves check the NF type of a request only with `5gc.sbi.tls_client_ca_file`.
+
+The UDR comes with the UDM (`5gc.udm`) and has a profile of its own: type `UDR`, service `nudr-dr`, `supportedDataSets` `POLICY` and `P_UE`, the `priority` and `capacity` of the UDM, and an instance ID of its own (`5gc.udm.udr_nf_instance_id`, else a new one at each start).
 
 With several nodes, `priority` and `capacity` of each NF tell the others which instance to use (TS 29.510, used like the priority and weight of SRV records): the lowest `priority` first, and the load shared by `capacity` between those of the same priority. Same values: equal shares; a higher `priority` on one node: standby. They are sent only if set, in the profile and in each service, as the values of a service have precedence. Open5GS (v2.8.0) accepts them but does not use them for its choice.
 
@@ -361,6 +372,59 @@ A request without a token or with an invalid one gets `401`, one without the sco
 With the same two settings the AUSF gets access tokens for the UDM from its NRF (`POST /oauth2/token` at `5gc.ausf.nrf_address`, scope `nudm-ueau`, for the NF type UDM) and keeps each until it expires. If the UDM refuses one, it tries once with a new one. The AMF gets `504 UPSTREAM_SERVER_ERROR` if the NRF does not answer, `500 UNSPECIFIED_NF_FAILURE` if it gives no token or the UDM refuses the new one too. The other NFs in VectorCore do not send tokens.
 
 If `5gc.sbi.client.mode: scp` is used, set `5gc.sbi.client.scp_address` to the absolute SCP API root.
+
+### TLS of our own SBI server
+
+`5gc.sbi.tls_cert_file` and `tls_key_file` turn on TLS for the SBI server of the UDM, UDR, PCF and AUSF. Set `5gc.sbi.fqdn` too, the name of this host:
+
+- It is registered with the NRF, in the profile of each NF and in each service. TS 29.510 table 6.1.6.2.3-1 requires it with `https`: a standard NRF refuses the registration without it. The Open5GS NRF (v2.8.0) does not, so the HSS starts without a name and logs a warning.
+- The certificate must be valid for it (DNS name in `subjectAltName`); if not, the HSS starts and logs a warning.
+- `Location` and the links of the AUSF have this name in place of the address.
+- With the UDM in the same process, `5gc.ausf.udm_address` must be `https://` with this name and the port, and the CA has to be in `5gc.sbi.client.tls_ca_file` or the system.
+
+Without TLS the name is not used.
+
+### Client certificates of other NFs
+
+`5gc.sbi.tls_client_ca_file` makes every client of our SBI server show a certificate (TS 33.501 §13.1.0, §13.3.2.1). It has the CAs that sign them, one or more, PEM. It is off by default, needs TLS on our server, and applies to the UDM, UDR, PCF and AUSF together. A file that cannot be used stops the start.
+
+- **No certificate, or one of another CA:** there is no connection. This includes `/health`. The certificate also needs `extendedKeyUsage` with `clientAuth`.
+- **The NF type in the certificate may not use the service:** `403` with a `ProblemDetails` without a `cause`, and a line in the log with the service and the types. The types are in the extension `1.3.6.1.5.5.7.1.34` (RFC 9310), which TS 33.310 §6.1.3c.3 requires; a certificate without it is refused. With several types, one that is allowed is enough. An access token is checked as well, after this.
+
+| Service | NF types |
+|---|---|
+| `nudm-ueau` | `AUSF` |
+| `nudm-sdm` | `AMF`, `SMF`, `SMSF`, `GMLC`, `NEF`, `5G_DDNMF`, `NWDAF`, `DCCF`, `AF`, `HSS`, `PKMF`, `PANF`, `TSCTSF` |
+| `nudm-uecm` | `AMF`, `SMF`, `SMSF`, `NWDAF`, `NEF`, `NSSAAF`, `DCCF`, `HSS`, `GMLC`, `SMS_GMSC` |
+| `nudr-dr` | `UDM`, `PCF`, `NEF` |
+| `nausf-auth` | `AMF`, `UDM` |
+| `npcf-am-policy-control` | `AMF` |
+| `npcf-smpolicycontrol` | `SMF` |
+| `npcf-policyauthorization` (N5) | `AF`, `PCSCF`, `NEF`, `TSCTSF`, `PCF` |
+
+A certificate with the type `SCP` may use every service: we then know the SCP, not the NF behind it (TS 33.501 §13.3.2.2). Only OAuth2 access tokens tell which services that NF may use.
+
+Before you turn it on:
+
+- **N5 stops working with the vectorcore-IMS P-CSCF.** It has no client certificate yet, so it cannot connect.
+- Our own AUSF connects to our UDM like any other NF. It needs `5gc.sbi.client.tls_cert_file` and `tls_key_file`, with the type `AUSF`, from one of these CAs. Without them the HSS does not start (except with `client.mode: scp`, where the SCP connects).
+- The certificates that come with Open5GS (`make-certs.sh`) have no NF type and are refused. Its NFs need certificates with it, in `default: tls: client:` as `client_cert` and `client_private_key`.
+- One certificate for all four of our NFs has the rights of all four types: whoever has its key can use `nudm-ueau`.
+
+Not checked: the NF instance ID in the certificate, revocation (CRL, OCSP), and client credentials assertions (TS 33.501 §13.3.8).
+
+### TLS towards other NFs
+
+Requests to `https://` addresses (NRF, SCP, a UDM of another process, callbacks to the SMF and the P-CSCF) use three optional settings in `5gc.sbi.client`. They do not depend on `5gc.sbi.tls_cert_file`, which turns on TLS for our own server.
+
+| Setting | |
+|---|---|
+| `tls_ca_file` | The CAs that sign the certificates of the other NFs, one or more, PEM. They **replace** the CAs of the system; without the setting those are used |
+| `tls_cert_file`, `tls_key_file` | Our certificate as a client, PEM, for an NF that asks for one. Both or neither |
+
+The files are read at startup, so a new certificate needs a restart. A file that cannot be used stops the start. A key file that other users can read gives a warning.
+
+One process is up to four NFs with one certificate. TS 33.310 §6.1.3c.3 wants the NF types in it (extension `1.3.6.1.5.5.7.1.34` of RFC 9310: `AUSF`, `PCF`, `UDM`, `UDR`, in this order), `extendedKeyUsage` with `clientAuth`, and a `urn:uuid:` URI in `subjectAltName` for each NF instance ID ("should"). For an NRF that compares the IDs, set `nf_instance_id` of each NF and `udr_nf_instance_id`: an ID that is not set is a new one at each start. The same certificate can be used for our server, with `serverAuth` as well.
 
 ### PDU session state (OAM read-only)
 

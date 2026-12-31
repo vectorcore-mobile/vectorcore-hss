@@ -118,7 +118,7 @@ type afTerminationInfo struct {
 
 func (s *Server) registerPolicyAuthRoutes(r chi.Router) {
 	const scope = "npcf-policyauthorization"
-	sbi.MountAPI(r, "/npcf-policyauthorization/v1", "app-sessions/", []string{"GET", "POST", "PUT", "PATCH", "DELETE"}, func(r chi.Router) {
+	sbi.MountAPI(r, s.log, "/npcf-policyauthorization/v1", "app-sessions/", []string{"GET", "POST", "PUT", "PATCH", "DELETE"}, func(r chi.Router) {
 		r.Post("/app-sessions", s.wrapOAuth(scope, s.handleAppSessionCreate))
 		r.Get("/app-sessions/{appSessionId}", s.wrapOAuth(scope, s.handleAppSessionGet))
 		r.Patch("/app-sessions/{appSessionId}", s.wrapOAuth(scope, s.handleAppSessionPatch))
@@ -201,7 +201,7 @@ func (s *Server) handleAppSessionCreate(w http.ResponseWriter, r *http.Request) 
 		Req:         req,
 		Services:    services,
 		Rules:       rules,
-		SuppFeat:    negotiateFeatures(req.SuppFeat),
+		SuppFeat:    negotiateFeatures(req.SuppFeat, paFeatures),
 		SMPolicyID:  assoc.ID,
 	}
 	s.appMu.Lock()
@@ -312,37 +312,22 @@ func (s *Server) handleAppSessionDelete(w http.ResponseWriter, r *http.Request) 
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// notifyAppRules sends the SMF the difference between an app session's old
-// and new rules: changed or added rules in full, dropped ones as null.
+// notifyAppRules tells the SMF about the difference between an app session's
+// old and new rules: changed or added ones in full, dropped ones as null. The
+// app session must have the new rules already.
 func (s *Server) notifyAppRules(ctx context.Context, assoc *smPolicyAssociation, old, cur map[string]appRule) {
-	delta := smPolicyDecisionDelta{
-		PccRules:      map[string]*pccRule{},
-		QosDecs:       map[string]*qosDecision{},
-		TraffContDecs: map[string]*trafficControlData{},
-	}
+	var changed []string
 	for id, r := range cur {
-		if prev, ok := old[id]; ok && reflect.DeepEqual(prev, r) {
-			continue
+		if prev, ok := old[id]; !ok || !reflect.DeepEqual(prev, r) {
+			changed = append(changed, id)
 		}
-		pcc, q, tc := r.PCC, r.QoS, r.TC
-		delta.PccRules[id] = &pcc
-		delta.QosDecs[r.QoS.QosID] = &q
-		delta.TraffContDecs[r.TC.TcID] = &tc
 	}
-	for id, r := range old {
+	for id := range old {
 		if _, ok := cur[id]; !ok {
-			delta.PccRules[id] = nil
-			delta.QosDecs[r.QoS.QosID] = nil
-			delta.TraffContDecs[r.TC.TcID] = nil
+			changed = append(changed, id)
 		}
 	}
-	if len(delta.PccRules) == 0 {
-		return
-	}
-	s.notifySMPolicy(ctx, notificationTarget(assoc.Context.NotificationURI, "update"), smPolicyDeltaNotification{
-		ResourceURI:      assoc.ResourceURI,
-		SmPolicyDecision: &delta,
-	})
+	s.updateSMF(ctx, assoc.ID, changed)
 }
 
 // terminateAppSessionsFor drops the app sessions bound to an SM policy
@@ -364,7 +349,13 @@ func (s *Server) terminateAppSessionsFor(smPolicyID string) {
 			s.sendCallback(ctx, notificationTarget(sess.Req.NotifURI, "terminate"), afTerminationInfo{
 				TermCause: "PDU_SESSION_TERMINATION",
 				ResURI:    sess.ResourceURI,
-			}, "AF", "npcf-policyauthorization")
+			}, sbi.RequestOptions{
+				// The callback in the OpenAPI file of TS 29.514. No target NF
+				// type: TS 29.500 §6.10.3.2 wants it "if available", but the
+				// consumer may be an AF, a P-CSCF, an NEF or another NF and
+				// does not say which.
+				Callback: "Npcf_PolicyAuthorization_terminationRequest",
+			})
 		}(sess)
 		s.log.Info("pcf: N5 app session terminated with its PDU session",
 			zap.String("app_session", sess.ID), zap.String("sm_policy", smPolicyID))

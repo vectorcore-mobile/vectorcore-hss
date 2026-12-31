@@ -41,7 +41,7 @@ func newAMPolicyStore() *amPolicyStore {
 
 func (s *Server) registerAMPolicyRoutes(r chi.Router) {
 	const scope = "npcf-am-policy-control"
-	sbi.MountAPI(r, "/npcf-am-policy-control/v1", "policies/", []string{"GET", "POST", "DELETE"}, func(r chi.Router) {
+	sbi.MountAPI(r, s.log, "/npcf-am-policy-control/v1", "policies/", []string{"GET", "POST", "DELETE"}, func(r chi.Router) {
 		r.Post("/policies", s.wrapOAuth(scope, s.handleAMPolicyCreate))
 		r.Get("/policies/{polAssoId}", s.wrapOAuth(scope, s.handleAMPolicyGet))
 		r.Post("/policies/{polAssoId}/update", s.wrapOAuth(scope, s.handleAMPolicyUpdate))

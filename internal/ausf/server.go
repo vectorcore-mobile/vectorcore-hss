@@ -34,6 +34,7 @@ type Server struct {
 	pt      *peertracker.Tracker
 	store   *contextStore
 	udm     udmClient
+	client  *sbi.Client
 	allowed map[string]bool // serving PLMNs, as MCC + 3-digit MNC
 	// advertised is scheme://host:port of this node, for Location and href.
 	// Empty when no address is configured or can be derived.
@@ -52,7 +53,10 @@ func New(cfg config.AUSFConfig, log *zap.Logger) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	client := sbi.NewClient(cfg.SBIClient)
+	client, err := sbi.NewClient(cfg.SBIClient)
+	if err != nil {
+		return nil, fmt.Errorf("ausf: %w", err)
+	}
 	udm := &sbiUDMClient{client: client, instanceID: cfg.NFInstanceID, log: log}
 	if cfg.DiscoverUDM {
 		udm.discovery = sbi.NewDiscovery(client, cfg.NRFAddress, "AUSF", cfg.NFInstanceID, "UDM", "nudm-ueau")
@@ -76,6 +80,7 @@ func New(cfg config.AUSFConfig, log *zap.Logger) (*Server, error) {
 		pt:         peertracker.New(),
 		store:      newContextStore(cfg.AuthContextTTL, cfg.MaxAuthContexts),
 		udm:        udm,
+		client:     client,
 		allowed:    allowed,
 		advertised: advertisedRoot(cfg),
 		now:        time.Now,
@@ -109,6 +114,11 @@ func plmnKey(mcc, mnc string) string {
 // advertisedRoot returns the root of the URIs given to the AMF. They must be
 // this node's own: the context is only here, and r.Host may be the SCP's.
 func advertisedRoot(cfg config.AUSFConfig) string {
+	if name := sbi.AdvertisedFQDN(cfg.TLSCertFile, cfg.FQDN); name != "" {
+		// TS 33.310 §6.1.3c.3: a server certificate "shall not contain only IP
+		// address" and has the FQDN, so the AMF needs the name in the URI.
+		return "https://" + net.JoinHostPort(name, strconv.Itoa(cfg.BindPort))
+	}
 	ip := sbi.ResolveAdvertiseIP(cfg.AdvertiseAddress, cfg.BindAddress, cfg.NRFAddress)
 	if isLoopbackHost(ip) && !isLoopbackHost(cfg.BindAddress) && !isLoopbackHost(cfg.AdvertiseAddress) {
 		// ResolveAdvertiseIP found no address (or the NRF is on this host).
@@ -173,7 +183,7 @@ func (s *Server) MountRoutes(r *chi.Mux) {
 		confirmation = "/ue-authentications/{authCtxId}/5g-aka-confirmation"
 		eapSession   = "/ue-authentications/{authCtxId}/eap-session"
 	)
-	sbi.MountAPI(r, basePath, "ue-authentications/", []string{"POST", "PUT", "DELETE"}, func(r chi.Router) {
+	sbi.MountAPI(r, s.log, basePath, "ue-authentications/", []string{"POST", "PUT", "DELETE"}, func(r chi.Router) {
 		r.Post("/ue-authentications", s.wrapOAuth(s.handleAuthenticate))
 		r.Post("/ue-authentications/deregister", s.wrapOAuth(s.handleDeregister))
 		r.Put(confirmation, s.wrapOAuth(s.handleConfirm))

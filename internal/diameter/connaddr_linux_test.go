@@ -5,9 +5,11 @@ package diameter
 import (
 	"encoding/binary"
 	"net"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/fiorix/go-diameter/v4/diam"
 	"github.com/fiorix/go-diameter/v4/diam/avp"
@@ -44,18 +46,40 @@ func sweepDepths(f func()) {
 	}
 }
 
+// listenSCTPTest leaves closing the listener to the caller, who must do it only
+// once: SCTPListener.Close closes the same fd number again on a second call, and
+// by then that can be a socket of another test. diam.Server.Serve closes its
+// listener itself when Accept fails.
 func listenSCTPTest(t *testing.T) net.Listener {
 	t.Helper()
 	ln, err := diam.MultistreamListen("sctp", "127.0.0.1:0")
 	if err != nil {
 		t.Skipf("SCTP is not available: %v", err)
 	}
-	t.Cleanup(func() { ln.Close() })
 	return connAddrListener{Listener: ln, log: zap.NewNop()}
+}
+
+// withoutPreemption runs f, an SCTP connect, with SIGURG blocked. The Go runtime
+// preempts goroutines with that signal; the kernel then starts the connect
+// again, finds the association it has just made and returns EISCONN.
+func withoutPreemption(t *testing.T, f func()) {
+	t.Helper()
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	var urg, old unix.Sigset_t
+	bits := 8 * int(unsafe.Sizeof(urg.Val[0]))
+	n := int(unix.SIGURG) - 1
+	urg.Val[n/bits] |= 1 << (n % bits)
+	if err := unix.PthreadSigmask(unix.SIG_BLOCK, &urg, &old); err != nil {
+		t.Fatal(err)
+	}
+	defer unix.PthreadSigmask(unix.SIG_SETMASK, &old, nil)
+	f()
 }
 
 func TestConnAddrListenerSCTP(t *testing.T) {
 	ln := listenSCTPTest(t)
+	defer ln.Close()
 	raddr, err := sctp.ResolveSCTPAddr("sctp", ln.Addr().String())
 	if err != nil {
 		t.Fatal(err)
@@ -65,7 +89,8 @@ func TestConnAddrListenerSCTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cli, err := sctp.DialSCTP("sctp", laddr, raddr)
+	var cli *sctp.SCTPConn
+	withoutPreemption(t, func() { cli, err = sctp.DialSCTP("sctp", laddr, raddr) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +154,7 @@ func TestFirstRequestOverSCTPIsAnsweredAtAnyDepth(t *testing.T) {
 		atDepth(int(depth.Load()), func() { _ = c.RemoteAddr().String() })
 		m.Answer(diam.Success).WriteTo(c)
 	})}
-	go srv.Serve(ln)
+	go srv.Serve(ln) // owns ln, which stays open until the test process ends
 	addr := ln.Addr().String()
 	// Well above the kernel's initial SCTP retransmission timeout (3 s): under
 	// load a first message is now and then retransmitted.
@@ -138,8 +163,12 @@ func TestFirstRequestOverSCTPIsAnsweredAtAnyDepth(t *testing.T) {
 	for n := 0; n < 200; n++ {
 		depth.Store(int32(n))
 		answers := make(chan struct{}, 1)
-		cli, err := diam.DialNetworkBind("sctp", "127.0.0.1:0", addr,
-			diam.HandlerFunc(func(diam.Conn, *diam.Message) { answers <- struct{}{} }), dict.Default)
+		var cli diam.Conn
+		var err error
+		withoutPreemption(t, func() {
+			cli, err = diam.DialNetworkBind("sctp", "127.0.0.1:0", addr,
+				diam.HandlerFunc(func(diam.Conn, *diam.Message) { answers <- struct{}{} }), dict.Default)
+		})
 		if err != nil {
 			t.Fatal(err)
 		}

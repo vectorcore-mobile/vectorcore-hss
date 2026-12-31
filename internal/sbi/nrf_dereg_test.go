@@ -51,7 +51,7 @@ func (f *fakeNRF) seen() []string {
 
 func testRegistrar(nrf string) *NRFRegistrar {
 	return NewNRFRegistrar("ausf", nrf, "id-1", NFProfile{NFInstanceID: "id-1", NFType: "AUSF"}, zap.NewNop(),
-		peertracker.New(), config.SBIClientConfig{Mode: RoutingModeDirect, ReconnectHoldoffTime: time.Hour})
+		peertracker.New(), mustClient(config.SBIClientConfig{Mode: RoutingModeDirect, ReconnectHoldoffTime: time.Hour}))
 }
 
 const nfPath = "/nnrf-nfm/v1/nf-instances/id-1"

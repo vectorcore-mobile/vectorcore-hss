@@ -86,3 +86,26 @@ func TestNRFProfiles(t *testing.T) {
 		t.Errorf("left at the NRF: %v", profiles)
 	}
 }
+
+func TestNRFProfileFQDNAndInstanceIDs(t *testing.T) {
+	s, _ := newTestUDMServer(t)
+	s.cfg.FQDN = "hss.example.org"
+	if u, r := s.udmProfile("http", "192.0.2.1"), s.udrProfile("http", "192.0.2.1"); u.FQDN != "" || r.FQDN != "" {
+		t.Errorf("without TLS: %q %q", u.FQDN, r.FQDN)
+	}
+	s.cfg.TLSCertFile = "c"
+	if u, r := s.udmProfile("https", "192.0.2.1"), s.udrProfile("https", "192.0.2.1"); u.FQDN != "hss.example.org" || r.FQDN != "hss.example.org" {
+		t.Errorf("with TLS: %q %q", u.FQDN, r.FQDN)
+	}
+
+	const id = "22222222-2222-4222-8222-222222222222"
+	cfg := s.cfg
+	cfg.UDRNFInstanceID = id
+	if got := New(cfg, nil, s.log).udrProfile("http", "192.0.2.1").NFInstanceID; got != id {
+		t.Errorf("UDR instance ID %q", got)
+	}
+	cfg.UDRNFInstanceID = ""
+	if a, b := New(cfg, nil, s.log).udrInstanceID, New(cfg, nil, s.log).udrInstanceID; a == b || !sbi.IsUUIDv4(a) {
+		t.Errorf("generated UDR instance IDs %q, %q", a, b)
+	}
+}

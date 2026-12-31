@@ -440,6 +440,8 @@ gsup:
     # Optional TLS for HTTPS + HTTP/2.
     # tls_cert_file: /etc/hss/tls/5gc.crt
     # tls_key_file:  /etc/hss/tls/5gc.key
+    # fqdn: hss.example.org       # our name, needed with TLS; the certificate must have it
+    # tls_client_ca_file: /etc/hss/tls/core-ca.pem   # other NFs must show a certificate of these CAs (docs/api.md)
     oauth2_enabled: false
     oauth2_bypass: true
     client:
@@ -447,13 +449,18 @@ gsup:
       scp_address: ""   # used when mode: scp
       # Fixed delay between NRF registration retry attempts.
       reconnect_holdoff_time: 2s
+      # Optional, for https:// addresses of the NRF, SCP and other NFs:
+      # tls_ca_file:   /etc/hss/tls/core-ca.pem   # their CAs, in place of those of the system
+      # tls_cert_file: /etc/hss/tls/client.pem    # our certificate as a client
+      # tls_key_file:  /etc/hss/tls/client.key
 
   udm:
     enabled: false
     mcc: "001"
     mnc: "01"
     nrf_address: ""
-    nf_instance_id: ""
+    nf_instance_id: ""            # UUID version 4; empty = a new one at each start
+    udr_nf_instance_id: ""        # the same for the UDR
     # priority: 0                 # optional, 0-65535, lower is preferred
     # capacity: 100               # optional, 0-65535, share of the load at equal priority
     suci_decryption_keys: []

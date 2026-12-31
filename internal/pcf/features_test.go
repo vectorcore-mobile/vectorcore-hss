@@ -23,7 +23,7 @@ func TestNegotiateFeatures(t *testing.T) {
 		"8000000": "8000000", // PatchCorrection
 		"FFFFFFF": "8000010",
 	} {
-		if got := negotiateFeatures(offered); got != want {
+		if got := negotiateFeatures(offered, paFeatures); got != want {
 			t.Errorf("negotiateFeatures(%q) = %q, want %q", offered, got, want)
 		}
 	}
@@ -115,5 +115,30 @@ func TestN5SIPForkingNeedsIMSSBI(t *testing.T) {
 	n := l.expectSMF()
 	if pcc := n.SmPolicyDecision.PccRules[rule]; pcc == nil || len(pcc.FlowInfos) != 4 {
 		t.Fatalf("want the update's 4 flows only, got %s", n.raw)
+	}
+}
+
+// TS 29.500 §6.6.2: only features that both sides have, and we have none of TS
+// 29.512 table 5.8-1. An update has no suppFeat, so there it is ignored.
+func TestSMPolicyFeatures(t *testing.T) {
+	l := newN5Lab(t)
+	for _, offer := range []string{"", `"suppFeat":"",`, `"suppFeat":"0",`, `"suppFeat":"4000000",`, `"suppFeat":"1FFFFFFFFFFFFFFFFFF",`} {
+		body := `{` + offer + `"supi":"imsi-001010000000001","pduSessionId":5,"pduSessionType":"IPV4","dnn":"ims","notificationUri":"http://smf.example.org/x","sliceInfo":{"sst":1}}`
+		code, hdr, raw := l.do(http.MethodPost, "/npcf-smpolicycontrol/v1/sm-policies", "application/json", body)
+		check := func(what string, code, want int, raw []byte) {
+			t.Helper()
+			var d struct {
+				SuppFeat *string `json:"suppFeat"`
+			}
+			if err := json.Unmarshal(raw, &d); err != nil || code != want || d.SuppFeat == nil || *d.SuppFeat != "0" {
+				t.Errorf("%s, offer %q: %d %s", what, offer, code, raw)
+			}
+		}
+		check("create", code, http.StatusCreated, raw)
+		loc := strings.TrimPrefix(hdr.Get("Location"), l.pcfURL)
+		code, _, raw = l.do(http.MethodPost, loc+"/update", "application/json", `{"suppFeat":"80000"}`)
+		check("update", code, http.StatusOK, raw)
+		code, _, raw = l.do(http.MethodGet, loc, "", "")
+		check("get", code, http.StatusOK, raw)
 	}
 }

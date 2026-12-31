@@ -32,6 +32,14 @@ const (
 	testKSEAF = "8dff166c02edd5b177950d50cdd3fe93756cc53951856a95cb5ee9aabd35e220"
 )
 
+func mustClient(cfg config.SBIClientConfig) *sbi.Client {
+	c, err := sbi.NewClient(cfg)
+	if err != nil {
+		panic(err)
+	}
+	return c
+}
+
 func goodVector(supi string) string {
 	return `{"authType":"5G_AKA","supi":"` + supi + `","unknownMember":1,"authenticationVector":{"avType":"5G_HE_AKA","rand":"` +
 		testRAND + `","autn":"` + testAUTN + `","xresStar":"` + testXRES + `","kausf":"` + testKAUSF + `"}}`
@@ -45,7 +53,7 @@ func newH2CServer(t *testing.T, h http.Handler) *httptest.Server {
 }
 
 func newTestClient(apiRoot string) *sbiUDMClient {
-	return &sbiUDMClient{client: sbi.NewClient(config.SBIClientConfig{}), apiRoot: apiRoot, instanceID: "11111111-1111-4111-8111-111111111111", log: zap.NewNop()}
+	return &sbiUDMClient{client: mustClient(config.SBIClientConfig{}), apiRoot: apiRoot, instanceID: "11111111-1111-4111-8111-111111111111", log: zap.NewNop()}
 }
 
 func wantProblem(t *testing.T, err error, status int, cause string) {

@@ -25,7 +25,7 @@ func udmProfile(id, extra, svc string) string {
 }
 
 func newTestDiscovery(nrf string, mode config.SBIClientConfig) *Discovery {
-	return NewDiscovery(NewClient(mode), nrf+"/", "AUSF", "ausf-1", "UDM", "nudm-ueau")
+	return NewDiscovery(mustClient(mode), nrf+"/", "AUSF", "ausf-1", "UDM", "nudm-ueau")
 }
 
 func TestDiscoveryKeepsTheResult(t *testing.T) {
@@ -240,7 +240,7 @@ func TestUDMInfo(t *testing.T) {
 
 // TS 29.500 §5.2.3.2.4: the apiRoot has the prefix, so the path has not.
 func TestSCPRequestWithPrefix(t *testing.T) {
-	c := NewClient(config.SBIClientConfig{Mode: RoutingModeSCP, SCPAddress: "http://scp.example.org:7777/s"})
+	c := mustClient(config.SBIClientConfig{Mode: RoutingModeSCP, SCPAddress: "http://scp.example.org:7777/s"})
 	for root, want := range map[string][2]string{
 		"http://udm.example.org:7777/a/b": {"http://udm.example.org:7777/a/b", "http://scp.example.org:7777/s/nudm-ueau/v1/x"},
 		"http://udm.example.org:7777":     {"http://udm.example.org:7777", "http://scp.example.org:7777/s/nudm-ueau/v1/x"},

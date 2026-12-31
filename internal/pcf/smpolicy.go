@@ -128,7 +128,6 @@ type smPolicyUpdateData struct {
 	SubsSessAmbr            *ambr            `json:"subsSessAmbr,omitempty"`
 	SubsDefQos              *qos             `json:"subsDefQos,omitempty"`
 	ChargingCharacteristics *string          `json:"chargingCharacteristics,omitempty"`
-	SuppFeat                *string          `json:"suppFeat,omitempty"`
 	Ipv4Address             *string          `json:"ipv4Address,omitempty"`
 	Ipv6AddressPrefix       *string          `json:"ipv6AddressPrefix,omitempty"`
 	// RepPolicyCtrlReqTriggers are the policy control request triggers met.
@@ -137,7 +136,7 @@ type smPolicyUpdateData struct {
 
 func (s *Server) registerSMPolicyRoutes(r chi.Router) {
 	const scope = "npcf-smpolicycontrol"
-	sbi.MountAPI(r, "/npcf-smpolicycontrol/v1", "sm-policies/", []string{"GET", "POST"}, func(r chi.Router) {
+	sbi.MountAPI(r, s.log, "/npcf-smpolicycontrol/v1", "sm-policies/", []string{"GET", "POST"}, func(r chi.Router) {
 		r.Post("/sm-policies", s.wrapOAuth(scope, s.handleSMPolicyCreate))
 		r.Get("/sm-policies/{smPolicyId}", s.wrapOAuth(scope, s.handleSMPolicyGet))
 		r.Post("/sm-policies/{smPolicyId}/update", s.wrapOAuth(scope, s.handleSMPolicyUpdate))
@@ -248,6 +247,7 @@ func (s *Server) handleSMPolicyDelete(w http.ResponseWriter, r *http.Request) {
 	// and this Delete is what the SMF would answer it with (§4.2.3.3).
 	//
 	// The PDU session is gone, so are its N5 app sessions.
+	s.forgetSMUpdates(id)
 	s.terminateAppSessionsFor(id)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -320,7 +320,9 @@ func (s *Server) buildAssociation(ctx context.Context, in smPolicyContextData) (
 		PccRules: make(map[string]pccRule),
 		QosDecs:  make(map[string]qosDecision),
 		ChgDecs:  make(map[string]chargingDecs),
-		SuppFeat: in.SuppFeat,
+		// TS 29.512 table 5.6.2.4-1: "shall be supplied by the PCF in the
+		// response to the POST request that requested the creation".
+		SuppFeat: negotiateFeatures(in.SuppFeat, smFeatures),
 	}
 	for _, rule := range resolved.Rules {
 		var flows []flow
@@ -471,42 +473,44 @@ func chargingDecision(chgID string, ratingGroup *int, chargingCharacteristics st
 	return decision
 }
 
-func (s *Server) notifySMPolicy(ctx context.Context, target string, payload any) {
-	s.sendCallback(ctx, target, payload, "SMF", "nsmf-callback")
+func (s *Server) notifySMPolicy(ctx context.Context, target string, payload any) callbackResult {
+	return s.sendCallback(ctx, target, payload, smUpdateOptions)
 }
 
-// sendCallback POSTs a JSON notification to a callback URI (SMF or AF).
-func (s *Server) sendCallback(ctx context.Context, target string, payload any, targetNFType, targetService string) {
+// sendCallback POSTs a JSON notification to a callback URI (SMF or AF). The
+// callback type in opts is made by the rule of TS 29.500 Annex B: the API name
+// in the heading of Annex A.x of its specification, "_" and the name of the
+// callback in the OpenAPI file.
+func (s *Server) sendCallback(ctx context.Context, target string, payload any, opts sbi.RequestOptions) callbackResult {
+	cannotSend := callbackResult{noRetry: true}
 	if strings.TrimSpace(target) == "" {
-		return
+		return cannotSend
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		s.log.Warn("pcf: marshal notification failed", zap.String("target", target), zap.Error(err))
-		return
+		return cannotSend
 	}
-	req, err := s.sbiClient.NewRequestWithOptions(ctx, http.MethodPost, target, bytes.NewReader(raw), sbi.RequestOptions{
-		RequesterNFType:       "PCF",
-		RequesterNFInstanceID: s.cfg.NFInstanceID,
-		TargetNFType:          targetNFType,
-		TargetServiceName:     targetService,
-	})
+	opts.RequesterNFType, opts.RequesterNFInstanceID = "PCF", s.cfg.NFInstanceID
+	req, err := s.sbiClient.NewRequestWithOptions(ctx, http.MethodPost, target, bytes.NewReader(raw), opts)
 	if err != nil {
 		s.log.Warn("pcf: build notification failed", zap.String("target", target), zap.Error(err))
-		return
+		return cannotSend
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", sbi.FormatRequesterUserAgent("PCF", s.cfg.NFInstanceID))
 	resp, err := s.sbiClient.Do(req)
 	if err != nil {
 		s.log.Warn("pcf: send notification failed", zap.String("target", target), zap.Error(err))
-		return
+		return callbackResult{}
 	}
 	defer resp.Body.Close()
-	io.Copy(io.Discard, resp.Body)
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		s.log.Warn("pcf: notification rejected", zap.String("target", target), zap.Int("status_code", resp.StatusCode))
+	raw, _ = io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	result := readCallbackResult(resp, raw)
+	if !result.ok() {
+		s.log.Warn("pcf: notification rejected", zap.String("target", target), zap.Int("status_code", resp.StatusCode), zap.String("cause", result.cause))
 	}
+	return result
 }
 
 func notificationTarget(base, op string) string {
@@ -562,9 +566,6 @@ func applySMPolicyUpdate(base smPolicyContextData, update smPolicyUpdateData) sm
 	}
 	if update.ChargingCharacteristics != nil {
 		out.ChargingCharacteristics = *update.ChargingCharacteristics
-	}
-	if update.SuppFeat != nil {
-		out.SuppFeat = *update.SuppFeat
 	}
 	if update.Ipv4Address != nil {
 		out.Ipv4Address = *update.Ipv4Address

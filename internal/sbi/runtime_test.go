@@ -1,6 +1,10 @@
 package sbi
 
-import "testing"
+import (
+	"testing"
+
+	"go.uber.org/zap"
+)
 
 func TestResolveAdvertiseIPPreference(t *testing.T) {
 	tests := []struct {
@@ -42,6 +46,35 @@ func TestNRFHostPort(t *testing.T) {
 	for in, want := range tests {
 		if got := nrfHostPort(in); got != want {
 			t.Fatalf("nrfHostPort(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestIsUUIDv4(t *testing.T) {
+	for id, want := range map[string]bool{
+		"c84792af-f99f-4eca-a17c-ed0c9699e225":   true, // TS 33.310 §6.1.3c.3 NOTE 1
+		"C84792AF-F99F-4ECA-A17C-ED0C9699E225":   true,
+		"c84792af-f99f-1eca-a17c-ed0c9699e225":   false, // version 1
+		"c84792af-f99f-4eca-c17c-ed0c9699e225":   false, // another variant
+		"c84792aff99f4ecaa17ced0c9699e225":       false,
+		"c84792af-f99f-4eca-a17c-ed0c9699e225x":  false,
+		"{c84792af-f99f-4eca-a17c-ed0c9699e225}": false,
+		"udm-1":                                  false, "": false,
+	} {
+		if got := IsUUIDv4(id); got != want {
+			t.Errorf("%q: %v, want %v", id, got, want)
+		}
+	}
+	if id := NewNFInstanceID(); !IsUUIDv4(id) {
+		t.Errorf("our own %q is refused", id)
+	}
+}
+
+func TestRegistrarFQDNInServices(t *testing.T) {
+	r := NewNRFRegistrar("x", "", "i", NFProfile{FQDN: "hss.example.org", NFServices: []NFService{{}, {}}}, zap.NewNop(), nil, nil)
+	for i, s := range r.profile.NFServices {
+		if s.FQDN != "hss.example.org" {
+			t.Errorf("service %d: %q", i, s.FQDN)
 		}
 	}
 }
