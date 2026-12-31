@@ -2,6 +2,7 @@ package ausf
 
 import (
 	"context"
+	"net"
 	"net/url"
 
 	"go.uber.org/zap"
@@ -28,8 +29,8 @@ func (s *Server) StartNRFRegistration() {
 
 func (s *Server) nfProfile() sbi.NFProfile {
 	ip := sbi.ResolveAdvertiseIP(s.cfg.AdvertiseAddress, s.cfg.BindAddress, s.cfg.NRFAddress)
-	if u, err := url.Parse(s.advertised); err == nil && u.Hostname() != "" {
-		ip = u.Hostname() // the same as in the URIs given to the AMF
+	if u, err := url.Parse(s.advertised); err == nil && net.ParseIP(u.Hostname()) != nil {
+		ip = u.Hostname() // the same as in the URIs given to the AMF, unless they have our name
 	}
 	svc := sbi.MakeService("nausf-auth", sbi.SchemeFromTLS(s.cfg.TLSCertFile), ip, s.cfg.BindPort, []string{"v1"})
 	svc.Versions[0].APIFullVersion = apiFullVersion
@@ -41,6 +42,7 @@ func (s *Server) nfProfile() sbi.NFProfile {
 		Priority:       s.cfg.Priority,
 		Capacity:       s.cfg.Capacity,
 		PLMNList:       sbi.PLMNListFromConfig(s.cfg.MCC, s.cfg.MNC),
+		FQDN:           sbi.AdvertisedFQDN(s.cfg.TLSCertFile, s.cfg.FQDN),
 		IPv4Addresses:  []string{ip},
 		// The consumers of TS 29.509 §5.2.2: the AMF, and the UDM for deregister.
 		AllowedNFTypes: []string{"AMF", "UDM"},

@@ -440,6 +440,7 @@ gsup:
     # Optional TLS for HTTPS + HTTP/2.
     # tls_cert_file: /etc/hss/tls/5gc.crt
     # tls_key_file:  /etc/hss/tls/5gc.key
+    # fqdn: hss.example.org       # our name, needed with TLS; the certificate must have it
     oauth2_enabled: false
     oauth2_bypass: true
     client:
@@ -457,7 +458,8 @@ gsup:
     mcc: "001"
     mnc: "01"
     nrf_address: ""
-    nf_instance_id: ""
+    nf_instance_id: ""            # UUID version 4; empty = a new one at each start
+    udr_nf_instance_id: ""        # the same for the UDR
     # priority: 0                 # optional, 0-65535, lower is preferred
     # capacity: 100               # optional, 0-65535, share of the load at equal priority
     suci_decryption_keys: []

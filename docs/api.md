@@ -25,6 +25,7 @@ gsup:
     bind_port: 7777
     # tls_cert_file: /etc/hss/tls/5gc.crt
     # tls_key_file:  /etc/hss/tls/5gc.key
+    # fqdn: hss.example.org
     oauth2_enabled: false
     oauth2_bypass: true
     client:
@@ -39,6 +40,7 @@ gsup:
     mnc: "435"
     nrf_address: ""
     nf_instance_id: ""
+    udr_nf_instance_id: ""
     # priority: 0                 # optional, 0-65535, lower is preferred
     # capacity: 100               # optional, 0-65535, share of the load at equal priority
     suci_decryption_keys: []
@@ -349,9 +351,9 @@ Data sources — all derived from existing tables, no new DB columns required:
 
 ### NRF registration
 
-When `nrf_address` is set VectorCore registers the enabled UDM, UDR, PCF and AUSF instances with the NRF at startup using `PUT /nnrf-nfm/v1/nf-instances/{nf_instance_id}` and maintains a heartbeat `PATCH` at the interval the NRF gives in its answer (set in the NRF, 10 s by default in Open5GS). At a normal shutdown it removes them with a `DELETE`, so that other NFs stop using them at once. The `nf_instance_id` is auto-generated (UUID v4) if left blank in config. The UDM allows only the AUSF to use `nudm-ueau` (`allowedNfTypes` of the service, TS 29.510 table 6.1.6.2.3-1): the NRF neither shows that service nor gives a token for it to other NF types. The UDM itself does not check the NF type of a request.
+When `nrf_address` is set VectorCore registers the enabled UDM, UDR, PCF and AUSF instances with the NRF at startup using `PUT /nnrf-nfm/v1/nf-instances/{nf_instance_id}` and maintains a heartbeat `PATCH` at the interval the NRF gives in its answer (set in the NRF, 10 s by default in Open5GS). At a normal shutdown it removes them with a `DELETE`, so that other NFs stop using them at once. The `nf_instance_id` is auto-generated (UUID v4) at each start if left blank in config. One that is set should be a UUID version 4 (TS 29.571 §5.3.2); another gives a warning at the start. The UDM allows only the AUSF to use `nudm-ueau` (`allowedNfTypes` of the service, TS 29.510 table 6.1.6.2.3-1): the NRF neither shows that service nor gives a token for it to other NF types. The UDM itself does not check the NF type of a request.
 
-The UDR comes with the UDM (`5gc.udm`) and has a profile of its own: type `UDR`, service `nudr-dr`, `supportedDataSets` `POLICY` and `P_UE`, the `priority` and `capacity` of the UDM, and an instance ID made at each start.
+The UDR comes with the UDM (`5gc.udm`) and has a profile of its own: type `UDR`, service `nudr-dr`, `supportedDataSets` `POLICY` and `P_UE`, the `priority` and `capacity` of the UDM, and an instance ID of its own (`5gc.udm.udr_nf_instance_id`, else a new one at each start).
 
 With several nodes, `priority` and `capacity` of each NF tell the others which instance to use (TS 29.510, used like the priority and weight of SRV records): the lowest `priority` first, and the load shared by `capacity` between those of the same priority. Same values: equal shares; a higher `priority` on one node: standby. They are sent only if set, in the profile and in each service, as the values of a service have precedence. Open5GS (v2.8.0) accepts them but does not use them for its choice.
 
@@ -365,6 +367,17 @@ With the same two settings the AUSF gets access tokens for the UDM from its NRF 
 
 If `5gc.sbi.client.mode: scp` is used, set `5gc.sbi.client.scp_address` to the absolute SCP API root.
 
+### TLS of our own SBI server
+
+`5gc.sbi.tls_cert_file` and `tls_key_file` turn on TLS for the SBI server of the UDM, UDR, PCF and AUSF. Set `5gc.sbi.fqdn` too, the name of this host:
+
+- It is registered with the NRF, in the profile of each NF and in each service. TS 29.510 table 6.1.6.2.3-1 requires it with `https`: a standard NRF refuses the registration without it. The Open5GS NRF (v2.8.0) does not, so the HSS starts without a name and logs a warning.
+- The certificate must be valid for it (DNS name in `subjectAltName`); if not, the HSS starts and logs a warning.
+- `Location` and the links of the AUSF have this name in place of the address.
+- With the UDM in the same process, `5gc.ausf.udm_address` must be `https://` with this name and the port, and the CA has to be in `5gc.sbi.client.tls_ca_file` or the system.
+
+Without TLS the name is not used.
+
 ### TLS towards other NFs
 
 Requests to `https://` addresses (NRF, SCP, a UDM of another process, callbacks to the SMF and the P-CSCF) use three optional settings in `5gc.sbi.client`. They do not depend on `5gc.sbi.tls_cert_file`, which turns on TLS for our own server.
@@ -376,7 +389,7 @@ Requests to `https://` addresses (NRF, SCP, a UDM of another process, callbacks 
 
 The files are read at startup, so a new certificate needs a restart. A file that cannot be used stops the start. A key file that other users can read gives a warning.
 
-One process is up to four NFs with one certificate. TS 33.310 §6.1.3c.3 wants the NF types in it (extension `1.3.6.1.5.5.7.1.34` of RFC 9310: `AUSF`, `PCF`, `UDM`, `UDR`, in this order), `extendedKeyUsage` with `clientAuth`, and a `urn:uuid:` URI in `subjectAltName` for each NF instance ID ("should"). The instance ID of the UDR is a new one at each start, so an NRF that compares the IDs refuses the UDR.
+One process is up to four NFs with one certificate. TS 33.310 §6.1.3c.3 wants the NF types in it (extension `1.3.6.1.5.5.7.1.34` of RFC 9310: `AUSF`, `PCF`, `UDM`, `UDR`, in this order), `extendedKeyUsage` with `clientAuth`, and a `urn:uuid:` URI in `subjectAltName` for each NF instance ID ("should"). For an NRF that compares the IDs, set `nf_instance_id` of each NF and `udr_nf_instance_id`: an ID that is not set is a new one at each start. The same certificate can be used for our server, with `serverAuth` as well.
 
 ### PDU session state (OAM read-only)
 

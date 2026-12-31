@@ -443,6 +443,10 @@ func TestAddresses(t *testing.T) {
 			c.SBIClient = config.SBIClientConfig{Mode: "scp", SCPAddress: "http://192.0.2.200:7777"}
 		}, "error", ""},
 		{"tls", func(c *config.AUSFConfig) { c.TLSCertFile, c.UDMAddress = "c", "https://udm.example.org" }, "https://udm.example.org", "https://192.0.2.10:7777"},
+		{"tls with a name", func(c *config.AUSFConfig) {
+			c.TLSCertFile, c.FQDN, c.UDMAddress = "c", "hss.example.org", "https://udm.example.org"
+		}, "https://udm.example.org", "https://hss.example.org:7777"},
+		{"name without tls", func(c *config.AUSFConfig) { c.FQDN, c.UDMAddress = "hss.example.org", "http://udm.example.org" }, "http://udm.example.org", "http://192.0.2.10:7777"},
 		{"no PLMN", func(c *config.AUSFConfig) { c.MCC = "" }, "error", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {

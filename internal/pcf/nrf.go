@@ -32,6 +32,7 @@ func (s *Server) startNRFRegistration() {
 		Priority:       s.cfg.Priority,
 		Capacity:       s.cfg.Capacity,
 		PLMNList:       sbi.PLMNListFromConfig(s.cfg.MCC, s.cfg.MNC),
+		FQDN:           sbi.AdvertisedFQDN(s.cfg.TLSCertFile, s.cfg.FQDN),
 		IPv4Addresses:  []string{ourIP},
 		AllowedNFTypes: allowedNFTypes,
 		NFServices:     services,

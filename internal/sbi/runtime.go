@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"regexp"
 )
 
 // NewNFInstanceID returns a random RFC 4122 version 4 UUID string.
@@ -81,6 +82,23 @@ func sourceIPv4Toward(target string) string {
 	}
 	return concreteIPv4(addr.IP.String())
 }
+
+// AdvertisedFQDN is the configured name if our server has TLS, else empty: a
+// consumer without TLS may use the name too (TS 29.510 table 6.2.6.2.4-1
+// NOTE 1), and would then depend on DNS where it does not today.
+func AdvertisedFQDN(certFile, fqdn string) string {
+	if SchemeFromTLS(certFile) != "https" {
+		return ""
+	}
+	return fqdn
+}
+
+// IsUUIDv4 reports whether id has the form of an NF instance ID. TS 29.571
+// §5.3.2: it "shall be a Universally Unique Identifier (UUID) version 4, as
+// described in IETF RFC 4122".
+func IsUUIDv4(id string) bool { return uuidV4.MatchString(id) }
+
+var uuidV4 = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$`)
 
 // SchemeFromTLS returns the SBI scheme implied by the TLS settings.
 func SchemeFromTLS(certFile string) string {

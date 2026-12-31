@@ -63,3 +63,24 @@ func TestNRFPriorityAndCapacity(t *testing.T) {
 		}
 	}
 }
+
+// With TLS the profile and the service have our name, and the addresses stay
+// IP addresses; without TLS or without a name nothing is new.
+func TestNRFProfileFQDN(t *testing.T) {
+	for _, c := range []struct{ cert, fqdn, want string }{
+		{"c", "hss.example.org", "hss.example.org"},
+		{"c", "", ""},
+		{"", "hss.example.org", ""},
+	} {
+		cfg := testConfig()
+		cfg.TLSCertFile, cfg.FQDN, cfg.UDMAddress = c.cert, c.fqdn, "http://udm.example.org"
+		s, err := New(cfg, zap.NewNop())
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := s.nfProfile()
+		if p.FQDN != c.want || p.IPv4Addresses[0] != "192.0.2.10" || p.NFServices[0].IPEndPoints[0].IPv4Address != "192.0.2.10" {
+			t.Errorf("%+v: %+v", c, p)
+		}
+	}
+}

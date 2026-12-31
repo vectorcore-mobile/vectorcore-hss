@@ -371,3 +371,39 @@ database:
 		t.Error("the certificate of the client turned on TLS for the server")
 	}
 }
+
+func TestLoadFQDNAndUDRInstanceID(t *testing.T) {
+	load := func(fqdn string) (*Config, error) {
+		return Load(writeTestConfig(t, `
+hss:
+  OriginHost: hss.example.org
+  OriginRealm: example.org
+  MCC: "001"
+  MNC: "01"
+database:
+  db_type: sqlite
+5gc:
+  sbi:
+    fqdn: "`+fqdn+`"
+  udm:
+    enabled: true
+    udr_nf_instance_id: udr-id
+  pcf:
+    enabled: true
+  ausf:
+    enabled: true
+`))
+	}
+	cfg, err := load("hss.example.org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := "hss.example.org"; cfg.UDM.FQDN != n || cfg.PCF.FQDN != n || cfg.AUSF.FQDN != n || cfg.UDM.UDRNFInstanceID != "udr-id" {
+		t.Errorf("%q %q %q %q", cfg.UDM.FQDN, cfg.PCF.FQDN, cfg.AUSF.FQDN, cfg.UDM.UDRNFInstanceID)
+	}
+	for _, bad := range []string{"192.0.2.1", "localhost", "https://hss.example.org", "hss.example.org:7777", "-a.example.org", strings.Repeat("a.", 126) + "org"} {
+		if _, err := load(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}

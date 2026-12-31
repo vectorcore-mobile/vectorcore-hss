@@ -54,6 +54,7 @@ func (s *Server) udmProfile(scheme, ourIP string) sbi.NFProfile {
 		Priority:       s.cfg.Priority,
 		Capacity:       s.cfg.Capacity,
 		PLMNList:       sbi.PLMNListFromConfig(s.cfg.MCC, s.cfg.MNC),
+		FQDN:           sbi.AdvertisedFQDN(s.cfg.TLSCertFile, s.cfg.FQDN),
 		IPv4Addresses:  []string{ourIP},
 		AllowedNFTypes: []string{"AUSF", "AMF", "SMF", "PCF", "NEF"},
 		NFServices:     services,
@@ -73,6 +74,7 @@ func (s *Server) udrProfile(scheme, ourIP string) sbi.NFProfile {
 		Priority:       s.cfg.Priority,
 		Capacity:       s.cfg.Capacity,
 		PLMNList:       sbi.PLMNListFromConfig(s.cfg.MCC, s.cfg.MNC),
+		FQDN:           sbi.AdvertisedFQDN(s.cfg.TLSCertFile, s.cfg.FQDN),
 		IPv4Addresses:  []string{ourIP},
 		// TS 29.504 §4: "The known NF Service Consumers are the UDM, PCF and NEF."
 		AllowedNFTypes: []string{"UDM", "PCF", "NEF"},

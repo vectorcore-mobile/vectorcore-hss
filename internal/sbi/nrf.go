@@ -42,6 +42,7 @@ type NFService struct {
 	// AllowedNFTypes prevails over that of the profile: TS 29.510 table
 	// 6.1.6.2.3-1 NOTE 5.
 	AllowedNFTypes []string `json:"allowedNfTypes,omitempty"`
+	FQDN           string   `json:"fqdn,omitempty"`
 }
 
 type APIVersion struct {
@@ -62,6 +63,7 @@ type NFProfile struct {
 	Priority       *int        `json:"priority,omitempty"`
 	Capacity       *int        `json:"capacity,omitempty"`
 	PLMNList       []PLMN      `json:"plmnList,omitempty"`
+	FQDN           string      `json:"fqdn,omitempty"`
 	IPv4Addresses  []string    `json:"ipv4Addresses"`
 	AllowedNFTypes []string    `json:"allowedNfTypes"`
 	UDRInfo        *UDRInfo    `json:"udrInfo,omitempty"`
@@ -130,6 +132,10 @@ func NewNRFRegistrar(nfName, nrfAddress, instanceID string, profile NFProfile, l
 		// have no effect. All services of an NF have the same.
 		profile.NFServices[i].Priority = profile.Priority
 		profile.NFServices[i].Capacity = profile.Capacity
+		// Table 6.1.6.2.3-1 NOTE 8: with https "FQDN shall be provided in the
+		// NF Service profile or in NF Profile". In both, because Open5GS
+		// (v2.8.0) connects to a service by the name of the service only.
+		profile.NFServices[i].FQDN = profile.FQDN
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &NRFRegistrar{

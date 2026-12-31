@@ -76,8 +76,11 @@ func New(cfg config.UDMConfig, store repository.Repository, log *zap.Logger) *Se
 		log.Info("udm: loaded SUCI decryption keys", zap.Int("count", len(cfg.SUCIDecryptionKeys)))
 	}
 
-	udrInstanceID := sbi.NewNFInstanceID()
-	log.Info("udr: generated NFInstanceID", zap.String("nf_instance_id", udrInstanceID))
+	udrInstanceID := cfg.UDRNFInstanceID
+	if udrInstanceID == "" {
+		udrInstanceID = sbi.NewNFInstanceID()
+		log.Info("udr: generated NFInstanceID", zap.String("nf_instance_id", udrInstanceID))
+	}
 
 	// The audience of a token is the NF type or instance of the UDM or the UDR.
 	tokens, err := sbi.NewTokenCheck(cfg.OAuth2Enabled, cfg.OAuth2Bypass, cfg.NRFPublicKeyFile, cfg.NFInstanceID, log, "UDM")

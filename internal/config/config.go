@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -133,6 +134,9 @@ type FiveGCSBIConfig struct {
 	// AdvertiseAddress is the IPv4 address registered with the NRF. Leave
 	// empty to use bind_address when concrete, else the route toward the NRF.
 	AdvertiseAddress string `yaml:"advertise_address"`
+	// FQDN is our host name, registered with the NRF and used in our URIs when
+	// our server has TLS. Its certificate must be valid for it.
+	FQDN string `yaml:"fqdn"`
 }
 
 // NFSelection is what the NRF tells other NFs for the choice between instances
@@ -166,7 +170,10 @@ type FiveGCNFConfig struct {
 }
 
 type FiveGCUDMConfig struct {
-	FiveGCNFConfig     `yaml:",inline"`
+	FiveGCNFConfig `yaml:",inline"`
+	// UDRNFInstanceID is the NF instance ID of the UDR, which comes with the
+	// UDM but is an NF of its own.
+	UDRNFInstanceID    string          `yaml:"udr_nf_instance_id"`
 	SUCIDecryptionKeys []HNetKeyConfig `yaml:"suci_decryption_keys"`
 }
 
@@ -203,6 +210,7 @@ type AUSFConfig struct {
 	BindAddress      string
 	BindPort         int
 	AdvertiseAddress string
+	FQDN             string
 	TLSCertFile      string
 	TLSKeyFile       string
 	OAuth2Enabled    bool
@@ -232,8 +240,13 @@ type UDMConfig struct {
 	// Leave empty to skip NRF registration (standalone / dev mode).
 	NRFAddress string `yaml:"nrf_address"`
 	// NFInstanceID is a stable UUID for this UDM instance.
-	// Auto-generated on first start if left blank.
+	// Auto-generated at each start if left blank.
 	NFInstanceID string `yaml:"nf_instance_id"`
+	// UDRNFInstanceID is the same for the UDR.
+	UDRNFInstanceID string `yaml:"udr_nf_instance_id"`
+	// FQDN is our host name, registered with the NRF and used in our URIs when
+	// our server has TLS. Its certificate must be valid for it.
+	FQDN string `yaml:"fqdn"`
 	// TLS — leave blank for cleartext HTTP/2 (h2c), used in typical Open5GS lab setups.
 	TLSCertFile string `yaml:"tls_cert_file"`
 	TLSKeyFile  string `yaml:"tls_key_file"`
@@ -278,6 +291,7 @@ type PCFConfig struct {
 	MNC           string `yaml:"mnc"`
 	NRFAddress    string `yaml:"nrf_address"`
 	NFInstanceID  string `yaml:"nf_instance_id"`
+	FQDN          string `yaml:"fqdn"`
 	TLSCertFile   string `yaml:"tls_cert_file"`
 	TLSKeyFile    string `yaml:"tls_key_file"`
 	OAuth2Enabled bool   `yaml:"oauth2_enabled"`
@@ -484,6 +498,9 @@ func Load(path string) (*Config, error) {
 			return nil, err
 		}
 	}
+	if err := validateFQDN(cfg.UDM.FQDN, cfg.PCF.FQDN, cfg.FiveGC.SBI.FQDN); err != nil {
+		return nil, err
+	}
 	if err := validateAUSF(&cfg.AUSF, cfg.UDM.Enabled); err != nil {
 		return nil, err
 	}
@@ -548,6 +565,7 @@ func normalizeFiveGC(cfg *Config) {
 	cfg.UDM.MNC = cfg.FiveGC.UDM.MNC
 	cfg.UDM.NRFAddress = cfg.FiveGC.UDM.NRFAddress
 	cfg.UDM.NFInstanceID = cfg.FiveGC.UDM.NFInstanceID
+	cfg.UDM.UDRNFInstanceID = cfg.FiveGC.UDM.UDRNFInstanceID
 	cfg.UDM.NFSelection = cfg.FiveGC.UDM.NFSelection
 	cfg.UDM.SUCIDecryptionKeys = cfg.FiveGC.UDM.SUCIDecryptionKeys
 
@@ -570,6 +588,8 @@ func normalizeFiveGC(cfg *Config) {
 		cfg.UDM.BindPort = cfg.FiveGC.SBI.BindPort
 		cfg.PCF.BindPort = cfg.FiveGC.SBI.BindPort
 	}
+	cfg.UDM.FQDN = cfg.FiveGC.SBI.FQDN
+	cfg.PCF.FQDN = cfg.FiveGC.SBI.FQDN
 	cfg.UDM.TLSCertFile = cfg.FiveGC.SBI.TLSCertFile
 	cfg.UDM.TLSKeyFile = cfg.FiveGC.SBI.TLSKeyFile
 	cfg.UDM.OAuth2Enabled = cfg.FiveGC.SBI.OAuth2Enabled
@@ -589,6 +609,7 @@ func normalizeFiveGC(cfg *Config) {
 		BindAddress:      cfg.FiveGC.SBI.BindAddress,
 		BindPort:         cfg.FiveGC.SBI.BindPort,
 		AdvertiseAddress: cfg.FiveGC.SBI.AdvertiseAddress,
+		FQDN:             cfg.FiveGC.SBI.FQDN,
 		TLSCertFile:      cfg.FiveGC.SBI.TLSCertFile,
 		TLSKeyFile:       cfg.FiveGC.SBI.TLSKeyFile,
 		OAuth2Enabled:    cfg.FiveGC.SBI.OAuth2Enabled,
@@ -611,6 +632,18 @@ func checkLegacyWithAUSF(cfg *Config) error {
 	}
 	if cfg.PCF.Enabled && !cfg.FiveGC.PCF.Enabled {
 		return fmt.Errorf("config: 5gc.ausf cannot be used with the top-level pcf: block; move the PCF settings to 5gc.pcf and 5gc.sbi")
+	}
+	return nil
+}
+
+// fqdnPattern is that of Fqdn in the OpenAPI file of TS 29.571.
+var fqdnPattern = regexp.MustCompile(`^([0-9A-Za-z]([-0-9A-Za-z]{0,61}[0-9A-Za-z])?\.)+[A-Za-z]{2,63}\.?$`)
+
+func validateFQDN(names ...string) error {
+	for _, n := range names {
+		if n != "" && (len(n) > 253 || !fqdnPattern.MatchString(n)) {
+			return fmt.Errorf("config: 5gc.sbi.fqdn: %q is not a full host name such as hss.example.org", n)
+		}
 	}
 	return nil
 }

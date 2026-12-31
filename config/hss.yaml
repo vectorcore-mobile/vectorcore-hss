@@ -153,6 +153,10 @@ gsup:
     # TLS leave blank for cleartext HTTP/2 (h2c).
     # tls_cert_file: /etc/hss/tls/cert.pem
     # tls_key_file:  /etc/hss/tls/key.pem
+    # The name of this host, with TLS only: registered with the NRF and used in
+    # the URIs of the AUSF. The certificate must be valid for it. A standard NRF
+    # refuses https without it; the Open5GS NRF does not.
+    # fqdn: hss.5gc.mnc001.mcc001.3gppnetwork.org
 
     # OAuth2 on inbound Nudm/Npcf/Nausf requests. A token is required only with
     # oauth2_enabled: true and oauth2_bypass: false. The AUSF then gets its
@@ -186,7 +190,11 @@ gsup:
     # mcc: "311"
     # mnc: "435"
     nrf_address: ""
+    # UUID version 4, e.g. from "uuidgen -r"; empty: a new one at each start. The
+    # UDR is an NF of its own. Set them if the NRF compares them with our
+    # certificate.
     nf_instance_id: ""
+    udr_nf_instance_id: ""
     # Optional, 0-65535, sent to the NRF only if set: which of several UDMs
     # the other NFs use. The lowest priority first; capacity is the share of
     # the load between those of the same priority.
@@ -247,7 +255,7 @@ gsup:
 
     # API root of the UDM, e.g. http://10.0.0.5:7777. Empty: the UDM in this
     # process (5gc.udm), or if that is off, the UDMs the NRF knows. Required
-    # with TLS and the UDM in this process; its certificate must match it.
+    # with TLS and the UDM in this process: https:// with the name in 5gc.sbi.fqdn.
     udm_address: ""
     # How long an unconfirmed authentication is kept, and how many at a time.
     auth_context_ttl: 30s

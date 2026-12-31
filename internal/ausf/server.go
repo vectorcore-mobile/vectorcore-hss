@@ -114,6 +114,11 @@ func plmnKey(mcc, mnc string) string {
 // advertisedRoot returns the root of the URIs given to the AMF. They must be
 // this node's own: the context is only here, and r.Host may be the SCP's.
 func advertisedRoot(cfg config.AUSFConfig) string {
+	if name := sbi.AdvertisedFQDN(cfg.TLSCertFile, cfg.FQDN); name != "" {
+		// TS 33.310 §6.1.3c.3: a server certificate "shall not contain only IP
+		// address" and has the FQDN, so the AMF needs the name in the URI.
+		return "https://" + net.JoinHostPort(name, strconv.Itoa(cfg.BindPort))
+	}
 	ip := sbi.ResolveAdvertiseIP(cfg.AdvertiseAddress, cfg.BindAddress, cfg.NRFAddress)
 	if isLoopbackHost(ip) && !isLoopbackHost(cfg.BindAddress) && !isLoopbackHost(cfg.AdvertiseAddress) {
 		// ResolveAdvertiseIP found no address (or the NRF is on this host).
