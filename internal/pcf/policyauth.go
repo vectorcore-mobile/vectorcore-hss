@@ -201,7 +201,7 @@ func (s *Server) handleAppSessionCreate(w http.ResponseWriter, r *http.Request) 
 		Req:         req,
 		Services:    services,
 		Rules:       rules,
-		SuppFeat:    negotiateFeatures(req.SuppFeat),
+		SuppFeat:    negotiateFeatures(req.SuppFeat, paFeatures),
 		SMPolicyID:  assoc.ID,
 	}
 	s.appMu.Lock()

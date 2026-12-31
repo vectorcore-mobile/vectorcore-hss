@@ -128,7 +128,6 @@ type smPolicyUpdateData struct {
 	SubsSessAmbr            *ambr            `json:"subsSessAmbr,omitempty"`
 	SubsDefQos              *qos             `json:"subsDefQos,omitempty"`
 	ChargingCharacteristics *string          `json:"chargingCharacteristics,omitempty"`
-	SuppFeat                *string          `json:"suppFeat,omitempty"`
 	Ipv4Address             *string          `json:"ipv4Address,omitempty"`
 	Ipv6AddressPrefix       *string          `json:"ipv6AddressPrefix,omitempty"`
 	// RepPolicyCtrlReqTriggers are the policy control request triggers met.
@@ -321,7 +320,9 @@ func (s *Server) buildAssociation(ctx context.Context, in smPolicyContextData) (
 		PccRules: make(map[string]pccRule),
 		QosDecs:  make(map[string]qosDecision),
 		ChgDecs:  make(map[string]chargingDecs),
-		SuppFeat: in.SuppFeat,
+		// TS 29.512 table 5.6.2.4-1: "shall be supplied by the PCF in the
+		// response to the POST request that requested the creation".
+		SuppFeat: negotiateFeatures(in.SuppFeat, smFeatures),
 	}
 	for _, rule := range resolved.Rules {
 		var flows []flow
@@ -565,9 +566,6 @@ func applySMPolicyUpdate(base smPolicyContextData, update smPolicyUpdateData) sm
 	}
 	if update.ChargingCharacteristics != nil {
 		out.ChargingCharacteristics = *update.ChargingCharacteristics
-	}
-	if update.SuppFeat != nil {
-		out.SuppFeat = *update.SuppFeat
 	}
 	if update.Ipv4Address != nil {
 		out.Ipv4Address = *update.Ipv4Address

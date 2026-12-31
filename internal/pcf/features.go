@@ -1,7 +1,7 @@
 package pcf
 
-// features.go -- Npcf_PolicyAuthorization supported features (TS 29.514
-// §5.8).
+// features.go -- supported features of Npcf_PolicyAuthorization (TS 29.514
+// §5.8) and Npcf_SMPolicyControl (TS 29.512 §5.8).
 
 import "strings"
 
@@ -18,6 +18,10 @@ const featPatchCorrection = 28
 
 // paFeatures are the Npcf_PolicyAuthorization features this PCF supports.
 var paFeatures = []int{featIMSSBI, featPatchCorrection}
+
+// smFeatures are the Npcf_SMPolicyControl features this PCF supports: of TS
+// 29.512 table 5.8-1 it has none.
+var smFeatures []int
 
 // featureSupported reports whether feature n (numbered from 1) is set in a
 // SupportedFeatures string: TS 29.571 §5.2.2, a hexadecimal bitmask where
@@ -52,9 +56,9 @@ func hexValue(c byte) int {
 // supported features indicated by the client with the supported features
 // the HTTP server supports. Features that are supported both by the client
 // and the server are supported for that resource." "0" when none are.
-func negotiateFeatures(offered string) string {
+func negotiateFeatures(offered string, supported []int) string {
 	var common []int
-	for _, n := range paFeatures {
+	for _, n := range supported {
 		if featureSupported(offered, n) {
 			common = append(common, n)
 		}
