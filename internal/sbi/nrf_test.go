@@ -21,7 +21,7 @@ func TestNRFHeartbeatRemovesPeerOnRequestBuildError(t *testing.T) {
 	r := NewNRFRegistrar("udm", "http://127.0.0.1:7777", "inst-1", NFProfile{
 		NFInstanceID: "inst-1",
 		NFType:       "UDM",
-	}, zap.NewNop(), peers, config.SBIClientConfig{Mode: RoutingModeSCP})
+	}, zap.NewNop(), peers, mustClient(config.SBIClientConfig{Mode: RoutingModeSCP}))
 	r.addPeer("NRF", r.nrfAddress)
 
 	r.heartbeatOnce(context.Background(), "http://127.0.0.1:7777/nnrf-nfm/v1/nf-instances/inst-1", []byte(`[]`))
@@ -36,7 +36,7 @@ func TestNRFHeartbeatRemovesPeerOnTransportError(t *testing.T) {
 	r := NewNRFRegistrar("udm", "http://127.0.0.1:1", "inst-1", NFProfile{
 		NFInstanceID: "inst-1",
 		NFType:       "UDM",
-	}, zap.NewNop(), peers, config.SBIClientConfig{Mode: RoutingModeDirect})
+	}, zap.NewNop(), peers, mustClient(config.SBIClientConfig{Mode: RoutingModeDirect}))
 	r.addPeer("NRF", r.nrfAddress)
 
 	r.heartbeatOnce(context.Background(), "http://127.0.0.1:1/nnrf-nfm/v1/nf-instances/inst-1", []byte(`[]`))
@@ -60,7 +60,7 @@ func TestNRFHeartbeatAddsPeerOnSuccess(t *testing.T) {
 	r := NewNRFRegistrar("udm", srv.URL, "inst-1", NFProfile{
 		NFInstanceID: "inst-1",
 		NFType:       "UDM",
-	}, zap.NewNop(), peers, config.SBIClientConfig{Mode: RoutingModeDirect})
+	}, zap.NewNop(), peers, mustClient(config.SBIClientConfig{Mode: RoutingModeDirect}))
 
 	r.heartbeatOnce(context.Background(), srv.URL+"/nnrf-nfm/v1/nf-instances/inst-1", []byte(`[]`))
 
@@ -95,7 +95,7 @@ func TestNRFHeartbeatReregistersOnNotFound(t *testing.T) {
 	r := NewNRFRegistrar("udm", srv.URL, "inst-1", NFProfile{
 		NFInstanceID: "inst-1",
 		NFType:       "UDM",
-	}, zap.NewNop(), peers, config.SBIClientConfig{Mode: RoutingModeDirect})
+	}, zap.NewNop(), peers, mustClient(config.SBIClientConfig{Mode: RoutingModeDirect}))
 
 	r.heartbeatOnce(context.Background(), srv.URL+"/nnrf-nfm/v1/nf-instances/inst-1", []byte(`[]`))
 
@@ -134,7 +134,7 @@ func TestServicePriorityAndCapacity(t *testing.T) {
 	zero, some := 0, 7
 	for _, tc := range []struct{ priority, capacity *int }{{nil, nil}, {&zero, nil}, {&some, &zero}} {
 		in := []NFService{{ServiceName: "a"}, {ServiceName: "b"}}
-		r := NewNRFRegistrar("x", "", "i", NFProfile{Priority: tc.priority, Capacity: tc.capacity, NFServices: in}, zap.NewNop(), nil, config.SBIClientConfig{})
+		r := NewNRFRegistrar("x", "", "i", NFProfile{Priority: tc.priority, Capacity: tc.capacity, NFServices: in}, zap.NewNop(), nil, mustClient(config.SBIClientConfig{}))
 		raw, _ := json.Marshal(r.profile)
 		var got struct {
 			NFServices []map[string]any `json:"nfServices"`

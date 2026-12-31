@@ -38,7 +38,12 @@ type RequestOptions struct {
 	TargetAPIRoot string
 }
 
-func NewClient(cfg config.SBIClientConfig) *Client {
+// NewClient fails only if a TLS file of the configuration cannot be used.
+func NewClient(cfg config.SBIClientConfig) (*Client, error) {
+	tlsConfig, err := clientTLS(cfg)
+	if err != nil {
+		return nil, err
+	}
 	mode := strings.TrimSpace(strings.ToLower(cfg.Mode))
 	if mode == "" {
 		mode = RoutingModeDirect
@@ -47,8 +52,8 @@ func NewClient(cfg config.SBIClientConfig) *Client {
 	return &Client{
 		cfg:             cfg,
 		httpClientH2C:   newH2CClient(),
-		httpClientHTTPS: newHTTPSClient(),
-	}
+		httpClientHTTPS: newHTTPSClient(tlsConfig),
+	}, nil
 }
 
 // Indirect reports whether the requests go through an SCP.
@@ -104,12 +109,8 @@ func newH2CClient() *http.Client {
 	return &http.Client{Transport: tr, Timeout: 10 * time.Second}
 }
 
-func newHTTPSClient() *http.Client {
-	tr := &http2.Transport{
-		TLSClientConfig: &tls.Config{
-			MinVersion: tls.VersionTLS12,
-		},
-	}
+func newHTTPSClient(cfg *tls.Config) *http.Client {
+	tr := &http2.Transport{TLSClientConfig: cfg}
 	return &http.Client{Transport: tr, Timeout: 10 * time.Second}
 }
 

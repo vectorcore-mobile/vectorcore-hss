@@ -31,7 +31,7 @@ func (s *Server) startNRFRegistration() {
 }
 
 func (s *Server) registrar(name string, p sbi.NFProfile) *sbi.NRFRegistrar {
-	return sbi.NewNRFRegistrar(name, s.cfg.NRFAddress, p.NFInstanceID, p, s.log, s.Peers(), s.cfg.SBIClient)
+	return sbi.NewNRFRegistrar(name, s.cfg.NRFAddress, p.NFInstanceID, p, s.log, s.Peers(), s.sbiClient)
 }
 
 func (s *Server) udmProfile(scheme, ourIP string) sbi.NFProfile {

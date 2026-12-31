@@ -447,6 +447,10 @@ gsup:
       scp_address: ""   # used when mode: scp
       # Fixed delay between NRF registration retry attempts.
       reconnect_holdoff_time: 2s
+      # Optional, for https:// addresses of the NRF, SCP and other NFs:
+      # tls_ca_file:   /etc/hss/tls/core-ca.pem   # their CAs, in place of those of the system
+      # tls_cert_file: /etc/hss/tls/client.pem    # our certificate as a client
+      # tls_key_file:  /etc/hss/tls/client.key
 
   udm:
     enabled: false

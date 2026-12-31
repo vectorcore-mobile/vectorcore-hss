@@ -55,6 +55,7 @@ type Server struct {
 	udrInstanceID string
 	udrTokens     *sbi.TokenCheck
 
+	sbiClient   *sbi.Client
 	nrf, udrNRF sbi.Registration
 }
 
@@ -87,7 +88,12 @@ func New(cfg config.UDMConfig, store repository.Repository, log *zap.Logger) *Se
 	if err != nil {
 		log.Fatal("udr: OAuth2 setup failed", zap.Error(err))
 	}
+	client, err := sbi.NewClient(cfg.SBIClient)
+	if err != nil {
+		log.Fatal("udm: SBI client setup failed", zap.Error(err))
+	}
 	return &Server{
+		sbiClient:     client,
 		udrInstanceID: udrInstanceID,
 		udrTokens:     udrTokens,
 		cfg:           cfg,

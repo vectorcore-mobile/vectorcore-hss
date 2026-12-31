@@ -14,7 +14,7 @@ import (
 )
 
 func TestNewRequestDirectPreservesTargetURL(t *testing.T) {
-	client := NewClient(config.SBIClientConfig{Mode: RoutingModeDirect})
+	client := mustClient(config.SBIClientConfig{Mode: RoutingModeDirect})
 	req, err := client.NewRequestWithOptions(context.Background(), "GET", "http://nrf:7777/nnrf-nfm/v1/nf-instances?nf-type=NRF", nil, RequestOptions{
 		RequesterNFType:       "UDM",
 		RequesterNFInstanceID: "udm-1",
@@ -39,7 +39,7 @@ func TestNewRequestDirectPreservesTargetURL(t *testing.T) {
 }
 
 func TestNewRequestSCPRewritesURLAndSetsTargetAPIRoot(t *testing.T) {
-	client := NewClient(config.SBIClientConfig{
+	client := mustClient(config.SBIClientConfig{
 		Mode:       RoutingModeSCP,
 		SCPAddress: "http://scp:7777/nscp-proxy/v1",
 	})
@@ -70,7 +70,7 @@ func TestNewRequestSCPRewritesURLAndSetsTargetAPIRoot(t *testing.T) {
 }
 
 func TestNewRequestSCPRequiresAbsoluteTarget(t *testing.T) {
-	client := NewClient(config.SBIClientConfig{
+	client := mustClient(config.SBIClientConfig{
 		Mode:       RoutingModeSCP,
 		SCPAddress: "http://scp:7777",
 	})
@@ -89,7 +89,7 @@ func TestDoHTTP2CarriesUserAgentHeader(t *testing.T) {
 	srv.Start()
 	defer srv.Close()
 
-	client := NewClient(config.SBIClientConfig{Mode: RoutingModeDirect})
+	client := mustClient(config.SBIClientConfig{Mode: RoutingModeDirect})
 	req, err := client.NewRequestWithOptions(context.Background(), http.MethodGet, srv.URL+"/nnrf-nfm/v1/nf-instances", nil, RequestOptions{
 		RequesterNFType:       "UDM",
 		RequesterNFInstanceID: "udm-1",
@@ -122,7 +122,7 @@ func TestDoHTTP2SCPModeCarriesUserAgentAndDiscoveryHeaders(t *testing.T) {
 	srv.Start()
 	defer srv.Close()
 
-	client := NewClient(config.SBIClientConfig{Mode: RoutingModeSCP, SCPAddress: srv.URL + "/nscp-proxy/v1"})
+	client := mustClient(config.SBIClientConfig{Mode: RoutingModeSCP, SCPAddress: srv.URL + "/nscp-proxy/v1"})
 	req, err := client.NewRequestWithOptions(
 		context.Background(),
 		http.MethodPut,
@@ -173,7 +173,7 @@ func TestDoHTTPSCarriesUserAgentHeader(t *testing.T) {
 	srv.StartTLS()
 	defer srv.Close()
 
-	client := NewClient(config.SBIClientConfig{Mode: RoutingModeDirect})
+	client := mustClient(config.SBIClientConfig{Mode: RoutingModeDirect})
 	client.httpClientHTTPS.Transport.(*http2.Transport).TLSClientConfig = &tls.Config{
 		MinVersion:         tls.VersionTLS12,
 		InsecureSkipVerify: true,

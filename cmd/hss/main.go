@@ -35,6 +35,7 @@ import (
 	"github.com/svinson1121/vectorcore-hss/internal/peertracker"
 	"github.com/svinson1121/vectorcore-hss/internal/repository"
 	pgstore "github.com/svinson1121/vectorcore-hss/internal/repository/postgres"
+	"github.com/svinson1121/vectorcore-hss/internal/sbi"
 	"github.com/svinson1121/vectorcore-hss/internal/taccache"
 	"github.com/svinson1121/vectorcore-hss/internal/udm"
 	"github.com/svinson1121/vectorcore-hss/internal/version"
@@ -58,6 +59,26 @@ func sharedSBIListener(cfg *config.Config) fivegc.Listener {
 		l.SCPAddress = cfg.PCF.SBIClient.SCPAddress
 	}
 	return l
+}
+
+// warnExposedKeys logs the private keys of the 5GC NFs that other users can read.
+func warnExposedKeys(cfg *config.Config, log *zap.Logger) {
+	seen := map[string]bool{"": true}
+	check := func(enabled bool, files ...string) {
+		for _, f := range files {
+			if !enabled || seen[f] {
+				continue
+			}
+			seen[f] = true
+			if mode, exposed := sbi.KeyFileExposed(f); exposed {
+				log.Warn("5gc: other users can read a TLS key file: use chmod 600",
+					zap.String("file", f), zap.String("mode", fmt.Sprintf("%04o", mode)))
+			}
+		}
+	}
+	check(cfg.UDM.Enabled, cfg.UDM.TLSKeyFile, cfg.UDM.SBIClient.TLSKeyFile)
+	check(cfg.PCF.Enabled, cfg.PCF.TLSKeyFile, cfg.PCF.SBIClient.TLSKeyFile)
+	check(cfg.AUSF.Enabled, cfg.AUSF.TLSKeyFile, cfg.AUSF.SBIClient.TLSKeyFile)
 }
 
 type servicePeerListAdapter struct{ pt *peertracker.Tracker }
@@ -360,6 +381,7 @@ func main() {
 		}
 	}
 
+	warnExposedKeys(cfg, log)
 	var fiveGCNFs []fivegc.NF
 
 	var udmSrv *udm.Server

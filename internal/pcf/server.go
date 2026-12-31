@@ -60,12 +60,16 @@ func New(cfg config.PCFConfig, store repository.Repository, log *zap.Logger) *Se
 	if err != nil {
 		log.Fatal("pcf: OAuth2 setup failed", zap.Error(err))
 	}
+	client, err := sbi.NewClient(cfg.SBIClient)
+	if err != nil {
+		log.Fatal("pcf: SBI client setup failed", zap.Error(err))
+	}
 	return &Server{
 		cfg:          cfg,
 		store:        store,
 		log:          log,
 		tokens:       tokens,
-		sbiClient:    sbi.NewClient(cfg.SBIClient),
+		sbiClient:    client,
 		pt:           peertracker.New(),
 		fpt:          peertracker.NewWithMaxAge(2 * time.Minute),
 		associations: make(map[string]*smPolicyAssociation),

@@ -335,3 +335,39 @@ func TestEmergencyAPNs(t *testing.T) {
 		t.Errorf("no list: %v, %v", cfg, err)
 	}
 }
+
+// The certificate as a client is not that of our own server, and all NFs get it.
+func TestLoadSBIClientTLS(t *testing.T) {
+	cfg, err := Load(writeTestConfig(t, `
+hss:
+  OriginHost: hss.example.org
+  OriginRealm: example.org
+  MCC: "001"
+  MNC: "01"
+database:
+  db_type: sqlite
+5gc:
+  sbi:
+    client:
+      tls_ca_file: ca.pem
+      tls_cert_file: c.pem
+      tls_key_file: c.key
+  udm:
+    enabled: true
+  pcf:
+    enabled: true
+  ausf:
+    enabled: true
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]SBIClientConfig{"UDM": cfg.UDM.SBIClient, "PCF": cfg.PCF.SBIClient, "AUSF": cfg.AUSF.SBIClient} {
+		if c.TLSCAFile != "ca.pem" || c.TLSCertFile != "c.pem" || c.TLSKeyFile != "c.key" {
+			t.Errorf("%s: %+v", name, c)
+		}
+	}
+	if cfg.UDM.TLSCertFile != "" || cfg.PCF.TLSCertFile != "" || cfg.AUSF.TLSCertFile != "" {
+		t.Error("the certificate of the client turned on TLS for the server")
+	}
+}

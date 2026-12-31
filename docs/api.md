@@ -30,6 +30,9 @@ gsup:
     client:
       mode: direct
       scp_address: ""
+      # tls_ca_file:   /etc/hss/tls/core-ca.pem
+      # tls_cert_file: /etc/hss/tls/client.pem
+      # tls_key_file:  /etc/hss/tls/client.key
   udm:
     enabled: false
     mcc: "311"
@@ -361,6 +364,19 @@ A request without a token or with an invalid one gets `401`, one without the sco
 With the same two settings the AUSF gets access tokens for the UDM from its NRF (`POST /oauth2/token` at `5gc.ausf.nrf_address`, scope `nudm-ueau`, for the NF type UDM) and keeps each until it expires. If the UDM refuses one, it tries once with a new one. The AMF gets `504 UPSTREAM_SERVER_ERROR` if the NRF does not answer, `500 UNSPECIFIED_NF_FAILURE` if it gives no token or the UDM refuses the new one too. The other NFs in VectorCore do not send tokens.
 
 If `5gc.sbi.client.mode: scp` is used, set `5gc.sbi.client.scp_address` to the absolute SCP API root.
+
+### TLS towards other NFs
+
+Requests to `https://` addresses (NRF, SCP, a UDM of another process, callbacks to the SMF and the P-CSCF) use three optional settings in `5gc.sbi.client`. They do not depend on `5gc.sbi.tls_cert_file`, which turns on TLS for our own server.
+
+| Setting | |
+|---|---|
+| `tls_ca_file` | The CAs that sign the certificates of the other NFs, one or more, PEM. They **replace** the CAs of the system; without the setting those are used |
+| `tls_cert_file`, `tls_key_file` | Our certificate as a client, PEM, for an NF that asks for one. Both or neither |
+
+The files are read at startup, so a new certificate needs a restart. A file that cannot be used stops the start. A key file that other users can read gives a warning.
+
+One process is up to four NFs with one certificate. TS 33.310 §6.1.3c.3 wants the NF types in it (extension `1.3.6.1.5.5.7.1.34` of RFC 9310: `AUSF`, `PCF`, `UDM`, `UDR`, in this order), `extendedKeyUsage` with `clientAuth`, and a `urn:uuid:` URI in `subjectAltName` for each NF instance ID ("should"). The instance ID of the UDR is a new one at each start, so an NRF that compares the IDs refuses the UDR.
 
 ### PDU session state (OAM read-only)
 

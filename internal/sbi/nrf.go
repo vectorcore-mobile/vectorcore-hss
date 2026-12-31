@@ -15,7 +15,6 @@ import (
 
 	"go.uber.org/zap"
 
-	"github.com/svinson1121/vectorcore-hss/internal/config"
 	"github.com/svinson1121/vectorcore-hss/internal/peertracker"
 )
 
@@ -122,7 +121,7 @@ type NRFRegistrar struct {
 	interval   time.Duration
 }
 
-func NewNRFRegistrar(nfName, nrfAddress, instanceID string, profile NFProfile, log *zap.Logger, peers *peertracker.Tracker, clientCfg config.SBIClientConfig) *NRFRegistrar {
+func NewNRFRegistrar(nfName, nrfAddress, instanceID string, profile NFProfile, log *zap.Logger, peers *peertracker.Tracker, client *Client) *NRFRegistrar {
 	profile.NFServices = slices.Clone(profile.NFServices)
 	for i := range profile.NFServices {
 		// TS 29.510 table 6.1.6.2.2-1: priority and capacity of the service
@@ -140,7 +139,7 @@ func NewNRFRegistrar(nfName, nrfAddress, instanceID string, profile NFProfile, l
 		profile:    profile,
 		log:        log,
 		peers:      peers,
-		client:     NewClient(clientCfg),
+		client:     client,
 		interval:   fallbackHeartbeat,
 		ctx:        ctx,
 		cancel:     cancel,

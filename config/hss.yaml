@@ -170,6 +170,14 @@ gsup:
       scp_address: ""
       # Fixed delay between NRF registration retry attempts.
       reconnect_holdoff_time: 2s
+      # TLS towards the other NFs (https:// addresses), read at the start. It
+      # does not depend on TLS for our own server above.
+      # tls_ca_file: who signs their certificates, one or more CAs (PEM). It
+      # replaces the CAs of the system, which are used if it is not set.
+      # tls_ca_file:   /etc/hss/tls/core-ca.pem
+      # Our own certificate, for an NRF, SCP or other NF that wants one.
+      # tls_cert_file: /etc/hss/tls/client.pem
+      # tls_key_file:  /etc/hss/tls/client.key
 
   udm:
     enabled: false

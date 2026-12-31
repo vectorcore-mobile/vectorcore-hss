@@ -34,6 +34,7 @@ type Server struct {
 	pt      *peertracker.Tracker
 	store   *contextStore
 	udm     udmClient
+	client  *sbi.Client
 	allowed map[string]bool // serving PLMNs, as MCC + 3-digit MNC
 	// advertised is scheme://host:port of this node, for Location and href.
 	// Empty when no address is configured or can be derived.
@@ -52,7 +53,10 @@ func New(cfg config.AUSFConfig, log *zap.Logger) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	client := sbi.NewClient(cfg.SBIClient)
+	client, err := sbi.NewClient(cfg.SBIClient)
+	if err != nil {
+		return nil, fmt.Errorf("ausf: %w", err)
+	}
 	udm := &sbiUDMClient{client: client, instanceID: cfg.NFInstanceID, log: log}
 	if cfg.DiscoverUDM {
 		udm.discovery = sbi.NewDiscovery(client, cfg.NRFAddress, "AUSF", cfg.NFInstanceID, "UDM", "nudm-ueau")
@@ -76,6 +80,7 @@ func New(cfg config.AUSFConfig, log *zap.Logger) (*Server, error) {
 		pt:         peertracker.New(),
 		store:      newContextStore(cfg.AuthContextTTL, cfg.MaxAuthContexts),
 		udm:        udm,
+		client:     client,
 		allowed:    allowed,
 		advertised: advertisedRoot(cfg),
 		now:        time.Now,

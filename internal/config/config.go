@@ -110,6 +110,13 @@ type SBIClientConfig struct {
 	Mode                 string        `yaml:"mode"`
 	SCPAddress           string        `yaml:"scp_address"`
 	ReconnectHoldoffTime time.Duration `yaml:"reconnect_holdoff_time"`
+	// TLSCAFile has the CAs (PEM) that sign the certificates of the other NFs.
+	// It replaces the CAs of the system, which are used without it.
+	TLSCAFile string `yaml:"tls_ca_file"`
+	// TLSCertFile and TLSKeyFile are our certificate as a TLS client. They do
+	// not turn on TLS for our own server.
+	TLSCertFile string `yaml:"tls_cert_file"`
+	TLSKeyFile  string `yaml:"tls_key_file"`
 }
 
 type FiveGCSBIConfig struct {

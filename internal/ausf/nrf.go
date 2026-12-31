@@ -23,7 +23,7 @@ func (s *Server) StartNRFRegistration() {
 	}
 	profile := s.nfProfile()
 	s.log.Info("ausf: advertising SBI address to NRF", zap.Strings("ip", profile.IPv4Addresses), zap.Int("port", s.cfg.BindPort))
-	s.nrf.Start(sbi.NewNRFRegistrar("ausf", s.cfg.NRFAddress, s.cfg.NFInstanceID, profile, s.log, s.pt, s.cfg.SBIClient))
+	s.nrf.Start(sbi.NewNRFRegistrar("ausf", s.cfg.NRFAddress, s.cfg.NFInstanceID, profile, s.log, s.pt, s.client))
 }
 
 func (s *Server) nfProfile() sbi.NFProfile {

@@ -37,7 +37,7 @@ func (s *Server) startNRFRegistration() {
 		NFServices:     services,
 	}
 
-	registrar := sbi.NewNRFRegistrar("pcf", s.cfg.NRFAddress, s.cfg.NFInstanceID, profile, s.log, s.Peers(), s.cfg.SBIClient)
+	registrar := sbi.NewNRFRegistrar("pcf", s.cfg.NRFAddress, s.cfg.NFInstanceID, profile, s.log, s.Peers(), s.sbiClient)
 	s.nrf.Start(registrar)
 }
 
