@@ -123,7 +123,8 @@ func TestMakeService(t *testing.T) {
 	}
 	const want = `{"serviceInstanceId":"nudm-sdm","serviceName":"nudm-sdm",` +
 		`"versions":[{"apiVersionInUri":"v1","apiFullVersion":"1.0.0"},{"apiVersionInUri":"v2","apiFullVersion":"2.0.0"}],` +
-		`"scheme":"http","nfServiceStatus":"REGISTERED","ipEndPoints":[{"ipv4Address":"192.0.2.1","port":7777}]}`
+		`"scheme":"http","nfServiceStatus":"REGISTERED","ipEndPoints":[{"ipv4Address":"192.0.2.1","port":7777}],` +
+		`"allowedNfTypes":["AMF","SMF","SMSF","GMLC","NEF","5G_DDNMF","NWDAF","DCCF","AF","HSS","PKMF","PANF","TSCTSF"]}`
 	if string(raw) != want {
 		t.Errorf("got  %s\nwant %s", raw, want)
 	}

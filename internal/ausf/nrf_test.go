@@ -31,7 +31,7 @@ func TestNRFRegistration(t *testing.T) {
 	want := `PUT /nnrf-nfm/v1/nf-instances/` + id + ` {"nfInstanceId":"` + id + `","nfInstanceName":"vectorcore-ausf","nfType":"AUSF","nfStatus":"REGISTERED",` +
 		`"plmnList":[{"mcc":"001","mnc":"01"}],"ipv4Addresses":["192.0.2.10"],"allowedNfTypes":["AMF","UDM"],` +
 		`"nfServices":[{"serviceInstanceId":"nausf-auth","serviceName":"nausf-auth","versions":[{"apiVersionInUri":"v1","apiFullVersion":"1.2.3"}],` +
-		`"scheme":"http","nfServiceStatus":"REGISTERED","ipEndPoints":[{"ipv4Address":"192.0.2.10","port":7777}]}]}`
+		`"scheme":"http","nfServiceStatus":"REGISTERED","ipEndPoints":[{"ipv4Address":"192.0.2.10","port":7777}],"allowedNfTypes":["AMF","UDM"]}]}`
 	if g := <-got; g != want {
 		t.Errorf("registration\n got %s\nwant %s", g, want)
 	}

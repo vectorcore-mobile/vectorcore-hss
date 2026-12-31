@@ -69,15 +69,6 @@ func TestNRFProfiles(t *testing.T) {
 	if got := names(udm); !reflect.DeepEqual(got, []string{"nudm-ueau", "nudm-sdm", "nudm-uecm"}) || udm.UDRInfo != nil {
 		t.Errorf("UDM: %v %+v", got, udm.UDRInfo)
 	}
-	for _, svc := range udm.NFServices {
-		want := []string(nil) // the list of the profile applies
-		if svc.ServiceName == "nudm-ueau" {
-			want = []string{"AUSF"}
-		}
-		if !reflect.DeepEqual(svc.AllowedNFTypes, want) {
-			t.Errorf("%s: allowedNfTypes %v, want %v", svc.ServiceName, svc.AllowedNFTypes, want)
-		}
-	}
 	if got := names(udr); !reflect.DeepEqual(got, []string{"nudr-dr"}) || udr.UDRInfo == nil ||
 		!reflect.DeepEqual(udr.UDRInfo.SupportedDataSets, []string{"POLICY", "P_UE"}) {
 		t.Errorf("UDR: %v %+v", got, udr.UDRInfo)

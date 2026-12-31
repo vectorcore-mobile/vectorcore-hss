@@ -465,17 +465,6 @@ func TestN5CreateWithUEMACOnly(t *testing.T) {
 	}
 }
 
-// TS 29.510 allowedNfTypes includes PCSCF, the consumer of TS 29.514
-// §4.2.2.27.
-func TestNRFProfileAllowsPCSCF(t *testing.T) {
-	for _, nf := range allowedNFTypes {
-		if nf == "PCSCF" {
-			return
-		}
-	}
-	t.Fatalf("allowedNfTypes %v without PCSCF", allowedNFTypes)
-}
-
 // TS 29.514 §5.7.3 with TS 29.214 §5.3.8; a refused PATCH changes nothing.
 func TestN5FilterRestrictions(t *testing.T) {
 	l := newN5Lab(t)

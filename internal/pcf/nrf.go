@@ -34,19 +34,12 @@ func (s *Server) startNRFRegistration() {
 		PLMNList:       sbi.PLMNListFromConfig(s.cfg.MCC, s.cfg.MNC),
 		FQDN:           sbi.AdvertisedFQDN(s.cfg.TLSCertFile, s.cfg.FQDN),
 		IPv4Addresses:  []string{ourIP},
-		AllowedNFTypes: allowedNFTypes,
 		NFServices:     services,
 	}
 
 	registrar := sbi.NewNRFRegistrar("pcf", s.cfg.NRFAddress, s.cfg.NFInstanceID, profile, s.log, s.Peers(), s.sbiClient)
 	s.nrf.Start(registrar)
 }
-
-// allowedNFTypes is the NF profile's allowedNfTypes, TS 29.510 table
-// 6.1.6.2.2-1: "Type of the NFs allowed to access the NF instance". PCSCF
-// (NFType, table 6.1.6.3.3-1): "The P-CSCF acting as a NF service consumer"
-// of Npcf_PolicyAuthorization (TS 29.514 §4.2.2.27).
-var allowedNFTypes = []string{"AMF", "SMF", "AF", "PCSCF", "UDM", "NRF"}
 
 // Deregister removes the NF from the NRF, for the shutdown.
 func (s *Server) Deregister(ctx context.Context) { s.nrf.Deregister(ctx) }

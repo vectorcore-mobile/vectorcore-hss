@@ -65,7 +65,7 @@ type NFProfile struct {
 	PLMNList       []PLMN      `json:"plmnList,omitempty"`
 	FQDN           string      `json:"fqdn,omitempty"`
 	IPv4Addresses  []string    `json:"ipv4Addresses"`
-	AllowedNFTypes []string    `json:"allowedNfTypes"`
+	AllowedNFTypes []string    `json:"allowedNfTypes"` // set by NewNRFRegistrar
 	UDRInfo        *UDRInfo    `json:"udrInfo,omitempty"`
 	NFServices     []NFService `json:"nfServices"`
 }
@@ -102,6 +102,10 @@ func MakeService(name, scheme, ip string, port int, versions []string) NFService
 		Scheme:            scheme,
 		NFServiceStatus:   "REGISTERED",
 		IPEndPoints:       []IPEndPoint{{IPv4Address: ip, Port: port}},
+		// The table that the check of client certificates uses too. Not the
+		// SCP, which may do all there: it is no consumer, and asks the NRF for
+		// others.
+		AllowedNFTypes: slices.Clone(consumers[name]),
 	}
 }
 
@@ -125,6 +129,17 @@ type NRFRegistrar struct {
 
 func NewNRFRegistrar(nfName, nrfAddress, instanceID string, profile NFProfile, log *zap.Logger, peers *peertracker.Tracker, client *Client) *NRFRegistrar {
 	profile.NFServices = slices.Clone(profile.NFServices)
+	// Table 6.1.6.2.2-1: "Type of the NFs allowed to access the NF instance":
+	// those of any service. An NRF may check this list before that of the
+	// service (Open5GS v2.8.0 does), so a type missing here loses the service.
+	profile.AllowedNFTypes = nil
+	for _, svc := range profile.NFServices {
+		for _, t := range svc.AllowedNFTypes {
+			if !slices.Contains(profile.AllowedNFTypes, t) {
+				profile.AllowedNFTypes = append(profile.AllowedNFTypes, t)
+			}
+		}
+	}
 	for i := range profile.NFServices {
 		// TS 29.510 table 6.1.6.2.2-1: priority and capacity of the service
 		// have precedence over those of the profile. An NRF may add its own

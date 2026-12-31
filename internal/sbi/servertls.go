@@ -31,11 +31,15 @@ func ServerTLS(certFile, keyFile, clientCAFile string) (*tls.Config, error) {
 	return c, nil
 }
 
-// consumers are the NF types that may use each of our services: the consumers
+// consumers are the NF types that may use each of our services, for the check
+// of client certificates and for allowedNfTypes at the NRF: the consumers
 // that the specifications name for the service, also those of operations we do
-// not have. Exception: the NSWOF in nausf-auth.
+// not have. Exceptions: nudm-ueau, and the NSWOF in nausf-auth.
 var consumers = map[string][]string{
-	// TS 23.502 table 5.2.3.1-1; see udmProfile for GetHssAv and GetGbaAv.
+	// It gives out authentication vectors. TS 23.502 table 5.2.3.1-1: the
+	// consumer of Get and ResultConfirmation is the AUSF. Not the HSS
+	// (GetHssAv) and the BSF (GetGbaAv) of TS 29.503 §5.4.2.1: we do not have
+	// those operations.
 	"nudm-ueau": {"AUSF"},
 	// TS 29.503 §5.2.2.1; HSS: §5.2.2.2.20; 5G PKMF and PAnF: §5.2.2.2.22;
 	// TSCTSF: §5.2.2.2.14.
