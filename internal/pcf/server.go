@@ -38,7 +38,8 @@ type Server struct {
 	appMu        sync.Mutex
 	appSessions  map[string]*appSession // N5 app session id → session
 	emergencyDNN func(dnn string) bool
-	// updMu is taken before assocMu and appMu, never the other way round.
+	// updMu is taken before assocMu and appMu, and appMu before assocMu, never
+	// the other way round.
 	updMu     sync.Mutex
 	smUpdates map[string]*smUpdate // SM policy id → what its SMF has not confirmed
 	smRetries []time.Duration      // smUpdateRetries, for N5 terminations too; shorter in tests

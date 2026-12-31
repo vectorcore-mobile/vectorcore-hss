@@ -204,9 +204,12 @@ func (s *Server) handleAppSessionCreate(w http.ResponseWriter, r *http.Request) 
 		SuppFeat:    negotiateFeatures(req.SuppFeat, paFeatures),
 		SMPolicyID:  assoc.ID,
 	}
-	s.appMu.Lock()
-	s.appSessions[id] = sess
-	s.appMu.Unlock()
+	if !s.storeAppSession(sess, true) {
+		// The PDU session ended in the meantime: as without a policy above.
+		s.log.Warn("pcf: N5 app session rejected, the SM policy was just deleted", logFields...)
+		writeProblem(w, http.StatusInternalServerError, "PDU_SESSION_NOT_AVAILABLE", "no SM policy association for the UE address")
+		return
+	}
 
 	if len(rules) > 0 {
 		s.notifyAppRules(r.Context(), assoc, nil, rules)
@@ -280,9 +283,13 @@ func (s *Server) handleAppSessionPatch(w http.ResponseWriter, r *http.Request) {
 	next.Services, next.Rules = services, rules
 	dropRemoved(next.Req.MedComponents)
 
-	s.appMu.Lock()
-	s.appSessions[id] = &next
-	s.appMu.Unlock()
+	if !s.storeAppSession(&next, false) {
+		// Deleted in the meantime, by the AF or with its PDU session: TS
+		// 29.514 table 5.7.3-1, "the specified Individual Application Session
+		// Context does not exist".
+		writeProblem(w, http.StatusNotFound, "APPLICATION_SESSION_CONTEXT_NOT_FOUND", "")
+		return
+	}
 
 	old := cur.Rules
 	if !bound {
@@ -555,6 +562,27 @@ func n5FlowUsage(u string) policy.IMSFlowUsage {
 	default:
 		return policy.IMSFlowUsageNoInfo
 	}
+}
+
+// storeAppSession stores a new or a changed app session. It does not if the SM
+// policy is gone, or if a changed session was deleted since it was read: that
+// would bring it back, and nothing would end it any more.
+//
+// handleSMPolicyDelete deletes the policy first and then, with appMu, the app
+// sessions bound to it. So with the checks under appMu a stored session is
+// always found there, and its AF told (TS 29.514 §4.2.5.3). A changed one that
+// is not stored here stays as it was, for the deletion of its own policy.
+func (s *Server) storeAppSession(sess *appSession, isNew bool) bool {
+	s.appMu.Lock()
+	defer s.appMu.Unlock()
+	if _, ok := s.appSessions[sess.ID]; !ok && !isNew {
+		return false
+	}
+	if _, ok := s.getAssociation(sess.SMPolicyID); !ok {
+		return false
+	}
+	s.appSessions[sess.ID] = sess
+	return true
 }
 
 func (s *Server) getAppSession(id string) (*appSession, bool) {
