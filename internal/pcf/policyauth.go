@@ -343,22 +343,70 @@ func (s *Server) terminateAppSessionsFor(smPolicyID string) {
 	}
 	s.appMu.Unlock()
 	for _, sess := range gone {
-		go func(sess *appSession) {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			s.sendCallback(ctx, notificationTarget(sess.Req.NotifURI, "terminate"), afTerminationInfo{
-				TermCause: "PDU_SESSION_TERMINATION",
-				ResURI:    sess.ResourceURI,
-			}, sbi.RequestOptions{
-				// The callback in the OpenAPI file of TS 29.514. No target NF
-				// type: TS 29.500 §6.10.3.2 wants it "if available", but the
-				// consumer may be an AF, a P-CSCF, an NEF or another NF and
-				// does not say which.
-				Callback: "Npcf_PolicyAuthorization_terminationRequest",
-			})
-		}(sess)
+		go s.terminateAppSession(sess)
 		s.log.Info("pcf: N5 app session terminated with its PDU session",
 			zap.String("app_session", sess.ID), zap.String("sm_policy", smPolicyID))
+	}
+}
+
+// How long the PCF waits for the answer to one termination request.
+const terminateTimeout = 5 * time.Second
+
+// terminateAppSession asks the AF of an app session that is already deleted
+// here to end it: TS 29.514 §4.2.5.3, "the PCF shall invoke the
+// Npcf_PolicyAuthorization_Notify service operation". That clause has no
+// retry; TS 29.500 §5.2.8: "The number of retry shall be limited". The times
+// are those of the SM policy updates (operator's choice). A repeated request
+// does no harm if only the answer was lost: the AF still has the session and
+// ends it, or answers 404.
+func (s *Server) terminateAppSession(sess *appSession) {
+	log := s.log.With(zap.String("app_session", sess.ID))
+	for retries := 0; ; retries++ {
+		ctx, cancel := context.WithTimeout(context.Background(), terminateTimeout)
+		a := s.sendCallback(ctx, notificationTarget(sess.Req.NotifURI, "terminate"), afTerminationInfo{
+			TermCause: "PDU_SESSION_TERMINATION",
+			ResURI:    sess.ResourceURI,
+		}, sbi.RequestOptions{
+			// The callback in the OpenAPI file of TS 29.514. No target NF
+			// type: TS 29.500 §6.10.3.2 wants it "if available", but the
+			// consumer may be an AF, a P-CSCF, an NEF or another NF and
+			// does not say which.
+			Callback: "Npcf_PolicyAuthorization_terminationRequest",
+		})
+		cancel()
+		switch {
+		case a.ok():
+			if retries > 0 {
+				log.Info("pcf: the AF has the N5 termination now", zap.Int("retries", retries))
+			}
+			return
+		case a.status == http.StatusNotFound:
+			// The AF does not have the session (any more), so there is
+			// nothing left to end. sendCallback logged the cause: it can
+			// also be a wrong notifUri.
+			log.Info("pcf: the AF does not know the N5 app session", zap.Int("retries", retries))
+			return
+		case a.next() != updateRetry, a.status == http.StatusBadRequest, retries >= len(s.smRetries):
+			// TS 29.500 §5.2.7.3, 4xx: "make correction before resending.
+			// Otherwise, stop". PENDING_TRANSACTION, a 400 that next()
+			// repeats, is for policy associations only (TS 29.513 §9.2).
+			log.Warn("pcf: N5 termination given up, the AF may still have the app session",
+				zap.Int("status_code", a.status), zap.Int("retries", retries))
+			return
+		}
+		wait := s.smRetries[retries]
+		if a.retryAfter > 0 {
+			wait = min(a.retryAfter, maxRetryAfter)
+		}
+		t := time.NewTimer(wait)
+		select {
+		case <-t.C:
+		case <-s.stopped:
+			t.Stop()
+			log.Warn("pcf: N5 termination given up at the shutdown, the AF may still have the app session",
+				zap.Int("retries", retries))
+			return
+		}
 	}
 }
 

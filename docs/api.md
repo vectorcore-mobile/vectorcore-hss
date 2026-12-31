@@ -250,6 +250,8 @@ All 5GC services answer `415` to a body with a `Content-Type` other than `applic
 
 **SM policy updates (N7):** when an N5 session starts, changes or ends, the PCF sends the rules to `{notificationUri}/update` of the SMF. If the SMF does not answer, or answers `429`, `5xx` or `400` with `PENDING_TRANSACTION`, the PCF tries again after 1, 3 and 10 seconds, or after the `Retry-After` of the answer (30 seconds at most). A retry has the rules as they are then, so a call that ended in the meantime is removed. The AF gets its answer after the first attempt. After the last one there is a warning in the log, `pcf: SM policy update given up`, and the rules go with the next change of an N5 session on the same PDU session.
 
+**Termination (N5):** when a PDU session ends, the PCF deletes its N5 sessions and sends a `terminate` for each to `{notifUri}/terminate` of the AF (P-CSCF). If the AF does not answer within 5 seconds, or answers `429` or `5xx`, the PCF tries again after 1, 3 and 10 seconds, or after the `Retry-After` of the answer (30 seconds at most). `404` means that the AF does not have the session, and ends it; other `4xx` are not repeated. If it does not succeed there is a warning in the log, `pcf: N5 termination given up`, with the ID of the app session. The SMF does not wait for any of this. A shutdown ends the retries.
+
 The UDM and UDR answer with `application/problem+json` and the causes of TS 29.503 (UDM), TS 29.504 (UDR) and TS 29.500 table 5.2.7.2-1, e.g. `USER_NOT_FOUND`. `invalidParams` names a missing or wrong parameter. A SUCI that cannot be used gets `501 UNSUPPORTED_PROTECTION_SCHEME`, `403 INVALID_HN_PUBLIC_KEY_IDENTIFIER` or `403 INVALID_SCHEME_OUTPUT`.
 
 ### 5G authentication vectors

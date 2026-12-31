@@ -42,7 +42,7 @@ func (s *Server) startNRFRegistration() {
 }
 
 // Deregister removes the NF from the NRF, for the shutdown, and ends the
-// retries of SM policy updates.
+// retries of SM policy updates and N5 terminations.
 func (s *Server) Deregister(ctx context.Context) {
 	s.stopOnce.Do(func() { close(s.stopped) })
 	s.nrf.Deregister(ctx)
