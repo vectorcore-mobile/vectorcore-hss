@@ -472,11 +472,22 @@ func chargingDecision(chgID string, ratingGroup *int, chargingCharacteristics st
 }
 
 func (s *Server) notifySMPolicy(ctx context.Context, target string, payload any) {
-	s.sendCallback(ctx, target, payload, "SMF", "nsmf-callback")
+	s.sendCallback(ctx, target, payload, sbi.RequestOptions{
+		// The callback in the OpenAPI file of TS 29.512.
+		Callback: "Npcf_SMPolicyControl_SmPolicyUpdateNotification",
+		// TS 29.500 §6.10.3.2: "should include at least the target NF type".
+		// The Open5GS SCP (v2.8.0) answers 500 to a type without a service of
+		// TS 29.510 table 6.1.6.3.11-1; this is the one of every SMF.
+		TargetNFType:      "SMF",
+		TargetServiceName: "nsmf-pdusession",
+	})
 }
 
-// sendCallback POSTs a JSON notification to a callback URI (SMF or AF).
-func (s *Server) sendCallback(ctx context.Context, target string, payload any, targetNFType, targetService string) {
+// sendCallback POSTs a JSON notification to a callback URI (SMF or AF). The
+// callback type in opts is made by the rule of TS 29.500 Annex B: the API name
+// in the heading of Annex A.x of its specification, "_" and the name of the
+// callback in the OpenAPI file.
+func (s *Server) sendCallback(ctx context.Context, target string, payload any, opts sbi.RequestOptions) {
 	if strings.TrimSpace(target) == "" {
 		return
 	}
@@ -485,12 +496,8 @@ func (s *Server) sendCallback(ctx context.Context, target string, payload any, t
 		s.log.Warn("pcf: marshal notification failed", zap.String("target", target), zap.Error(err))
 		return
 	}
-	req, err := s.sbiClient.NewRequestWithOptions(ctx, http.MethodPost, target, bytes.NewReader(raw), sbi.RequestOptions{
-		RequesterNFType:       "PCF",
-		RequesterNFInstanceID: s.cfg.NFInstanceID,
-		TargetNFType:          targetNFType,
-		TargetServiceName:     targetService,
-	})
+	opts.RequesterNFType, opts.RequesterNFInstanceID = "PCF", s.cfg.NFInstanceID
+	req, err := s.sbiClient.NewRequestWithOptions(ctx, http.MethodPost, target, bytes.NewReader(raw), opts)
 	if err != nil {
 		s.log.Warn("pcf: build notification failed", zap.String("target", target), zap.Error(err))
 		return

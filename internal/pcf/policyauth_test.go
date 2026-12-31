@@ -80,7 +80,7 @@ func startCallbackServer(t *testing.T, ch chan<- callbackCapture) string {
 	t.Helper()
 	srv := httptest.NewUnstartedServer(h2c.NewHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		ch <- callbackCapture{Path: r.URL.Path, UserAgent: r.Header.Get("User-Agent"), Body: body}
+		ch <- callbackCapture{Path: r.URL.Path, UserAgent: r.Header.Get("User-Agent"), Header: r.Header, Body: body}
 		w.WriteHeader(http.StatusNoContent)
 	}), &http2.Server{}))
 	srv.EnableHTTP2 = true

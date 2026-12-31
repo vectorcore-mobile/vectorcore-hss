@@ -24,6 +24,7 @@ import (
 type callbackCapture struct {
 	Path      string
 	UserAgent string
+	Header    http.Header
 	Body      json.RawMessage
 }
 

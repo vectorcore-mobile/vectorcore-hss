@@ -364,7 +364,13 @@ func (s *Server) terminateAppSessionsFor(smPolicyID string) {
 			s.sendCallback(ctx, notificationTarget(sess.Req.NotifURI, "terminate"), afTerminationInfo{
 				TermCause: "PDU_SESSION_TERMINATION",
 				ResURI:    sess.ResourceURI,
-			}, "AF", "npcf-policyauthorization")
+			}, sbi.RequestOptions{
+				// The callback in the OpenAPI file of TS 29.514. No target NF
+				// type: TS 29.500 §6.10.3.2 wants it "if available", but the
+				// consumer may be an AF, a P-CSCF, an NEF or another NF and
+				// does not say which.
+				Callback: "Npcf_PolicyAuthorization_terminationRequest",
+			})
 		}(sess)
 		s.log.Info("pcf: N5 app session terminated with its PDU session",
 			zap.String("app_session", sess.ID), zap.String("sm_policy", smPolicyID))
